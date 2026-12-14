@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const backend = z.enum(["pi", "claude", "antigravity"]);
+import { backend, selection, type Connection } from "./session";
+export { backend };
 export type SessionBackend = z.infer<typeof backend>;
 export const taskState = z.enum([
   "prepared",
@@ -23,9 +24,10 @@ export interface TaskSummary {
   backend: SessionBackend;
   generation: number;
   state: TaskState;
+  issue?: string;
 }
 
-export const newTask = z.strictObject({
+export const newTask = selection.extend({
   projectToken: z.uuid(),
   base: z
     .string()
@@ -35,7 +37,6 @@ export const newTask = z.strictObject({
     .regex(/^[^-\s][^\s]*$/)
     .refine((value) => !value.includes("\0")),
   brief: z.string().trim().min(1).max(8000),
-  backend,
 });
 export type NewTask = z.infer<typeof newTask>;
 export interface SelectedProject {
@@ -45,7 +46,9 @@ export interface SelectedProject {
 
 export interface DesktopBridge {
   pickRepository(): Promise<SelectedProject | null>;
-  prepareTask(details: NewTask): Promise<TaskSummary[]>;
+  discover(): Promise<Connection[]>;
+  startTask(details: NewTask): Promise<TaskSummary[]>;
+  onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
 }
 

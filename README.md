@@ -24,15 +24,29 @@ Installation downloads the locked dependencies and Electron binary. Launching re
 
 Use the offline tests for development. They require no provider accounts or customer repositories. Keep desktop test names prefixed with `desktop:` in `tests/desktop.test.ts` so a regular test run can skip GUI work.
 
+To start work, choose **New task**, select the Git repository root, confirm the base and brief, and choose the worker, account and model. **Start task** creates its own detached worktree and submits the brief once. If a provider becomes unavailable after confirmation, the failed task and worktree remain for inspection. A finished turn leaves the conversation open.
+
 ## Architecture
 
 - The Electron main process in `src/main/index.ts` owns windows, application lifecycle and trusted IPC endpoints. The local worker owns SQLite, Git worktrees and provider sessions.
 - The sandboxed React renderer in `src/renderer/` loads local assets. It accesses task operations through the isolated preload in `src/preload/`. Keep credentials, filesystem authority and raw provider handles on the worker side.
 - The build bundles the preload as CommonJS and the main process as ESM. Provider packages stay external so they can resolve their own resources. Desktop development requires the installed dependencies alongside `dist/`.
 
+The desktop test builds a separate app under `dist/offline/` with the same UI and IPC. Its worker entry point in `.harness/worker.ts` uses only simulated adapters. The live worker entry point in `src/main/live.ts` has no fixture switch. Both call the same task runner. SQLite retains the selected account reference, provider, model, generation, native session handle and last known state. The renderer receives task summaries and change notifications.
+
 ## Providers and recovery
 
 Live workers require a configured Pi account or an authenticated local Claude or Antigravity client. A provider connection can incur usage charges. Keep credentials in the provider's own configuration. Use a disposable repository for the first live run.
+
+For Pi, use the Pi CLI's `/login` command for your provider, including OpenAI Codex. The app uses the default Pi directory (`~/.pi/agent`, or `PI_CODING_AGENT_DIR` when set). For a second account, run `pi --agent-dir "$HOME/.pi/agent/accounts/work"` and sign in there. Choose a profile name of 1–48 letters, digits, underscores or hyphens. Refresh connections after sign-in. Aetheris lists chat models Pi reports as available for each stored account. Actual access depends on the provider. Environment-only keys are excluded.
+
+Pi workers load the worktree's root `AGENTS.md` or `CLAUDE.md` and request permission before coding tool calls. Review each command and path before allowing it. A worktree isolates Git changes but does not sandbox shell commands. Embedded Pi lacks a helper runner, so use ordinary sessions with it. Pi First Mate uses a separate in-memory conversation without tools or project files.
+
+For Claude, install Claude Code, use `/login` there and refresh connections. Aetheris uses the installed executable with the Agent SDK and its reported models. Worker requests for coding tools go to the current conversation. Workflow tasks stage a private plugin containing the selected skill directories and supporting files. Project settings and MCP servers are excluded. First Mate uses a separate tool-free query with persistence and file mentions disabled. Resuming requires the original worktree and Claude transcript.
+
+For Antigravity, install and sign in to `agy` with ACP support. Aetheris launches `agy acp` over stdio with the client's own default model. Only ordinary worker sessions are supported. Sign-in is checked at launch when the client cannot report it in advance. Approval applies to one call only. Resume depends on the client advertising `session/load`.
+
+The app checks absolute PATH entries, `~/.local/bin`, standard Homebrew locations and user NVM installations. If a client is missing from a Dock launch, make it available in one of those locations and refresh connections. The offline tests use an SDK stream double for Claude and an in-memory ACP agent for Antigravity. Live sign-in, provider entitlements and client behavior still require a manual check.
 
 Closing the last window leaves work running. Click the Dock icon to reopen Aetheris. If you need to restart, quit the app and inspect the task on return before resuming with its original provider. Check `git worktree list` in the original repository to locate saved work, then `git -C "/path/to/worktree" status` to inspect edits. Preserve uncommitted changes and untracked files before removing a worktree. Avoid deleting the app's data directory during recovery.
 

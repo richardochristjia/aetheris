@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, utilityProcess } from "electron";
-import { isRunning, newTask, type SelectedProject, type TaskSummary } from "../shared/contracts";
-import type { Command, Reply, Request } from "./worker";
+import { newTask, type SelectedProject } from "../shared/contracts";
+import type { Command, Reply, Request, Results } from "./worker";
 
 const page = join(import.meta.dirname, "../renderer/index.html");
 
@@ -24,7 +24,7 @@ function openWindow() {
   return window;
 }
 
-function startWorker() {
+function startWorker(onChanged: () => void) {
   const child = utilityProcess.fork(
     join(import.meta.dirname, "worker.js"),
     [app.getPath("userData")],
@@ -35,13 +35,17 @@ function startWorker() {
   let nextId = 0;
   let exited = false;
   const pending = new Map<number, (reply: Reply) => void>();
-  child.on("message", (reply: Reply) => pending.get(reply.id)?.(reply));
+  child.on("message", (reply: Reply | "changed") => {
+    if (reply === "changed") onChanged();
+    else pending.get(reply.id)?.(reply);
+  });
   child.on("exit", () => {
     exited = true;
+    onChanged();
     for (const [id, done] of pending) done({ id, error: "Local worker stopped." });
   });
 
-  function request(command: Command): Promise<TaskSummary[]> {
+  function request<C extends Command>(command: C): Promise<Results[C["type"]]> {
     return new Promise((resolve, reject) => {
       if (exited) throw new Error("Restart Aetheris to reconnect to the local worker.");
       const id = ++nextId;
@@ -50,13 +54,13 @@ function startWorker() {
           pending.delete(id);
           reject(new Error("Local worker did not respond."));
         },
-        command.type === "list" ? 10000 : 400000,
+        command.type === "start" ? 420000 : command.type === "discover" ? 45000 : 10000,
       );
       pending.set(id, (reply) => {
         pending.delete(id);
         clearTimeout(timer);
         if ("error" in reply) reject(new Error(reply.error));
-        else resolve(reply.result);
+        else resolve(reply.result as Results[C["type"]]);
       });
       child.postMessage({ id, command } satisfies Request);
     });
@@ -65,20 +69,27 @@ function startWorker() {
 }
 
 app.whenReady().then(() => {
-  const worker = startWorker();
+  const worker = startWorker(() => {
+    if (window && !window.isDestroyed()) window.webContents.send("tasks:changed");
+  });
   let quitting = false;
   let allowQuit = false;
   let window: BrowserWindow;
 
   let selected: { token: string; path: string } | undefined;
-  function validate(event: Electron.IpcMainInvokeEvent, count: number, expected = 0) {
+  function validate(
+    event: Electron.IpcMainInvokeEvent,
+    count: number,
+    expected = 0,
+    readOnly = false,
+  ) {
     if (
       window.isDestroyed() ||
       event.sender !== window.webContents ||
       event.senderFrame !== window.webContents.mainFrame ||
       event.senderFrame.url !== pathToFileURL(page).href ||
       count !== expected ||
-      quitting
+      (quitting && !readOnly)
     ) {
       throw new Error("Invalid task request.");
     }
@@ -95,7 +106,11 @@ app.whenReady().then(() => {
     selected = { token: randomUUID(), path: result.filePaths[0] };
     return { token: selected.token, name: basename(selected.path) };
   });
-  ipcMain.handle("tasks:prepare", (event, ...args) => {
+  ipcMain.handle("connections:discover", (event, ...args) => {
+    validate(event, args.length);
+    return worker.request({ type: "discover" });
+  });
+  ipcMain.handle("tasks:start", (event, ...args) => {
     validate(event, args.length, 1);
     const input = newTask.safeParse(args[0]);
     if (!input.success) throw new Error("Check your base, brief and worker.");
@@ -104,10 +119,10 @@ app.whenReady().then(() => {
       throw new Error("Select the repository again.");
     const project = selected.path;
     selected = undefined;
-    return worker.request({ type: "prepare", details: { ...details, project } });
+    return worker.request({ type: "start", details: { ...details, project } });
   });
   ipcMain.handle("tasks:list", (event, ...args) => {
-    validate(event, args.length);
+    validate(event, args.length, 0, true);
     return worker.request({ type: "list" });
   });
   window = openWindow();
@@ -123,10 +138,7 @@ app.whenReady().then(() => {
   });
 
   async function confirmQuit() {
-    const active = await worker.request({ type: "list" }).then(
-      (tasks) => tasks.some((task) => isRunning(task.state)),
-      () => null,
-    );
+    const active = await worker.request({ type: "busy" }).catch(() => null);
     if (active !== false) {
       const choice = await dialog.showMessageBox({
         type: "warning",

@@ -1,0 +1,324 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { SessionBackend } from "../../shared/contracts";
+import {
+  answer,
+  type Answer,
+  type Connection,
+  type Intervention,
+  type ModelOption,
+  type Offer,
+  selection,
+  type Selection,
+  type SessionEvent,
+  sessionKey,
+  type SessionKey,
+  type SessionUpdate,
+} from "../../shared/session";
+
+const handle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4096)
+  .refine((s) => !s.includes("\0"));
+export const sessionResume = z.discriminatedUnion("backend", [
+  z.strictObject({ backend: z.literal("pi"), sessionFile: handle }),
+  z.strictObject({ backend: z.literal("claude"), sessionId: handle }),
+  z.strictObject({ backend: z.literal("antigravity"), sessionId: handle }),
+]);
+export type SessionResume = z.infer<typeof sessionResume>;
+
+export type SessionSpec = {
+  taskId: string;
+  generation: number;
+  selection: Selection;
+} & (
+  | { role: "worker"; worktree: string; workflow?: { skillRoots: readonly string[] } }
+  | { role: "first-mate"; worktree?: never; workflow?: never }
+);
+
+export interface SessionContext {
+  signal: AbortSignal;
+  emit(data: SessionUpdate, eventId?: string): void;
+  reference(ref: SessionResume): void;
+  // Undefined means withdrawn, superseded or closed. Adapters must deny in that case.
+  request(offer: Offer): Promise<Answer | undefined>;
+  withdraw(id: string, revision: number): void;
+}
+export interface ModelSession {
+  prompt(text: string): Promise<void>;
+  intervene?(action: Intervention, text: string): Promise<void>;
+  stop(): Promise<void>;
+  close(): Promise<void>;
+}
+export interface SessionAdapter {
+  readonly backend: SessionBackend;
+  discover(): Promise<Connection>;
+  open(spec: SessionSpec, context: SessionContext, resume?: SessionResume): Promise<ModelSession>;
+}
+
+// Only errors designed for display should cross the worker boundary.
+export class SessionError extends Error {}
+
+type Pending = { offer: Offer; resolve: (answer?: Answer) => void };
+type Run = {
+  key: SessionKey;
+  spec: SessionSpec;
+  controller: AbortController;
+  option?: ModelOption;
+  session?: ModelSession;
+  busy: boolean;
+  ended: boolean;
+  seen: Set<string>;
+  revisions: Map<string, number>;
+  pending: Map<string, Pending>;
+};
+
+export class SessionManager {
+  private readonly runs = new Map<string, Run>();
+  private readonly generations = new Map<string, number>();
+
+  constructor(
+    private readonly adapters: readonly SessionAdapter[],
+    private readonly onEvent: (event: SessionEvent) => void,
+    private readonly onReference: (key: SessionKey, ref: SessionResume) => void = () => {},
+  ) {}
+
+  private async discoverOne(adapter: SessionAdapter): Promise<Connection> {
+    try {
+      const result = await adapter.discover();
+      if (result.backend !== adapter.backend) throw new Error();
+      return {
+        ...result,
+        options: result.options
+          .filter((o) => o.backend === adapter.backend)
+          .map((o) =>
+            o.backend === "antigravity"
+              ? { ...o, roles: o.roles.filter((r) => r === "worker") }
+              : o,
+          ),
+      };
+    } catch (error) {
+      return {
+        backend: adapter.backend,
+        options: [],
+        issue:
+          error instanceof SessionError
+            ? error.message
+            : "Check the client installation and sign-in.",
+      };
+    }
+  }
+
+  discover() {
+    return Promise.all(this.adapters.map((a) => this.discoverOne(a)));
+  }
+
+  private send(run: Run, data: SessionEvent["data"], eventId: string = randomUUID()) {
+    this.onEvent({ ...run.key, eventId, data });
+  }
+
+  private resolve(run: Run, id: string, revision: number, reply?: Answer) {
+    const pending = run.pending.get(id);
+    if (pending?.offer.revision !== revision) return;
+    run.pending.delete(id);
+    pending.resolve(reply);
+    this.send(run, { type: "expired", id, revision });
+    if (!run.ended && !run.pending.size) this.send(run, { type: "state", state: "active" });
+  }
+
+  private end(run: Run, state: "completed" | "interrupted" | "failed" | "stopped") {
+    if (run.ended) return;
+    run.ended = true;
+    for (const { offer } of run.pending.values()) this.resolve(run, offer.id, offer.revision);
+    run.controller.abort();
+    this.send(run, { type: "state", state });
+  }
+
+  private context(run: Run): SessionContext {
+    return {
+      signal: run.controller.signal,
+      emit: (data, eventId) => {
+        if (run.ended || (eventId !== undefined && run.seen.has(eventId))) return;
+        if (eventId !== undefined) run.seen.add(eventId);
+        this.send(run, data, eventId);
+        if (data.type === "end") this.end(run, data.state);
+      },
+      reference: (ref) => {
+        if (run.ended || run.spec.role !== "worker") return;
+        const parsed = sessionResume.parse(ref);
+        if (parsed.backend !== run.key.backend) throw new SessionError("Wrong resume backend.");
+        this.onReference({ ...run.key }, parsed);
+      },
+      request: async (offer) => {
+        if (
+          run.ended ||
+          run.spec.role !== "worker" ||
+          !Number.isSafeInteger(offer.revision) ||
+          offer.revision <= (run.revisions.get(offer.id) ?? 0)
+        )
+          return;
+        const previous = run.pending.get(offer.id);
+        if (previous) this.resolve(run, offer.id, previous.offer.revision);
+        run.revisions.set(offer.id, offer.revision);
+        return new Promise((resolve) => {
+          run.pending.set(offer.id, { offer, resolve });
+          this.send(run, { type: "state", state: "awaiting-input" });
+          this.send(run, { type: "offer", offer });
+        });
+      },
+      withdraw: (id, revision) => this.resolve(run, id, revision),
+    };
+  }
+
+  open(spec: SessionSpec) {
+    return this.start(spec);
+  }
+
+  async resume(spec: SessionSpec, ref: SessionResume) {
+    const parsed = sessionResume.safeParse(ref);
+    if (
+      !parsed.success ||
+      parsed.data.backend !== spec.selection.backend ||
+      spec.role !== "worker"
+    ) {
+      throw new SessionError("Resume requires a valid handle from the original worker backend.");
+    }
+    return this.start(spec, parsed.data);
+  }
+
+  private async start(spec: SessionSpec, resume?: SessionResume) {
+    const chosen = selection.parse(spec.selection);
+    const key = sessionKey.parse({
+      taskId: spec.taskId,
+      generation: spec.generation,
+      backend: chosen.backend,
+      sessionId: randomUUID(),
+    });
+    const adapter = this.adapters.find((a) => a.backend === chosen.backend);
+    if (!adapter) throw new SessionError("No adapter installed for this backend.");
+    if (
+      spec.role === "first-mate" &&
+      (chosen.backend === "antigravity" || spec.worktree || spec.workflow)
+    )
+      throw new SessionError("First Mate requires an isolated Pi or Claude session.");
+    if (spec.role === "worker" && !spec.worktree)
+      throw new SessionError("A worker needs a worktree.");
+    if (this.runs.has(key.taskId) || key.generation <= (this.generations.get(key.taskId) ?? 0))
+      throw new SessionError("Already running or stale launch generation.");
+    const run: Run = {
+      spec,
+      key,
+      controller: new AbortController(),
+      busy: false,
+      ended: false,
+      seen: new Set(),
+      revisions: new Map(),
+      pending: new Map(),
+    };
+    this.runs.set(key.taskId, run);
+    this.generations.set(key.taskId, key.generation);
+    try {
+      this.send(run, { type: "state", state: "starting" });
+      const connection = await this.discoverOne(adapter);
+      const option = connection.options.find(
+        (o) =>
+          o.provider === chosen.provider &&
+          o.model === chosen.model &&
+          o.account === chosen.account &&
+          o.roles.includes(spec.role),
+      );
+      if (!option)
+        throw new SessionError(
+          connection.issue ?? "Selected account, model or role unavailable. Refresh connections.",
+        );
+      if (resume && !option.resume)
+        throw new SessionError("Resume is unavailable. Inspect the original task.");
+      if (spec.workflow && (!option.workflow || !spec.workflow.skillRoots.length))
+        throw new SessionError("Workflow skills are unavailable. Choose an ordinary session.");
+      run.option = option;
+      if (run.ended) throw new SessionError("Session closed during launch.");
+      run.session = await adapter.open(spec, this.context(run), resume);
+      if (run.ended) throw new SessionError("Session closed during launch.");
+      if (!run.pending.size) this.send(run, { type: "state", state: "active" });
+      return { ...key };
+    } catch (error) {
+      this.end(run, "failed");
+      if (this.runs.get(key.taskId) === run) this.runs.delete(key.taskId);
+      await run.session?.close();
+      throw error;
+    }
+  }
+
+  private current(key: SessionKey, allowEnded = false) {
+    const run = this.runs.get(key.taskId);
+    if (
+      !run ||
+      (run.ended && !allowEnded) ||
+      run.key.sessionId !== key.sessionId ||
+      run.key.backend !== key.backend ||
+      run.key.generation !== key.generation
+    )
+      throw new SessionError("This session is no longer current.");
+    return run;
+  }
+
+  async prompt(key: SessionKey, text: string) {
+    const run = this.current(key);
+    if (!run.session || run.busy || run.pending.size || !text.trim())
+      throw new SessionError(
+        "Check the active turn and outstanding requests before sending a prompt.",
+      );
+    run.busy = true;
+    try {
+      await run.session.prompt(text);
+      if (!run.ended) this.send(run, { type: "turn-end" });
+    } catch (error) {
+      this.end(run, "failed");
+      throw error;
+    } finally {
+      run.busy = false;
+    }
+  }
+
+  answer(key: SessionKey, reply: Answer) {
+    const run = this.current(key);
+    const parsed = answer.parse(reply);
+    const pending = run.pending.get(parsed.id);
+    if (
+      !pending ||
+      pending.offer.kind !== parsed.kind ||
+      pending.offer.revision !== parsed.revision
+    )
+      throw new SessionError("This request has expired or changed.");
+    this.resolve(run, parsed.id, parsed.revision, parsed);
+  }
+
+  async intervene(key: SessionKey, action: Intervention, text: string) {
+    const run = this.current(key);
+    if (
+      run.spec.role !== "worker" ||
+      !run.busy ||
+      run.pending.size ||
+      !text.trim() ||
+      !run.option?.interventions.includes(action) ||
+      !run.session?.intervene
+    )
+      throw new SessionError("This intervention is unavailable for the current turn.");
+    await run.session.intervene(action, text);
+  }
+
+  async stop(key: SessionKey) {
+    const run = this.current(key);
+    this.end(run, "stopped");
+    await run.session?.stop();
+  }
+
+  async close(key: SessionKey) {
+    const run = this.current(key, true);
+    this.end(run, "interrupted");
+    this.runs.delete(key.taskId);
+    await run.session?.close();
+  }
+}

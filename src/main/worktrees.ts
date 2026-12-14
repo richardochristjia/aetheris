@@ -68,11 +68,11 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     worktree,
     brief: input.brief,
     backend: input.backend,
-    provider: input.backend,
-    model: "default",
-    account: "default",
+    provider: input.provider,
+    model: input.model,
+    account: input.account,
     generation: 1,
     sessionRef: null,
-    state: "prepared",
+    state: "starting",
   };
 }

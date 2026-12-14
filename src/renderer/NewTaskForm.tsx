@@ -1,18 +1,49 @@
-import { useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 import type { SelectedProject, SessionBackend, TaskSummary } from "../shared/contracts";
+import type { Connection } from "../shared/session";
 
 interface Props {
   onCreated(tasks: TaskSummary[]): void;
   onCancel(): void;
 }
 
+const names = { pi: "Pi", claude: "Claude", antigravity: "Antigravity" };
+
 export function NewTaskForm({ onCreated, onCancel }: Props) {
   const [project, setProject] = useState<SelectedProject>();
   const [base, setBase] = useState("HEAD");
   const [brief, setBrief] = useState("");
-  const [backend, setBackend] = useState<SessionBackend>("pi");
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [backend, setBackend] = useState<SessionBackend>();
+  const [index, setIndex] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const options = connections.find((c) => c.backend === backend)?.options ?? [];
+  const selectedModel = options[index];
+
+  const refresh = useCallback(async () => {
+    setError(undefined);
+    setLoading(true);
+    setConnections([]);
+    try {
+      const available = (await window.aetheris.discover()).map((c) => ({
+        ...c,
+        options: c.options.filter((o) => o.roles.includes("worker")),
+      }));
+      setConnections(available);
+      setBackend(available.find((c) => c.options.length)?.backend);
+      setIndex(0);
+    } catch {
+      setError("Could not reach the local worker. Refresh connections or restart Aetheris.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   async function pick() {
     setError(undefined);
@@ -24,31 +55,35 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
     }
   }
 
-  async function prepare(event: SubmitEvent<HTMLFormElement>) {
+  async function start(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !project) return;
+    if (busy || !project || !selectedModel || loading) return;
     setBusy(true);
     setError(undefined);
     try {
+      const { backend, provider, model, account } = selectedModel;
       onCreated(
-        await window.aetheris.prepareTask({
+        await window.aetheris.startTask({
           projectToken: project.token,
           base,
           brief,
           backend,
+          provider,
+          model,
+          account,
         }),
       );
     } catch (reason) {
       setProject(undefined);
       const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
-      setError(detail || "Could not prepare task. Select the repository and try again.");
+      setError(detail || "Could not start task. Select the repository and try again.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form aria-label="New task" onSubmit={prepare}>
+    <form aria-label="New task" onSubmit={start}>
       <fieldset disabled={busy}>
         <legend>New task</legend>
         <div>
@@ -76,26 +111,67 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
             onChange={(event) => setBrief(event.target.value)}
           />
         </label>
-        <label>
-          Worker
-          <select
-            value={backend}
-            onChange={(event) => setBackend(event.target.value as SessionBackend)}
-          >
-            <option value="pi">Pi</option>
-            <option value="claude">Claude</option>
-            <option value="antigravity">Antigravity</option>
-          </select>
-        </label>
+        {backend && !loading && (
+          <>
+            <label>
+              Worker
+              <select
+                value={backend}
+                onChange={(event) => {
+                  setBackend(event.target.value as SessionBackend);
+                  setIndex(0);
+                }}
+              >
+                {connections
+                  .filter((c) => c.options.length)
+                  .map((c) => (
+                    <option key={c.backend} value={c.backend}>
+                      {names[c.backend]}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Account and model
+              <select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
+                {options.map((o, i) => (
+                  <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        <div>
+          <button type="button" onClick={refresh} disabled={loading}>
+            Refresh connections
+          </button>
+          {connections.map(
+            (c) =>
+              c.issue && (
+                <p key={c.backend}>
+                  {names[c.backend]} · {c.issue}
+                </p>
+              ),
+          )}
+        </div>
         {error && <p role="alert">{error}</p>}
         <p role="status">
           {busy
-            ? "Preparing worktree…"
-            : "Prepare a separate worktree without starting the worker."}
+            ? "Creating worktree and starting session…"
+            : loading
+              ? "Checking worker connections…"
+              : !selectedModel
+                ? "Connect a worker to start a task."
+                : `Start ${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
         </p>
         <div>
-          <button type="submit" disabled={!project || !base.trim() || !brief.trim()}>
-            Prepare task
+          <button
+            type="submit"
+            disabled={loading || !selectedModel || !project || !base.trim() || !brief.trim()}
+          >
+            Start task
           </button>{" "}
           <button type="button" onClick={onCancel}>
             Cancel

@@ -8,7 +8,18 @@ export function App() {
   const [tasks, setTasks] = useState<TaskSummary[]>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    window.aetheris.listTasks().then(setTasks, () => setFailed(true));
+    const refresh = () => {
+      window.aetheris.listTasks().then(
+        (updated) => {
+          setTasks(updated);
+          setFailed(false);
+        },
+        () => setFailed(true),
+      );
+    };
+    const unsubscribe = window.aetheris.onTasksChanged(refresh);
+    refresh();
+    return unsubscribe;
   }, []);
   return (
     <main>
@@ -38,6 +49,7 @@ export function App() {
           {tasks.map((task) => (
             <li key={task.id}>
               {task.brief} · {task.backend} · {task.state}
+              {task.issue && <p role="alert">{task.issue}</p>}
             </li>
           ))}
         </ul>

@@ -3,6 +3,14 @@ import type { DesktopBridge } from "../shared/contracts";
 
 contextBridge.exposeInMainWorld("aetheris", {
   pickRepository: () => ipcRenderer.invoke("repository:pick"),
-  prepareTask: (details) => ipcRenderer.invoke("tasks:prepare", details),
+  discover: () => ipcRenderer.invoke("connections:discover"),
+  startTask: (details) => ipcRenderer.invoke("tasks:start", details),
+  onTasksChanged(listener) {
+    const notify = () => listener();
+    ipcRenderer.on("tasks:changed", notify);
+    return () => {
+      ipcRenderer.removeListener("tasks:changed", notify);
+    };
+  },
   listTasks: () => ipcRenderer.invoke("tasks:list"),
 } satisfies DesktopBridge);

@@ -99,11 +99,15 @@ test("desktop: worker keeps its SQLite tasks after closing the last window and c
 test("desktop: choose a repository, confirm two tasks and reopen both after closing Home", async (t) => {
   const { profile, project } = gitFixture(t);
   const before = git(project, "status", "--porcelain");
-  const app = await electron.launch({ args: [`--user-data-dir=${profile}`, "."], timeout: 15000 });
+  const app = await electron.launch({
+    args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
+    timeout: 15000,
+  });
   t.after(async () => {
     await app.close();
   });
   await app.evaluate(({ dialog }, path) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, project);
   const page = await app.firstWindow({ timeout: 15000 });
@@ -115,11 +119,14 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   const unsupported = {
     projectToken: crypto.randomUUID(),
     brief: "Unknown",
+    account: "fixture",
+    provider: "offline",
+    model: "demo",
     backend: "pi" as const,
     base: "main",
   };
   await assert.rejects(
-    page.evaluate((details) => window.aetheris.prepareTask(details), unsupported),
+    page.evaluate((details) => window.aetheris.startTask(details), unsupported),
     /Select the repository again/,
   );
 
@@ -133,11 +140,12 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     await page.getByLabel("Base branch, tag or commit").fill(base);
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
-    await page.getByRole("button", { name: "Prepare task" }).click();
+    await page.getByRole("button", { name: "Start task" }).click();
+    await page.getByRole("button", { name: "New task" }).waitFor();
     await page.getByText(brief, { exact: false }).waitFor();
   }
   await assert.rejects(
-    page.evaluate((details) => window.aetheris.prepareTask(details), {
+    page.evaluate((details) => window.aetheris.startTask(details), {
       ...unsupported,
       projectToken: selected.token,
     }),
@@ -148,6 +156,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     tasks.map((task) => task.backend),
     ["claude", "pi"],
   );
+  assert.ok(tasks.every((task) => task.state === "active"));
   assert.equal(git(project, "worktree", "list").split("\n").length, 3);
   assert.equal(git(project, "status", "--porcelain"), before);
   await page.close();

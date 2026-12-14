@@ -1,11 +1,16 @@
 import { copyFile, rm } from "node:fs/promises";
 import { build } from "esbuild";
 
-await rm("dist", { recursive: true, force: true });
+const offline = process.argv.includes("--fixture");
+const dist = offline ? "dist/offline" : "dist";
+await rm(dist, { recursive: true, force: true });
 await Promise.all([
   build({
-    entryPoints: ["src/main/index.ts", "src/main/worker.ts"],
-    outdir: "dist/main",
+    entryPoints: {
+      index: "src/main/index.ts",
+      worker: offline ? ".harness/worker.ts" : "src/main/live.ts",
+    },
+    outdir: `${dist}/main`,
     bundle: true,
     platform: "node",
     packages: "external",
@@ -14,7 +19,7 @@ await Promise.all([
   }),
   build({
     entryPoints: ["src/preload/index.ts"],
-    outfile: "dist/preload/index.cjs",
+    outfile: `${dist}/preload/index.cjs`,
     bundle: true,
     external: ["electron"],
     platform: "node",
@@ -22,11 +27,11 @@ await Promise.all([
   }),
   build({
     entryPoints: ["src/renderer/index.tsx"],
-    outfile: "dist/renderer/index.js",
+    outfile: `${dist}/renderer/index.js`,
     bundle: true,
     platform: "browser",
     define: { "process.env.NODE_ENV": '"production"' },
     minify: true,
   }),
 ]);
-await copyFile("src/renderer/index.html", "dist/renderer/index.html");
+await copyFile("src/renderer/index.html", `${dist}/renderer/index.html`);

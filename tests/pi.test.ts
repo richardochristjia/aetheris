@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  fauxAssistantMessage as assistant,
+  fauxProvider,
+  fauxToolCall,
+  InMemoryCredentialStore,
+} from "@earendil-works/pi-ai";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type SessionResume, type SessionSpec } from "../src/main/session/manager";
+import { PiAdapter } from "../src/main/session/pi";
+import type { Offer, SessionEvent } from "../src/shared/session";
+
+async function backend(model: string) {
+  const credentials = new InMemoryCredentialStore();
+  const client = fauxProvider({ provider: "openai-codex", models: [{ id: model }] });
+  await credentials.modify(client.provider.id, async () => ({
+    type: "api_key",
+    key: "fixture-credential",
+  }));
+  const runtime = await ModelRuntime.create({
+    credentials,
+    modelsPath: null,
+    refreshOnCreate: false,
+  });
+  runtime.registerNativeProvider(client.provider);
+  runtime.registerNativeProvider(fauxProvider({ provider: "no-account" }).provider);
+  await runtime.getAvailable();
+  return { client, runtime };
+}
+
+async function fixture(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "aetheris-pi-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const worktree = join(root, "worktree");
+  const dir = join(root, "agent");
+  const extra = join(dir, "accounts", "work");
+  await mkdir(extra, { recursive: true });
+  await mkdir(worktree);
+  await writeFile(join(worktree, "AGENTS.md"), "WORKTREE_CONTEXT");
+  await writeFile(join(dir, "AGENTS.md"), "GLOBAL_CONTEXT");
+  const first = await backend("personal");
+  const second = await backend("office");
+  const adapter = new PiAdapter(root, dir, async (path) => {
+    if (path === dir) return first.runtime;
+    if (path === extra) return second.runtime;
+    throw new Error("fixture-credential");
+  });
+  const events: SessionEvent[] = [];
+  const refs: SessionResume[] = [];
+  let offer: ((value: Offer) => void) | undefined;
+  const manager = new SessionManager(
+    [adapter],
+    (event) => {
+      events.push(event);
+      if (event.data.type === "offer") offer?.(event.data.offer);
+    },
+    (_, ref) => refs.push(ref),
+  );
+  const [connection] = await manager.discover();
+  const { account, provider, model, backend: source } = connection.options[1];
+  const spec = {
+    taskId: "worker",
+    generation: 1,
+    role: "worker",
+    worktree,
+    selection: { account, provider, model, backend: source },
+  } as const satisfies SessionSpec;
+  return {
+    root,
+    manager,
+    spec,
+    events,
+    refs,
+    connection,
+    first: first.client,
+    client: second.client,
+    handle: (callback: (value: Offer) => void) => {
+      offer = callback;
+    },
+  };
+}
+
+test("Pi routes only configured chat models to the selected profile and gates real tool execution", {
+  timeout: 10000,
+}, async (t) => {
+  const { manager, spec, events, refs, first, client, handle, connection } = await fixture(t);
+  assert.deepEqual(
+    connection.options.map((o) => o.model),
+    ["personal", "office"],
+  );
+  assert.notEqual(connection.options[0].account, connection.options[1].account);
+  assert.doesNotMatch(JSON.stringify(connection), /fixture-credential|aetheris-pi-/);
+  await assert.rejects(
+    manager.open({ ...spec, taskId: "wrong", selection: { ...spec.selection, model: "personal" } }),
+    /unavailable/,
+  );
+  await assert.rejects(
+    manager.open({ ...spec, taskId: "forge", workflow: { skillRoots: ["/ignored"] } }),
+    /skills/,
+  );
+  const key = await manager.open(spec);
+  const requests: Offer[] = [];
+  handle((offer) => {
+    requests.push(offer);
+    manager.answer(key, {
+      kind: "permission",
+      id: offer.id,
+      revision: offer.revision,
+      allow: requests.length === 2,
+    });
+  });
+  const write = (path: string) =>
+    assistant(fauxToolCall("write", { path, content: "done" }), { stopReason: "toolUse" });
+  let input = "";
+  client.setResponses([
+    (context) => {
+      input = JSON.stringify(context);
+      return write("denied");
+    },
+    write("accepted"),
+    assistant("finished"),
+  ]);
+  await manager.prompt(key, "try edits");
+  assert.match(input, /WORKTREE_CONTEXT/);
+  assert.doesNotMatch(input, /GLOBAL_CONTEXT/);
+  assert.equal(first.state.callCount, 0);
+  assert.equal(requests.length, 2);
+  await assert.rejects(stat(join(spec.worktree, "denied")), { code: "ENOENT" });
+  assert.equal(await readFile(join(spec.worktree, "accepted"), "utf8"), "done");
+  assert.equal(
+    events.flatMap((e) => (e.data.type === "text" ? [e.data.text] : [])).join(""),
+    "finished",
+  );
+  assert.equal(events.at(-1)?.data.type, "turn-end");
+  assert.equal(refs.length, 1);
+  await manager.close(key);
+});
+
+test("Pi First Mate has no tools, project resources or transcript", async (t) => {
+  const { manager, client, spec, refs, root, events } = await fixture(t);
+  const key = await manager.open({
+    role: "first-mate",
+    taskId: "mate",
+    generation: 1,
+    selection: spec.selection,
+  });
+  let input = "";
+  client.setResponses([
+    (context) => {
+      input = JSON.stringify(context);
+      return assistant("facts only");
+    },
+  ]);
+  await manager.prompt(key, "explain");
+  assert.match(input, /supplied evidence/);
+  assert.doesNotMatch(
+    input,
+    /WORKTREE_CONTEXT|GLOBAL_CONTEXT|aetheris-pi-|\b(bash|write|edit|read)\b/,
+  );
+  assert.deepEqual(refs, []);
+  assert.ok(!events.some((e) => e.data.type === "offer"));
+  await assert.rejects(stat(join(root, "pi-sessions")), { code: "ENOENT" });
+  await manager.close(key);
+});
+
+test("Pi restores existing history without replay and refuses missing, mismatched or empty history", async (t) => {
+  const { manager, spec, client, refs, root } = await fixture(t);
+  const key = await manager.open(spec);
+  client.setResponses([assistant("saved")]);
+  await manager.prompt(key, "initial");
+  await manager.close(key);
+  const [ref] = refs;
+  assert.ok(ref.backend === "pi");
+  const resumed = await manager.resume({ ...spec, generation: 2 }, ref);
+  assert.equal(client.state.callCount, 1);
+  let input = "";
+  client.setResponses([
+    (context) => {
+      input = JSON.stringify(context);
+      return assistant("continued");
+    },
+  ]);
+  await manager.prompt(resumed, "next");
+  assert.match(input, /saved/);
+  await manager.close(resumed);
+  await assert.rejects(manager.resume({ ...spec, generation: 3, worktree: root }, ref), /history/);
+  await writeFile(ref.sessionFile, "");
+  await assert.rejects(manager.resume({ ...spec, generation: 4 }, ref), /history/);
+  assert.equal((await stat(ref.sessionFile)).size, 0);
+  await unlink(ref.sessionFile);
+  await assert.rejects(manager.resume({ ...spec, generation: 5 }, ref), /history/);
+  assert.equal(client.state.callCount, 2);
+});
+
+test("Pi stop denies a pending tool, and transport errors fail without leaking details", {
+  timeout: 10000,
+}, async (t) => {
+  const { manager, spec, handle, client, events } = await fixture(t);
+  const key = await manager.open(spec);
+  const waiting = new Promise<Offer>((resolve) => handle(resolve));
+  client.setResponses([
+    assistant(fauxToolCall("write", { path: "withdrawn", content: "no" }), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  const turn = manager.prompt(key, "start");
+  const offer = await waiting;
+  await manager.stop(key);
+  await turn;
+  assert.throws(
+    () => manager.answer(key, { kind: "permission", id: offer.id, revision: 1, allow: true }),
+    /no longer current/,
+  );
+  await assert.rejects(stat(join(spec.worktree, "withdrawn")), { code: "ENOENT" });
+  await manager.close(key);
+  const other = await manager.open({ ...spec, generation: 2 });
+  client.setResponses([assistant("", { stopReason: "error", errorMessage: "fixture-credential" })]);
+  await assert.rejects(manager.prompt(other, "try"), /Check the model/);
+  assert.deepEqual(events.at(-1)?.data, { type: "state", state: "failed" });
+  assert.doesNotMatch(JSON.stringify(events), /fixture-credential/);
+  await manager.close(other);
+});
+
+test("Pi discovery without a login does not create a credential store", async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), "aetheris-pi-empty-"));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const dir = join(profile, "nonexistent");
+  const connection = await new PiAdapter(profile, dir).discover();
+  assert.deepEqual(connection.options, []);
+  assert.match(connection.issue ?? "", /login/);
+  await assert.rejects(stat(dir), { code: "ENOENT" });
+});
+
+test("Pi routes steer and follow-up through the live worker turn", {
+  timeout: 10000,
+}, async (t) => {
+  const { manager, spec, client } = await fixture(t);
+  const key = await manager.open(spec);
+  let input = "";
+  client.setResponses([
+    async () => {
+      await manager.intervene(key, "steer", "steering message");
+      await manager.intervene(key, "follow-up", "next message");
+      return assistant("first response");
+    },
+    (ctx) => {
+      input = JSON.stringify(ctx);
+      return assistant("second response");
+    },
+    (ctx) => {
+      input = JSON.stringify(ctx);
+      return assistant("last response");
+    },
+  ]);
+  await manager.prompt(key, "start");
+  assert.match(input, /steering message/);
+  assert.match(input, /next message/);
+  await manager.close(key);
+});

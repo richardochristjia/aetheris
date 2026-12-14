@@ -6,6 +6,8 @@ import { git, gitFixture } from "../.harness/fixture";
 import { prepareTask } from "../src/main/worktrees";
 import { newTask } from "../src/shared/contracts";
 
+const model = { provider: "fixture", model: "demo", account: "offline" };
+
 test("two concurrent tasks check out pinned commits without touching staged, unstaged or untracked work", async (t) => {
   const { project, profile, file } = gitFixture(t);
   function source() {
@@ -20,8 +22,8 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
   }
   const before = source();
   const [one, two] = await Promise.all([
-    prepareTask(profile, { project, base: "baseline", backend: "pi", brief: "First" }),
-    prepareTask(profile, { project, base: "main", backend: "claude", brief: "Second" }),
+    prepareTask(profile, { ...model, project, base: "baseline", backend: "pi", brief: "First" }),
+    prepareTask(profile, { ...model, project, base: "main", backend: "claude", brief: "Second" }),
   ]);
   assert.notEqual(one.worktree, two.worktree);
   assert.notEqual(one.id, two.id);
@@ -40,7 +42,7 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
 
 test("invalid roots, refs, source-contained profiles and symlinked worktree folders are rejected", async (t) => {
   const { project, profile } = gitFixture(t);
-  const details = { project, base: "HEAD", backend: "pi" as const, brief: "Review" };
+  const details = { ...model, project, base: "HEAD", backend: "pi" as const, brief: "Review" };
   const nested = join(project, "nested");
   mkdirSync(nested);
   await assert.rejects(prepareTask(profile, { ...details, project: nested }), /root folder/);
@@ -59,11 +61,20 @@ test("invalid roots, refs, source-contained profiles and symlinked worktree fold
 });
 
 test("a request contains only a selected repository token, allowed worker, base and brief", () => {
-  const input = { projectToken: crypto.randomUUID(), backend: "pi", base: "HEAD", brief: "Check" };
+  const input = {
+    ...model,
+    projectToken: crypto.randomUUID(),
+    backend: "pi",
+    base: "HEAD",
+    brief: "Check",
+  };
   assert.ok(newTask.safeParse(input).success);
   for (const change of [
     { project: "/tmp" },
     { backend: "shell" },
+    { model: "" },
+    { account: null },
+    { provider: "bad\nvalue" },
     { brief: " " },
     { base: "-h" },
     { base: "foo\0bar" },
