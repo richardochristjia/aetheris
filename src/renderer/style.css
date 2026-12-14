@@ -1,0 +1,53 @@
+:root {
+  font:
+    15px / 1.5 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  color-scheme: light dark;
+}
+body {
+  margin: 0;
+}
+main {
+  padding: 32px;
+  margin-inline: auto;
+  max-width: 54rem;
+  overflow-wrap: anywhere;
+}
+fieldset {
+  display: grid;
+  gap: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 12px;
+  padding: 1.5rem;
+  min-width: 0;
+}
+legend,
+label {
+  font-weight: 600;
+}
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  font-weight: 400;
+  padding: 0.4rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+input,
+textarea,
+select {
+  display: block;
+  box-sizing: border-box;
+  margin-top: 0.25rem;
+  width: 100%;
+}
+button:enabled {
+  cursor: pointer;
+}
+button[type="submit"]:enabled {
+  color: white;
+  background: #1259ca;
+}

@@ -1,0 +1,160 @@
+import { randomUUID } from "node:crypto";
+import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { app, BrowserWindow, dialog, ipcMain, utilityProcess } from "electron";
+import { isRunning, newTask, type SelectedProject, type TaskSummary } from "../shared/contracts";
+import type { Command, Reply, Request } from "./worker";
+
+const page = join(import.meta.dirname, "../renderer/index.html");
+
+function openWindow() {
+  const window = new BrowserWindow({
+    width: 1100,
+    height: 760,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+    },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  void window.loadFile(page);
+  return window;
+}
+
+function startWorker() {
+  const child = utilityProcess.fork(
+    join(import.meta.dirname, "worker.js"),
+    [app.getPath("userData")],
+    {
+      serviceName: "Aetheris local worker",
+    },
+  );
+  let nextId = 0;
+  let exited = false;
+  const pending = new Map<number, (reply: Reply) => void>();
+  child.on("message", (reply: Reply) => pending.get(reply.id)?.(reply));
+  child.on("exit", () => {
+    exited = true;
+    for (const [id, done] of pending) done({ id, error: "Local worker stopped." });
+  });
+
+  function request(command: Command): Promise<TaskSummary[]> {
+    return new Promise((resolve, reject) => {
+      if (exited) throw new Error("Restart Aetheris to reconnect to the local worker.");
+      const id = ++nextId;
+      const timer = setTimeout(
+        () => {
+          pending.delete(id);
+          reject(new Error("Local worker did not respond."));
+        },
+        command.type === "list" ? 10000 : 400000,
+      );
+      pending.set(id, (reply) => {
+        pending.delete(id);
+        clearTimeout(timer);
+        if ("error" in reply) reject(new Error(reply.error));
+        else resolve(reply.result);
+      });
+      child.postMessage({ id, command } satisfies Request);
+    });
+  }
+  return { request, stop: () => child.kill() };
+}
+
+app.whenReady().then(() => {
+  const worker = startWorker();
+  let quitting = false;
+  let allowQuit = false;
+  let window: BrowserWindow;
+
+  let selected: { token: string; path: string } | undefined;
+  function validate(event: Electron.IpcMainInvokeEvent, count: number, expected = 0) {
+    if (
+      window.isDestroyed() ||
+      event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame ||
+      event.senderFrame.url !== pathToFileURL(page).href ||
+      count !== expected ||
+      quitting
+    ) {
+      throw new Error("Invalid task request.");
+    }
+  }
+
+  ipcMain.handle("repository:pick", async (event, ...args): Promise<SelectedProject | null> => {
+    validate(event, args.length);
+    const result = await dialog.showOpenDialog(window, {
+      title: "Choose Git repository",
+      properties: ["openDirectory"],
+    });
+    validate(event, args.length);
+    if (result.canceled || !result.filePaths[0]) return null;
+    selected = { token: randomUUID(), path: result.filePaths[0] };
+    return { token: selected.token, name: basename(selected.path) };
+  });
+  ipcMain.handle("tasks:prepare", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = newTask.safeParse(args[0]);
+    if (!input.success) throw new Error("Check your base, brief and worker.");
+    const { projectToken, ...details } = input.data;
+    if (!selected || selected.token !== projectToken)
+      throw new Error("Select the repository again.");
+    const project = selected.path;
+    selected = undefined;
+    return worker.request({ type: "prepare", details: { ...details, project } });
+  });
+  ipcMain.handle("tasks:list", (event, ...args) => {
+    validate(event, args.length);
+    return worker.request({ type: "list" });
+  });
+  window = openWindow();
+  app.on("window-all-closed", () => {
+    // The worker belongs to the app, independent of the window's lifetime.
+  });
+  app.on("activate", () => {
+    if (quitting) return;
+    if (window.isDestroyed()) {
+      selected = undefined;
+      window = openWindow();
+    } else window.focus();
+  });
+
+  async function confirmQuit() {
+    const active = await worker.request({ type: "list" }).then(
+      (tasks) => tasks.some((task) => isRunning(task.state)),
+      () => null,
+    );
+    if (active !== false) {
+      const choice = await dialog.showMessageBox({
+        type: "warning",
+        message: active
+          ? "Quit and interrupt active tasks?"
+          : "Task status is unavailable. Quit anyway?",
+        detail: "Your worktrees will be preserved. Close the window to leave tasks running.",
+        buttons: ["Keep Running", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (choice.response !== 1) return;
+    }
+    await worker.request({ type: "shutdown" }).catch(() => {
+      // Recovery will reconcile stale rows if the worker is no longer responding.
+    });
+    worker.stop();
+    allowQuit = true;
+    app.quit();
+  }
+
+  app.on("before-quit", (event) => {
+    if (allowQuit) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    void confirmQuit().finally(() => {
+      quitting = false;
+    });
+  });
+});

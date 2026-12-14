@@ -1,0 +1,78 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, realpath } from "node:fs/promises";
+import { join, sep } from "node:path";
+import { promisify } from "node:util";
+import type { NewTask } from "../shared/contracts";
+import type { Task } from "./storage";
+
+const execute = promisify(execFile);
+export class PreparationError extends Error {}
+
+async function git(cwd: string, ...args: string[]) {
+  // A GUI launched from a Git hook or another worktree may inherit its index and repository.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+  const { stdout } = await execute("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+    cwd,
+    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
+    timeout: 120000,
+  });
+  return stdout.replace(/\n$/, "");
+}
+
+export type Preparation = Omit<NewTask, "projectToken"> & { project: string };
+
+export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
+  const project = await realpath(input.project).catch(() => {
+    throw new PreparationError("Choose an existing Git repository.");
+  });
+  const top = await git(project, "rev-parse", "--show-toplevel").catch(() => {
+    throw new PreparationError("Check that Git is installed and choose a Git working directory.");
+  });
+  if ((await realpath(top)) !== project) {
+    throw new PreparationError("Select the root folder of the repository.");
+  }
+  const base = await git(
+    project,
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${input.base}^{commit}`,
+  ).catch(() => {
+    throw new PreparationError("Choose a branch, tag or commit available in the local repository.");
+  });
+
+  const root = join(await realpath(profile), "worktrees");
+  if (root === project || root.startsWith(project + sep)) {
+    throw new PreparationError("The task directory must be outside the source checkout.");
+  }
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  if ((await realpath(root)) !== root)
+    throw new PreparationError("The task directory cannot be a symbolic link.");
+
+  const id = randomUUID();
+  const worktree = join(root, id);
+  await mkdir(worktree, { mode: 0o700 });
+  // Use a pinned commit and leave branching to the selected workflow. Never clean a failed checkout.
+  await git(project, "worktree", "add", "--detach", "--", worktree, base).catch(() => {
+    throw new PreparationError(
+      "Could not create the worktree. Check disk space and inspect git worktree list.",
+    );
+  });
+  return {
+    id,
+    project,
+    base,
+    worktree,
+    brief: input.brief,
+    backend: input.backend,
+    provider: input.backend,
+    model: "default",
+    account: "default",
+    generation: 1,
+    sessionRef: null,
+    state: "prepared",
+  };
+}

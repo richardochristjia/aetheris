@@ -1,0 +1,42 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import { rm } from "node:fs/promises";
+
+export function git(cwd: string, ...args: string[]) {
+  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+  }).trimEnd();
+}
+
+export function gitFixture(t: TestContext) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "aetheris-fixture-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = join(root, "Sample project");
+  const profile = join(root, "profile");
+  mkdirSync(profile);
+  mkdirSync(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "config", "user.name", "Fixture");
+  git(project, "config", "user.email", "fixture@example.invalid");
+  const file = join(project, "notes.txt");
+  writeFileSync(file, "initial");
+  git(project, "add", "notes.txt");
+  git(project, "commit", "-qm", "Initial");
+  git(project, "tag", "baseline");
+  writeFileSync(file, "committed");
+  git(project, "commit", "-qam", "Second");
+  writeFileSync(file, "staged");
+  git(project, "add", "notes.txt");
+  writeFileSync(file, "local");
+  writeFileSync(join(project, "untracked"), "untracked");
+  return { project, profile, file };
+}
