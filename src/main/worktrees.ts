@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { mkdir, readFile, realpath } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { NewTask } from "../shared/contracts";
 import type { Task } from "./storage";
@@ -24,8 +24,9 @@ async function git(cwd: string, ...args: string[]) {
 
 export async function verifyLocalBranch(worktree: string, name: string, base: string) {
   if ((await realpath(worktree)) !== worktree) return false;
-  const head = await git(worktree, "symbolic-ref", "--short", "HEAD");
-  return head === name && (await git(worktree, "rev-parse", "--verify", "HEAD")) !== base;
+  if ((await git(worktree, "symbolic-ref", "--short", "HEAD")) !== name) return false;
+  const head = await git(worktree, "rev-parse", "--verify", "HEAD");
+  return head !== base && (await git(worktree, "merge-base", base, head)) === base;
 }
 
 export type Preparation = Omit<NewTask, "projectToken"> & { project: string };
@@ -90,11 +91,24 @@ export async function hasOriginalWorktree(profile: string, task: Task) {
   try {
     const expected = join(await realpath(profile), "worktrees", task.id);
     if (task.worktree !== expected || (await realpath(expected)) !== expected) return false;
-    const [top, registered] = await Promise.all([
+    const common = (cwd: string) =>
+      git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const [top, registered, projectGit, checkoutGit, metadata] = await Promise.all([
       git(expected, "rev-parse", "--show-toplevel"),
       git(task.project, "worktree", "list", "--porcelain", "-z"),
+      common(task.project),
+      common(expected),
+      git(expected, "rev-parse", "--absolute-git-dir"),
     ]);
-    return top === expected && registered.split("\0").includes(`worktree ${expected}`);
+    if (
+      top !== expected ||
+      projectGit !== checkoutGit ||
+      !registered.split("\0").includes(`worktree ${expected}`)
+    )
+      return false;
+    // A stale worktree registration can still list this path after a directory swap.
+    const backlink = await readFile(join(metadata, "gitdir"), "utf8");
+    return resolve(metadata, backlink.trimEnd()) === join(expected, ".git");
   } catch {
     return false;
   }

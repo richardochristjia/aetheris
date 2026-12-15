@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Briefing, BriefingRequest, TaskSummary } from "../shared/contracts";
 import type { SessionKey } from "../shared/session";
 import { SessionError, SessionManager, type SessionAdapter } from "./session/manager";
+import { maskCredentialFields } from "./masking";
 import { stepNames } from "./workflow";
 
 // Allowlist structured observations. Never send a brief, path, helper name,
@@ -32,8 +33,8 @@ export function factsFor(task: TaskSummary) {
 }
 
 function mask(text: string) {
-  return text
-    .replace(/-----BEGIN [^-]+-----[\s\S]*/gi, "[masked]")
+  const safe = text.replace(/-----BEGIN [^-]+-----[\s\S]*/gi, "[masked]");
+  return maskCredentialFields(safe)
     .replace(
       /\b(?:[\w.-]*(?:password|token|api[_-]?key|secret)|authorization)\s*[:=]\s*[^\n]*/gi,
       "[masked]",

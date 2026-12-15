@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ConversationView, ReviewRequest } from "../shared/contracts";
 import type { Answer, Offer, SessionEvent, SessionKey } from "../shared/session";
 import type { EvidenceBaseline } from "./evidence";
+import { maskCredentialFields } from "./masking";
 import { LavishReview } from "./lavish";
 import { SessionError, type SessionSpec } from "./session/manager";
 
@@ -9,20 +10,17 @@ const textLimit = 64000;
 const expired = "This request has expired or changed.";
 
 function display(text: string) {
-  return text
+  const safe = text
     .replace(
       /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
       "[private key]",
     )
     .replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_\w+|github_pat_\w+|Bearer\s+[\w.=-]+)/gi, "[credential]")
     .replace(
-      /((?:token|password|secret|api[_-]?key)["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi,
-      "$1[hidden]",
-    )
-    .replace(
       /(?:^|[\s"'=])(?:~?\/[^\s"'\\]*)?\/(?:\.ssh|\.aws|\.claude\.json|auth\.json|\.env)(?:\/[^\s"'\\]*)?/g,
       "[private path]",
     );
+  return maskCredentialFields(safe);
 }
 
 function present(offer: Offer): Offer {
@@ -105,7 +103,9 @@ export class Conversation {
         this.review?.clear(data.file);
         break;
       case "turn-end": {
-        if (this.native.size || this.review?.pending) return;
+        if (this.native.size) return;
+        // A review owns the decision. Once it expires, only allow a new plain reply.
+        if (this.review?.pending || this.review?.needsInspection) return this.resume();
         const text = this.nextSegment ? "" : this.text.trim();
         const plan =
           this.approvePlan &&
@@ -135,10 +135,14 @@ export class Conversation {
     this.chat = { id: randomUUID(), revision: ++this.serial, kind: "session" };
   }
 
+  private get availableChat() {
+    return this.review?.pending ? undefined : this.chat;
+  }
+
   view(): ConversationView {
     const text = display(this.text);
     const offers = [...this.native.values()];
-    const chat = this.chat;
+    const chat = this.availableChat;
     if (chat && chat.kind !== "session") offers.push({ ...chat, kind: chat.kind, text });
     return {
       session: this.session,
@@ -152,7 +156,7 @@ export class Conversation {
 
   // Consume before dispatch so a second click cannot send a second prompt.
   take(answer: Answer): string | undefined {
-    const chat = this.chat;
+    const chat = this.availableChat;
     if (!chat || chat.id !== answer.id) {
       const offer = this.native.get(answer.id);
       if (!offer || offer.kind !== answer.kind || offer.revision !== answer.revision)

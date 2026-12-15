@@ -187,17 +187,17 @@ interface Client {
 
 // Only inspect helper launch arguments for an explicit ship-plan invocation. A path mentioned in free-form assistant output is not a run.
 function shipPlanSlug(spec: SessionSpec, prompt: unknown) {
-  if (
-    !spec.workflow?.commands ||
-    typeof prompt !== "string" ||
-    !/(?:^|\b(?:run|invoke|start)\s+(?:the\s+)?)[\x60/\w:-]*\bship-plan\b/i.test(prompt)
-  )
-    return;
+  if (!spec.workflow?.commands || typeof prompt !== "string") return;
+  const commands = prompt.matchAll(
+    /(?:^|\b(?:run|invoke|start)\s+(?:the\s+)?)[\x60"']?\/?([\w-]+:)?ship-plan[\x60"']?(?:\s+skill)?(?:\s+with\s+arguments?)?\s+[\x60"']?/gi,
+  );
+  const [command, another] = commands;
+  if (!command || another) return;
+  if (command[1] && `${command[1]}ship-plan` !== spec.workflow.commands.shipPlan) return;
+  const argument = prompt.slice(command.index + command[0].length);
   const marker = `${spec.worktree}/.plans/`;
-  const index = prompt.indexOf(marker);
-  if (index < 0 || (index > 0 && !/[\s"'`(]/.test(prompt[index - 1]))) return;
-  const rest = prompt.slice(index + marker.length);
-  return /^([\w-]{1,120})(?=\s|["'`)]|$)/.exec(rest)?.[1];
+  if (!argument.startsWith(marker)) return;
+  return /^([\w-]{1,120})(?=\s|["'\x60)]|$)/.exec(argument.slice(marker.length))?.[1];
 }
 
 function conversation(

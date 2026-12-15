@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import {
   briefingRequest,
   type BriefingRequest,
@@ -37,6 +38,7 @@ export class TaskRunner {
   private readonly sessions: SessionManager;
   private readonly asking = new Set<string>();
   private readonly cancelQuestions = new AbortController();
+  private readonly retiring = new Map<string, Promise<void>>();
   private readonly current = new Map<string, SessionKey>();
   private readonly conversations = new Map<string, Conversation>();
   private readonly workflows = new Map<string, WorkflowObserver>();
@@ -97,16 +99,22 @@ export class TaskRunner {
     if (data.type !== "state" && !this.closing) this.changed();
     if (data.type === "state") {
       this.store.update(taskId, generation, { state: data.state });
-      if (!this.closing) this.changed();
       if (!isRunning(data.state)) {
         this.workflows.get(taskId)?.close();
         this.workflows.delete(taskId);
         this.current.delete(taskId);
         this.conversations.get(taskId)?.close();
         this.conversations.delete(taskId);
-        // Let the adapter finish emitting its final event before releasing it.
-        if (!this.closing) setImmediate(() => void this.sessions.close(event).catch(() => {}));
+        if (!this.closing) {
+          // Let the final event unwind, but keep ownership through native cleanup.
+          const cleanup = setImmediate()
+            .then(() => this.sessions.close(event))
+            .catch(() => {})
+            .finally(() => this.retiring.delete(taskId));
+          this.retiring.set(taskId, cleanup);
+        }
       }
+      if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
   }
@@ -204,11 +212,17 @@ export class TaskRunner {
   }
 
   busy() {
-    return this.preparing > 0 || this.store.list().some((task) => isRunning(task.state));
+    return (
+      this.preparing > 0 ||
+      this.retiring.size > 0 ||
+      this.store.list().some((task) => isRunning(task.state))
+    );
   }
 
   async resume(input: ResumeRequest) {
     const { taskId, generation } = resumeRequest.parse(input);
+    const cleanup = this.retiring.get(taskId);
+    if (cleanup) await cleanup;
     if (this.closing) throw new SessionError("Aetheris is shutting down.");
     const task = this.store.get(taskId);
     if (!task || !canRecover(task.state) || task.generation !== generation)
@@ -216,7 +230,7 @@ export class TaskRunner {
     const ref = reference(task.sessionRef, task.backend);
     if (!ref) throw new SessionError("Session reference unavailable. Inspect the saved worktree.");
 
-    // Reserve a fresh generation before any asynchronous validation. Neither the
+    // Reserve a fresh generation before asynchronous checkout validation. Neither the
     // caller nor a repeated click can change the worker, worktree or prompt.
     const next = generation + 1;
     this.store.update(taskId, generation, { generation: next, state: "starting" });
@@ -305,6 +319,7 @@ export class TaskRunner {
           this.store.update(task.id, task.generation, { state: "failed" });
           this.issues.set(task.id, failure(error));
           this.changed();
+          await this.retiring.get(task.id);
         }
       }
       return this.closing ? [] : this.list();
@@ -317,7 +332,10 @@ export class TaskRunner {
     this.closing = true;
     this.cancelQuestions.abort();
     const keys = [...this.current.values()];
-    await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
+    await Promise.allSettled([
+      ...this.retiring.values(),
+      ...keys.map((key) => this.sessions.close(key)),
+    ]);
     this.store.interruptRunning();
     this.store.close();
   }

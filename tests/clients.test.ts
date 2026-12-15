@@ -562,7 +562,7 @@ test("Claude binds approval and the runner to parent tool calls, and excludes no
             name: "Agent",
             input: {
               prompt:
-                "Run the workflow:ship-plan skill with arguments /fixture/.plans/notes phased",
+                "Read /fixture/.plans/old for context. Run the workflow:ship-plan skill with arguments /fixture/.plans/notes phased",
             },
           },
         ],
@@ -572,6 +572,21 @@ test("Claude binds approval and the runner to parent tool calls, and excludes no
     { ...start, task_type: "local_bash" },
     { ...start, ambient: true },
     { ...start, tool_use_id: "run" },
+    {
+      ...start,
+      task_id: "single",
+      prompt: "Run the workflow:ship-plan skill with arguments /fixture/.plans/notes phased",
+    },
+    {
+      ...start,
+      task_id: "ambiguous",
+      prompt: "Run ship-plan /fixture/.plans/a phased or run ship-plan /fixture/.plans/b simple",
+    },
+    {
+      ...start,
+      task_id: "unbound",
+      prompt: "Run ship-plan later. Read /fixture/.plans/a for context.",
+    },
     {
       ...start,
       task_id: "b",
@@ -591,6 +606,9 @@ test("Claude binds approval and the runner to parent tool calls, and excludes no
     ),
     [
       ["a", "01", undefined, "running", "notes"],
+      ["single", "01", undefined, "running", "notes"],
+      ["ambiguous", "01", undefined, "running", undefined],
+      ["unbound", "01", undefined, "running", undefined],
       ["b", "02", "a", "running", undefined],
       ["b", "02", undefined, "stopped", undefined],
     ],

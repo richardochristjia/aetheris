@@ -123,7 +123,12 @@ test("permissions cannot approve plans, and superseded or withdrawn provider req
           id: "tool",
           revision: 1,
           tool: "Read",
-          detail: "/Users/alice/.ssh/key password=sensitive",
+          detail: JSON.stringify({
+            command:
+              '/Users/alice/.ssh/key password=sensitive Authorization: Bearer credentialvalue token="nested words"',
+            password: 'demo "private phrase" here',
+            api_key: "fixturevalue",
+          }),
         }),
       );
       answers.push(
@@ -134,7 +139,10 @@ test("permissions cannot approve plans, and superseded or withdrawn provider req
   await runner.discover();
   const [task] = await runner.start({ ...details, project });
   assert.equal(task.state, "awaiting-input");
-  assert.doesNotMatch(JSON.stringify(task), /sensitive|alice|\.ssh/);
+  assert.doesNotMatch(
+    JSON.stringify(task),
+    /sensitive|alice|\.ssh|private phrase|fixturevalue|credentialvalue|nested words/,
+  );
   assert.ok(task.conversation);
   const { session } = task.conversation;
   const permission = { id: "tool", revision: 1, kind: "permission", allow: false } as const;
@@ -232,6 +240,7 @@ test("only the current nested Lavish page can be opened, and a new revision revo
   );
   writeFileSync(file, "second revision");
   await assert.rejects(runner.openReview(request), /expired/);
+  assert.equal(live().reply, undefined, "a running turn cannot yet receive a reply");
   ctx.emit(offer, "first");
   assert.equal(live().review, undefined);
   ctx.emit(offer, "second");
@@ -247,4 +256,47 @@ test("only the current nested Lavish page can be opened, and a new revision revo
   await assert.rejects(runner.openReview({ session, review: updated }), /expired/);
   assert.equal(lavishResult("not a receipt"), undefined);
   await runner.shutdown();
+});
+
+test("a finished turn permits a plain reply after its Lavish review expires", async (t) => {
+  const { project, profile } = gitFixture(t);
+  let file = "";
+  const prompts: string[] = [];
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("claude", async (spec, context, prompt) => {
+      prompts.push(prompt);
+      if (prompts.length > 1) return;
+      assert.ok(spec.worktree);
+      file = join(spec.worktree, "approval.html");
+      writeFileSync(file, "review");
+      context.emit({ type: "review", file, url: url(file) });
+      context.emit({ type: "text", text: plan });
+    }),
+  ]);
+  try {
+    await runner.discover();
+    await runner.start({ ...details, project });
+    const view = () => runner.list()[0].conversation;
+    for (let i = 0; i < 200 && !view()?.review; i++) await setTimeout(5);
+    const pending = view();
+    assert.ok(pending?.review);
+    assert.equal(pending.reply, undefined);
+    assert.deepEqual(pending.offers, []);
+    const { session, review } = pending;
+    writeFileSync(file, "new review");
+    await assert.rejects(runner.openReview({ session, review }), /expired/);
+    const expired = view();
+    assert.ok(expired?.checkSession);
+    assert.deepEqual(expired.offers, []);
+    const { reply } = expired;
+    assert.ok(reply);
+    assert.throws(
+      () => runner.respond({ session, answer: { ...reply, kind: "plan", approve: true } }),
+      /expired/,
+    );
+    runner.respond({ session, answer: { ...reply, kind: "question", text: "Please refresh." } });
+    assert.equal(prompts.at(-1), "Please refresh.");
+  } finally {
+    await runner.shutdown();
+  }
 });

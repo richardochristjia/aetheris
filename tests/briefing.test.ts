@@ -217,3 +217,25 @@ test("offline failure, duplicate requests and shutdown leave task cards usable",
   await runner.shutdown();
   await cancelled;
 });
+
+test("First Mate masks quoted credentials in both directions", async () => {
+  const sample = JSON.stringify({ password: "demo private phrase", api_key: "fixturevalue" });
+  let question = "";
+  const adapter = offlineAdapter("pi", async (_spec, context, prompt) => {
+    question = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1)).question;
+    context.emit({
+      type: "text",
+      text: JSON.stringify({ answer: sample, citations: ["session"] }),
+    });
+  });
+  const result = await askFirstMate(
+    task,
+    { ...request, question: sample },
+    [adapter],
+    new AbortController().signal,
+  );
+  for (const text of [question, result.answer]) {
+    assert.doesNotMatch(text, /private phrase|fixturevalue/);
+    assert.match(text, /\[masked\]/);
+  }
+});

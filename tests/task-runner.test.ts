@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { git, gitFixture } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
 import { SessionError, type SessionContext } from "../src/main/session/manager";
@@ -227,9 +228,57 @@ test("recovery rejects wrong references, missing history and a substituted workt
   assert.equal(failed.state, "interrupted");
   assert.equal(failed.issue, "Pi history is missing.");
   assert.ok(!JSON.stringify(failed).includes("/fixture/"));
-  const { rename, symlink } = await import("node:fs/promises");
+  const { mkdir, rename, symlink, unlink } = await import("node:fs/promises");
   await rename(row.worktree, `${row.worktree}-saved`);
   await symlink(project, row.worktree);
   await assert.rejects(missing.resume({ ...request, generation: 2 }), /worktree unavailable/);
+  await unlink(row.worktree);
+  await mkdir(row.worktree);
+  git(row.worktree, "init", "-q", "-b", "main");
+  await assert.rejects(missing.resume({ ...request, generation: 3 }), /worktree unavailable/);
   assert.equal(opens, 1);
+});
+
+test("same-task resume and shutdown wait for the previous adapter to close", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const adapter = offlineAdapter("pi");
+  const open = adapter.open.bind(adapter);
+  const generations: number[] = [];
+  let release!: () => void;
+  adapter.open = async (spec, context, ref) => {
+    generations.push(spec.generation);
+    const session = await open(spec, context, ref);
+    session.close = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    return session;
+  };
+  const runner = new TaskRunner(profile, [adapter]);
+  await runner.discover();
+  const [task] = await runner.start({ ...selection, project, base: "main", brief: "Check" });
+  async function stop() {
+    const current = runner.list()[0].conversation;
+    assert.ok(current);
+    await runner.control({ session: current.session, action: "stop" });
+    await nextTurn();
+    assert.ok(runner.busy());
+  }
+  await stop();
+  const resuming = runner.resume({ taskId: task.id, generation: task.generation });
+  await nextTurn();
+  assert.equal(runner.list()[0].generation, task.generation);
+  assert.deepEqual(generations, [1]);
+  release();
+  await resuming;
+  assert.deepEqual(generations, [1, 2]);
+  await stop();
+  let finished = false;
+  const shutdown = runner.shutdown().then(() => {
+    finished = true;
+  });
+  await nextTurn();
+  assert.equal(finished, false);
+  release();
+  await shutdown;
 });
