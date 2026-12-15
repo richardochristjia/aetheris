@@ -1,19 +1,12 @@
 import { useState } from "react";
-import type { TaskState, TaskSummary, WorkflowView } from "../shared/contracts";
+import type { TaskSummary, WorkflowView } from "../shared/contracts";
 import { FirstMate } from "./FirstMate";
 import { Session } from "./Session";
+import { attention, stateLabel } from "./task-labels";
+
+export { attention, stateLabel };
 
 export const workerName = { pi: "Pi", claude: "Claude", antigravity: "Antigravity" };
-export const stateLabel: Record<TaskState, string> = {
-  starting: "Starting",
-  prepared: "Prepared",
-  active: "Active",
-  "awaiting-input": "Awaiting input",
-  stopped: "Stopped",
-  interrupted: "Interrupted",
-  completed: "Completed",
-  failed: "Failed",
-};
 const phases = {
   forge: "Forge",
   "approve-plan": "Approve Plan",
@@ -26,22 +19,6 @@ const deliveryMode = {
   pr: "Pull request",
   "draft-pr": "Draft pull request",
 };
-
-export function attention(task: TaskSummary) {
-  const view = task.conversation;
-  if (task.state === "interrupted") return "Inspect session";
-  if (view?.review) return "Review in Lavish";
-  switch (view?.offers[0]?.kind) {
-    case "permission":
-      return "Review permission";
-    case "question":
-      return "Answer question";
-    case "plan":
-      return "Review plan";
-  }
-  if (view?.checkSession || task.state === "awaiting-input" || task.workflow?.issue)
-    return "Check session";
-}
 
 export function progress(task: TaskSummary) {
   const workflow = task.workflow;

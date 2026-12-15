@@ -1,0 +1,28 @@
+import type { TaskState, TaskSummary } from "../shared/contracts";
+
+export const stateLabel: Record<TaskState, string> = {
+  starting: "Starting",
+  prepared: "Prepared",
+  active: "Active",
+  "awaiting-input": "Awaiting input",
+  stopped: "Stopped",
+  interrupted: "Interrupted",
+  completed: "Completed",
+  failed: "Failed",
+};
+
+export function attention(task: TaskSummary) {
+  const view = task.conversation;
+  if (task.state === "interrupted") return "Inspect session";
+  if (view?.review) return "Review in Lavish";
+  switch (view?.offers[0]?.kind) {
+    case "permission":
+      return "Review permission";
+    case "question":
+      return "Answer question";
+    case "plan":
+      return "Review plan";
+  }
+  if (view?.checkSession || task.state === "awaiting-input" || task.workflow?.issue)
+    return "Check session";
+}

@@ -40,3 +40,23 @@ export function gitFixture(t: TestContext) {
   writeFileSync(join(project, "untracked"), "untracked");
   return { project, profile, file };
 }
+
+/** Three small repositories (alpha, beta, gamma) for tests that need a populated Home. */
+export function threeRepositories(t: TestContext) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "aetheris-fixture-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = join(root, "profile");
+  mkdirSync(profile);
+  const projects = ["alpha", "beta", "gamma"].map((name) => {
+    const project = join(root, name);
+    mkdirSync(project);
+    git(project, "init", "-q", "-b", "main");
+    git(project, "config", "user.name", "Fixture");
+    git(project, "config", "user.email", "fixture@example.invalid");
+    writeFileSync(join(project, "notes.txt"), name);
+    git(project, "add", "notes.txt");
+    git(project, "commit", "-qm", "Initial");
+    return project;
+  });
+  return { profile, projects };
+}

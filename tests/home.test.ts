@@ -1,0 +1,477 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { TaskState, TaskSummary } from "../src/shared/contracts";
+import { AGENTS } from "../src/renderer/home/Avatar";
+import { parsePanels } from "../src/renderer/home/panels";
+import {
+  activityFrom,
+  activityOpacity,
+  appendActivity,
+  CREW_NAMES,
+  cardPlacement,
+  crewLabel,
+  crewName,
+  crewState,
+  depth,
+  departures,
+  DONE_LIMIT,
+  fallMotion,
+  groupTasks,
+  type LayoutCrew,
+  layoutRings,
+  MAX_ACTIVITY,
+  nextSpeed,
+  place,
+  RING_SPECS,
+  ringRadius,
+  rowName,
+  sceneScale,
+  sparkDots,
+  spawnMotion,
+  wrapAngle,
+  briefTitle,
+} from "../src/renderer/home/model";
+import { createOrbitLoop, type OrbitLoopDeps } from "../src/renderer/home/orbit-loop";
+
+let counter = 0;
+function summary(patch: Partial<TaskSummary> = {}): TaskSummary {
+  counter += 1;
+  return {
+    id: `task-${counter}`,
+    generation: 1,
+    backend: "pi",
+    projectName: "alpha",
+    key: `ALP-${counter}`,
+    repository: "alpha",
+    crew: "he",
+    modelLabel: "demo",
+    state: "active",
+    mode: "ordinary",
+    brief: "Do the thing\nmore detail",
+    ...patch,
+  };
+}
+const offer = (id: string, kind: "plan" | "permission" | "question" = "plan", revision = 1) => ({
+  id,
+  revision,
+  ...(kind === "permission"
+    ? { kind, tool: "Bash", detail: "npm test" }
+    : { kind, text: "secret worker prose" }),
+});
+function withOffers(task: TaskSummary, ...offers: ReturnType<typeof offer>[]): TaskSummary {
+  return {
+    ...task,
+    state: "awaiting-input",
+    conversation: {
+      session: { taskId: task.id, backend: "pi", sessionId: "s", generation: 1 },
+      offers,
+      text: "",
+      checkSession: false,
+    },
+  };
+}
+const crew = (id: string, repository: string, leaving = false): LayoutCrew => ({
+  id,
+  repository,
+  leaving,
+});
+const many = (repository: string, n: number, prefix = repository) =>
+  Array.from({ length: n }, (_, i) => crew(`${prefix}${i}`, repository));
+
+test("the busiest repository takes the outer ring and the next one the inner", () => {
+  const { rings, ranked } = layoutRings([...many("a", 1), ...many("b", 3), ...many("c", 2)]);
+  assert.deepEqual(ranked, ["b", "c", "a"]);
+  assert.equal(rings[0]?.id, "outer");
+  assert.equal(rings[1]?.id, "inner");
+  assert.deepEqual(rings[0]?.repositories.slice(0, 1), ["b"]);
+  assert.deepEqual(rings[1]?.repositories.slice(0, 1), ["c"]);
+});
+
+test("a tie in live crew keeps the order repositories first appeared in", () => {
+  assert.deepEqual(layoutRings([crew("1", "x"), crew("2", "y")]).ranked, ["x", "y"]);
+});
+
+test("the third repository joins the less crowded ring, the outer ring on a tie", () => {
+  const crowdedOuter = layoutRings([...many("a", 3), ...many("b", 1), ...many("c", 1)]);
+  assert.deepEqual(
+    crowdedOuter.rings.map((r) => r.repositories),
+    [["a"], ["b", "c"]],
+  );
+  const tie = layoutRings([...many("a", 2), ...many("b", 2), ...many("c", 1)]);
+  assert.deepEqual(
+    tie.rings.map((r) => r.repositories),
+    [["a", "c"], ["b"]],
+  );
+});
+
+test("a single repository gets one ring; no crew gets none", () => {
+  assert.deepEqual(
+    layoutRings(many("a", 2)).rings.map((r) => r.id),
+    ["outer"],
+  );
+  assert.deepEqual(layoutRings([]).rings, []);
+});
+
+test("a crewmate falling home is not counted for rank or spacing but stays on its ring", () => {
+  const layout = layoutRings([
+    crew("1", "a", true),
+    crew("2", "a"),
+    crew("3", "b"),
+    crew("4", "b"),
+  ]);
+  assert.deepEqual(layout.ranked, ["b", "a"]);
+  const ring = layout.rings.find((r) => r.repositories.includes("a"));
+  assert.deepEqual(ring?.members, ["1", "2"]);
+  assert.deepEqual(ring?.active, ["2"]);
+  // The last crewmate of a repository still has a ring to fall from.
+  assert.equal(layoutRings([crew("z", "solo", true)]).rings[0]?.members[0], "z");
+});
+
+test("ring radius grows from its minimum to its maximum at the cap", () => {
+  const { rMin, rMax, cap } = RING_SPECS.outer;
+  assert.equal(ringRadius(RING_SPECS.outer, 0), rMin);
+  assert.equal(ringRadius(RING_SPECS.outer, 1), rMin);
+  assert.equal(ringRadius(RING_SPECS.outer, cap), rMax);
+  assert.equal(ringRadius(RING_SPECS.outer, cap + 5), rMax);
+  assert.ok(ringRadius(RING_SPECS.outer, 4) > rMin && ringRadius(RING_SPECS.outer, 4) < rMax);
+});
+
+test("place projects a tilted ring around the core; depth scales the near side up", () => {
+  const flat = { tilt: 0, orient: 0 };
+  const east = place(flat, 100, 0, 380, 258);
+  assert.deepEqual([east.x, east.y, east.z], [480, 258, 0]);
+  const tilted = place({ tilt: Math.PI / 2, orient: 0 }, 100, Math.PI / 2, 0, 0);
+  assert.ok(Math.abs(tilted.z - 100) < 1e-9 && Math.abs(tilted.y) < 1e-9);
+  const near = depth(100, 100);
+  const far = depth(-100, 100);
+  assert.ok(near.scale > far.scale && near.alpha > far.alpha && near.zIndex > far.zIndex);
+  assert.equal(near.alpha, 1);
+  assert.equal(far.alpha, 0.62);
+});
+
+test("wrapAngle lands in -pi..pi", () => {
+  assert.ok(
+    Math.abs(wrapAngle(3 * Math.PI) - Math.PI) < 1e-9 ||
+      Math.abs(wrapAngle(3 * Math.PI) + Math.PI) < 1e-9,
+  );
+  assert.ok(Math.abs(wrapAngle(0.5 - 4 * Math.PI) - 0.5) < 1e-9);
+});
+
+test("spawn eases out of the core and fall eases back into it, then is done", () => {
+  assert.deepEqual(spawnMotion(0), { reach: 0, scale: 0.35, alpha: 0, done: false });
+  const arrived = spawnMotion(1);
+  assert.deepEqual(arrived, { reach: 1, scale: 1, alpha: 1, done: true });
+  assert.deepEqual(fallMotion(0), { reach: 1, scale: 1, alpha: 1, done: false });
+  const gone = fallMotion(0.7);
+  assert.equal(gone.done, true);
+  assert.equal(gone.reach, 0);
+  assert.ok(Math.abs(gone.scale - 0.4) < 1e-9 && gone.alpha === 0);
+});
+
+test("orbit speed stops on hover, slows in the stage and recovers", () => {
+  assert.equal(nextSpeed(1, { hovered: true, inStage: true }, 10), 0);
+  assert.ok(Math.abs(nextSpeed(1, { hovered: false, inStage: true }, 10) - 0.3) < 1e-9);
+  assert.equal(nextSpeed(0, { hovered: false, inStage: false }, 10), 1);
+  assert.ok(nextSpeed(1, { hovered: true, inStage: false }, 0.05) > 0);
+});
+
+test("a spark starts at the core and ends on its crewmate", () => {
+  const from = { x: 380, y: 252 };
+  const to = { x: 600, y: 300 };
+  const start = sparkDots(from, to, 0)[0];
+  assert.ok(start && start.x === from.x && start.y === from.y && start.opacity === 0);
+  const end = sparkDots(from, to, 0.999)[0];
+  assert.ok(end && Math.abs(end.x - to.x) < 1 && Math.abs(end.y - to.y) < 1);
+  assert.equal(sparkDots(from, to, 0.5).length, 3);
+});
+
+test("the scene scales to its room between 0.6 and 1", () => {
+  assert.equal(sceneScale(2000, 2000), 1);
+  assert.equal(sceneScale(380, 1000), 0.6);
+  assert.equal(sceneScale(100, 100), 0.6);
+  assert.ok(Math.abs(sceneScale(1000, 416) - 0.8) < 1e-9);
+  assert.equal(sceneScale(Number.NaN, 400), 1);
+});
+
+test("the hover card flips left near the right edge", () => {
+  assert.equal(cardPlacement(300, 18).flip, false);
+  assert.equal(cardPlacement(700, 18).flip, true);
+  assert.ok(cardPlacement(700, 18).dx < 0);
+});
+
+test("labels follow the mode, hide completely above 12 crew, and prefix ranks 2 and up", () => {
+  const base = { live: 4, rank: 0, key: "AET-7", model: "demo" };
+  assert.equal(crewLabel({ ...base, mode: "model" }), "demo");
+  assert.equal(crewLabel({ ...base, mode: "key" }), "AET-7");
+  assert.equal(crewLabel({ ...base, mode: "off" }), null);
+  assert.equal(crewLabel({ ...base, mode: "model", rank: 1 }), "demo");
+  assert.equal(crewLabel({ ...base, mode: "model", rank: 2 }), "AET · demo");
+  assert.equal(crewLabel({ ...base, mode: "key", rank: 2 }), "AET-7");
+  assert.equal(crewLabel({ ...base, mode: "model", live: 12 }), "demo");
+  for (const mode of ["model", "key"] as const) {
+    assert.equal(crewLabel({ ...base, mode, live: 13 }), null);
+  }
+});
+
+test("the first line of a brief is the title", () => {
+  assert.equal(briefTitle("\n  Fix login  \nrest"), "Fix login");
+  assert.equal(briefTitle("  \n "), "New task");
+});
+
+test("tasks group into waiting, working and done; done keeps the newest 7; empty groups go", () => {
+  const waiting = withOffers(summary(), offer("o1"));
+  const working = summary();
+  const done = Array.from({ length: 9 }, () => summary({ state: "completed" }));
+  const interrupted = summary({ state: "interrupted" });
+  const groups = groupTasks([working, waiting, ...done, interrupted]);
+  assert.deepEqual(
+    groups.map((g) => g.id),
+    ["waiting", "working", "done"],
+  );
+  assert.deepEqual(groups[0]?.tasks, [waiting, interrupted]);
+  assert.deepEqual(groups[1]?.tasks, [working]);
+  assert.equal(groups[2]?.tasks.length, DONE_LIMIT);
+  assert.equal(groups[2]?.tasks[0], done[0]);
+  assert.deepEqual(
+    groupTasks([working]).map((g) => g.id),
+    ["working"],
+  );
+  assert.deepEqual(groupTasks([]), []);
+});
+
+test("crew state words and avatar statuses follow the group", () => {
+  assert.deepEqual(crewState(withOffers(summary(), offer("o"))), {
+    word: "Waiting on you",
+    status: "waiting",
+  });
+  assert.equal(crewState(summary()).status, "working");
+  assert.equal(crewState(summary({ state: "completed" })).status, "idle");
+});
+
+test("accessible names expose the key and crewmate, and the row adds title and state", () => {
+  const task = summary({ key: "ALP-3", crew: "ar", state: "failed", brief: "Prepare changes" });
+  assert.equal(crewName(task), "ALP-3, Argon");
+  assert.equal(rowName(task), "Prepare changes · ALP-3 · Argon · Failed");
+  const asks = withOffers(
+    summary({ key: "ALP-4", crew: "kr", brief: "Answer" }),
+    offer("q", "question"),
+  );
+  assert.equal(rowName(asks), "Answer · ALP-4 · Krypton · Awaiting input · Answer question");
+});
+
+test("crew names match the Avatar's agents", () => {
+  for (const id of Object.keys(CREW_NAMES) as (keyof typeof CREW_NAMES)[]) {
+    assert.equal(CREW_NAMES[id], AGENTS[id].name);
+  }
+});
+
+test("the first snapshot is a baseline and emits no lines", () => {
+  assert.deepEqual(activityFrom(null, [summary(), summary({ state: "completed" })], 1), []);
+});
+
+test("activityFrom reports a new task, a new offer and a finished task", () => {
+  const started = summary({ crew: "ne", key: "ALP-1" });
+  const asking = summary({ crew: "kr", key: "ALP-2" });
+  const ending = summary({ crew: "he", key: "ALP-3" });
+  const idle = summary({ crew: "rn", key: "ALP-4" });
+  const prev = [started, asking, ending, idle];
+  const fresh = summary({ crew: "ar", key: "ALP-5" });
+  const next = [
+    fresh,
+    started,
+    withOffers(asking, offer("p", "permission")),
+    { ...ending, state: "completed" as TaskState },
+    idle,
+  ];
+  const lines = activityFrom(prev, next, 1_000);
+  assert.deepEqual(
+    lines.map((l) => [l.key, l.text, l.waiting]),
+    [
+      ["ALP-5", "Argon started", false],
+      ["ALP-2", "Krypton asks for permission", true],
+      ["ALP-3", "Helium finished", false],
+    ],
+  );
+  assert.equal(new Set(lines.map((l) => l.id)).size, lines.length);
+});
+
+test("an offer already seen is not reported again, a revision is", () => {
+  const first = withOffers(summary({ crew: "ar" }), offer("p", "plan", 1));
+  assert.deepEqual(activityFrom([first], [first], 1), []);
+  const revised = withOffers(first, offer("p", "plan", 2));
+  assert.deepEqual(
+    activityFrom([first], [revised], 1).map((l) => l.text),
+    ["Argon brought a plan"],
+  );
+});
+
+test("a stopped or failed running task is reported; an already finished one is not", () => {
+  const stopping = summary({ crew: "ne" });
+  const failing = summary({ crew: "kr" });
+  const old = summary({ state: "completed" });
+  const lines = activityFrom(
+    [stopping, failing, old],
+    [{ ...stopping, state: "stopped" }, { ...failing, state: "failed" }, old],
+    5,
+  );
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    ["Neon stopped", "Krypton failed"],
+  );
+});
+
+test("activity lines carry no worker text", () => {
+  const task = withOffers(summary(), offer("q", "question"), offer("p", "permission"));
+  const lines = activityFrom(
+    [summary({ ...task, state: "active", conversation: undefined })],
+    [task],
+    1,
+  );
+  assert.ok(lines.length === 2);
+  for (const line of lines)
+    assert.doesNotMatch(JSON.stringify(line), /secret worker prose|npm test|Bash/);
+});
+
+test("the feed keeps the last 20 lines and fades older ones", () => {
+  const line = (n: number) => ({ id: String(n), key: "A-1", text: "x", at: n, waiting: false });
+  const lines = appendActivity(
+    Array.from({ length: 19 }, (_, i) => line(i)),
+    [line(19), line(20), line(21)],
+  );
+  assert.equal(lines.length, MAX_ACTIVITY);
+  assert.equal(lines[0]?.id, "2");
+  assert.equal(lines.at(-1)?.id, "21");
+  assert.equal(activityOpacity(19, 20), 1);
+  assert.ok(activityOpacity(0, 20) < activityOpacity(10, 20));
+  assert.ok(Math.abs(activityOpacity(0, 1) - 1) < 1e-9);
+});
+
+function harness(patch: { hidden?: boolean; reduced?: boolean; moving?: boolean } = {}) {
+  const state = { hidden: false, reduced: false, moving: true, ...patch };
+  const calls = { raf: 0, cancel: 0, frames: 0 };
+  let pending: ((now: number) => void) | undefined;
+  const deps: OrbitLoopDeps = {
+    raf: (callback) => {
+      calls.raf += 1;
+      pending = callback;
+      return calls.raf;
+    },
+    cancel: () => {
+      calls.cancel += 1;
+      pending = undefined;
+    },
+    now: () => 99,
+    isHidden: () => state.hidden,
+    isReduced: () => state.reduced,
+    frame: () => {
+      calls.frames += 1;
+      return state.moving;
+    },
+  };
+  const tick = () => {
+    const callback = pending;
+    pending = undefined;
+    callback?.(16);
+  };
+  return {
+    loop: createOrbitLoop(deps),
+    state,
+    calls,
+    tick,
+    hasPending: () => pending !== undefined,
+  };
+}
+
+test("the loop never requests a frame while hidden", () => {
+  const h = harness({ hidden: true });
+  h.loop.wake();
+  h.loop.wake();
+  assert.deepEqual(h.calls, { raf: 0, cancel: 0, frames: 0 });
+});
+
+test("hiding the window cancels the pending frame and a late frame schedules nothing", () => {
+  const h = harness();
+  h.loop.wake();
+  assert.equal(h.calls.raf, 1);
+  h.state.hidden = true;
+  h.loop.wake();
+  assert.equal(h.calls.cancel, 1);
+  assert.equal(h.hasPending(), false);
+  h.state.hidden = false;
+  h.loop.wake();
+  assert.equal(h.calls.raf, 2);
+  h.state.hidden = true;
+  h.tick();
+  assert.equal(h.calls.raf, 2);
+  assert.equal(h.calls.frames, 0);
+});
+
+test("a visible loop keeps one frame pending while something moves, and stops when nothing does", () => {
+  const h = harness();
+  h.loop.wake();
+  h.loop.wake();
+  assert.equal(h.calls.raf, 1);
+  h.tick();
+  assert.deepEqual([h.calls.frames, h.calls.raf], [1, 2]);
+  h.state.moving = false;
+  h.tick();
+  assert.deepEqual([h.calls.frames, h.calls.raf], [2, 2]);
+  assert.equal(h.hasPending(), false);
+  h.loop.wake();
+  assert.equal(h.calls.raf, 3);
+});
+
+test("reduced motion paints one settled frame per wake and requests none", () => {
+  const h = harness({ reduced: true });
+  h.loop.wake();
+  h.loop.wake();
+  assert.deepEqual(h.calls, { raf: 0, cancel: 0, frames: 2 });
+});
+
+test("switching to reduced motion drops the pending frame and repaints once", () => {
+  const h = harness();
+  h.loop.wake();
+  h.state.reduced = true;
+  h.loop.wake();
+  assert.deepEqual(h.calls, { raf: 1, cancel: 1, frames: 1 });
+  assert.equal(h.hasPending(), false);
+});
+
+test("stop cancels a pending frame", () => {
+  const h = harness();
+  h.loop.wake();
+  h.loop.stop();
+  h.loop.stop();
+  assert.equal(h.calls.cancel, 1);
+});
+
+test("a crewmate that stops running falls home, and one that runs again does not", () => {
+  const stays = summary();
+  const ends = summary();
+  const before = [stays, ends];
+  const after = [stays, { ...ends, state: "completed" as const }];
+  const out = departures(before, after, new Map());
+  assert.deepEqual([...out.keys()], [ends.id]);
+  assert.equal(out.get(ends.id)?.state, "completed");
+  assert.deepEqual([...departures(after, before, out).keys()], []);
+});
+
+test("a crewmate missing from the next snapshot falls home with its last summary", () => {
+  const gone = summary();
+  assert.equal(departures([gone], [], new Map()).get(gone.id), gone);
+  assert.equal(departures([summary({ state: "completed" })], [], new Map()).size, 0);
+});
+
+test("stored panel settings parse with defaults and fall back when malformed", () => {
+  const defaults = {
+    left: ["activity"],
+    right: ["tasks"],
+    hidden: [],
+    scope: {},
+    railsHidden: false,
+  };
+  assert.deepEqual(parsePanels(null), defaults);
+  assert.deepEqual(parsePanels({ railsHidden: true }), { ...defaults, railsHidden: true });
+  assert.deepEqual(parsePanels({ railsHidden: "yes" }), defaults);
+  assert.deepEqual(parsePanels("junk"), defaults);
+});

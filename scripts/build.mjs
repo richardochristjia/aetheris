@@ -32,6 +32,7 @@ await Promise.all([
     platform: "browser",
     define: { "process.env.NODE_ENV": '"production"' },
     minify: true,
+    loader: { ".woff2": "file" },
   }),
 ]);
 await copyFile("src/renderer/index.html", `${dist}/renderer/index.html`);
