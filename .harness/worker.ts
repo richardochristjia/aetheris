@@ -1,5 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { git } from "./fixture";
 import { runWorker } from "../src/main/worker";
 import { offlineAdapter, working, type Scenario } from "./providers";
 
@@ -36,12 +37,26 @@ const forge: Scenario = async (spec, context, text) => {
       tool: "Edit",
       detail: "Update notes.txt",
     });
-    if (answer?.kind === "permission" && !answer.allow)
+    if (answer?.kind !== "permission" || !answer.allow) {
       context.emit({
         type: "end",
         state: "failed",
         reason: "The fixture could not edit the notes.",
       });
+      return;
+    }
+    const branch = `notes-${spec.taskId}`;
+    const file = join(spec.worktree, "notes.txt");
+    if (!(await lstat(file)).isFile()) throw new Error("Expected the notes fixture.");
+    git(spec.worktree, "switch", "-qc", branch);
+    await writeFile(file, "Updated notes\n");
+    git(spec.worktree, "commit", "-qm", "Update notes", "--", "notes.txt");
+    await appendFile(
+      join(root, "run-state.md"),
+      `\n## Deliver\nstatus: done\noutcome: branch ${branch}, not pushed\n`,
+    );
+    context.emit({ type: "helper", id: "runner", name: "Ship Plan", state: "completed" });
+    context.emit({ type: "end", state: "completed" });
   } else {
     context.emit({
       type: "text",

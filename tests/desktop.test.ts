@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { gitFixture, git } from "../.harness/fixture";
 import { _electron as electron } from "playwright";
 
@@ -293,7 +293,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   await button("Stop task").click();
   await button("Confirm stop").click();
   await page.getByText("Live session text is unavailable.").waitFor();
-  await button("Done").click();
+  await button(/^Done$/).click();
   await button(/Check the repository.*Stopped/).waitFor();
   await assert.rejects(
     page.evaluate((session) => window.aetheris.control({ session, action: "stop" }), session),
@@ -301,25 +301,24 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   );
 });
 
-test("desktop: approve once, inspect a failed edit and explicitly resume without replay after relaunch", async (t) => {
-  const { profile, project } = gitFixture(t);
-  async function launch() {
-    const app = await electron.launch({
-      args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
-      timeout: 15000,
-    });
-    t.after(() => app.close());
-    await app.evaluate(({ dialog }, path) => {
-      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-    }, project);
-    const page = await app.firstWindow({ timeout: 15000 });
-    page.setDefaultTimeout(5000);
-    const button = (name: string | RegExp) => page.getByRole("button", { name });
-    return { app, page, button };
-  }
+async function launchWorkflow(t: TestContext, project: string, profile: string) {
+  const app = await electron.launch({
+    args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
+    timeout: 15000,
+  });
+  t.after(() => app.close());
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, project);
+  const page = await app.firstWindow({ timeout: 15000 });
+  page.setDefaultTimeout(5000);
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
+  return { app, page, button };
+}
 
-  const { app, page, button } = await launch();
+async function approveNotes(t: TestContext, project: string, profile: string) {
+  const { app, page, button } = await launchWorkflow(t, project, profile);
   await button("New task").click();
   await button("Choose repository").click();
   await page.getByLabel("Brief").fill("Prepare changes");
@@ -336,11 +335,38 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   await button("Graph").click();
   await page.getByText("Ship Plan 1", { exact: true }).waitFor();
   await button(/^Session$/).click();
+  return { app, page, button };
+}
+
+test("desktop: one approved edit delivers one verified local branch and preserves skipped checks", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const before = git(project, "status", "--porcelain");
+  const { page, button } = await approveNotes(t, project, profile);
+  await button("Allow once").click();
+  await button(/^Workflow$/).click();
+  await page.getByText("Local branch · verified").waitFor();
+  await page.getByText("skipped", { exact: true }).waitFor();
+  const [saved] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(saved.state, "completed");
+  assert.deepEqual(saved.workflow?.helpers, [{ id: 1, name: "Ship Plan", state: "completed" }]);
+  assert.equal(
+    git(project, "branch", "--list", "--format=%(refname:short)", "notes-*"),
+    `notes-${saved.id}`,
+  );
+  assert.equal(git(project, "show", `notes-${saved.id}:notes.txt`), "Updated notes");
+  assert.equal(git(project, "status", "--porcelain"), before);
+  await button(/^Done$/).click();
+  await page.getByRole("region", { name: "Results" }).getByText("Prepare changes").waitFor();
+});
+
+test("desktop: approve once, inspect a failed edit and explicitly resume without replay after relaunch", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await approveNotes(t, project, profile);
   await button("Deny").click();
   await page.getByText(/fixture could not edit/).waitFor();
   await app.close();
 
-  const restarted = await launch();
+  const restarted = await launchWorkflow(t, project, profile);
   await restarted.button(/Prepare changes.*Failed/).click();
   await restarted.button(/^Session$/).click();
   const [saved] = await restarted.page.evaluate(() => window.aetheris.listTasks());

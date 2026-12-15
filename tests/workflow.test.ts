@@ -244,3 +244,29 @@ test("old plans, unrelated checkpoints and text never imply approval or delivery
   assert.equal(runner.list()[0].state, "interrupted");
   await runner.shutdown();
 });
+
+test("shutdown retains the final checkpoint when the runner finishes during its first poll", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("claude", async (spec, context) => {
+      assert.ok(spec.worktree);
+      const file = runnerFiles(spec.worktree, "notes", "## Build\nstatus: done\noutcome: ok\n");
+      context.emit({ type: "approve-plan" });
+      context.emit(ship);
+      writeFileSync(file, "## Deliver\nstatus: done\noutcome: branch notes, not pushed\n");
+      context.emit({ ...ship, state: "completed" });
+    }),
+  ]);
+  await runner.discover();
+  const [task] = await runner.start({ ...details, project });
+  await runner.shutdown();
+
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const saved = store.workflow(task.id);
+  assert.equal(saved?.saved, true);
+  assert.equal(saved?.helpers[0].state, "completed");
+  assert.deepEqual(saved?.steps, [{ name: "Deliver", status: "done" }]);
+  assert.equal(saved?.delivery?.status, "reported");
+  assert.equal(store.get(task.id)?.state, "interrupted");
+});

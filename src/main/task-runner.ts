@@ -84,7 +84,7 @@ export class TaskRunner {
             task.base,
             baseline,
             (view) => {
-              if (this.current.get(taskId)?.sessionId !== sessionId) return;
+              // The store checks the launch generation, including the last read during cleanup.
               this.store.saveWorkflow(taskId, generation, view);
               if (!this.closing) this.changed();
             },
@@ -100,19 +100,19 @@ export class TaskRunner {
     if (data.type === "state") {
       this.store.update(taskId, generation, { state: data.state });
       if (!isRunning(data.state)) {
-        this.workflows.get(taskId)?.close();
+        const finalRead = this.workflows.get(taskId)?.close();
         this.workflows.delete(taskId);
         this.current.delete(taskId);
         this.conversations.get(taskId)?.close();
         this.conversations.delete(taskId);
-        if (!this.closing) {
-          // Let the final event unwind, but keep ownership through native cleanup.
-          const cleanup = setImmediate()
-            .then(() => this.sessions.close(event))
-            .catch(() => {})
-            .finally(() => this.retiring.delete(taskId));
-          this.retiring.set(taskId, cleanup);
-        }
+        // Let the final event unwind. Shutdown already asked the adapter to close.
+        const nativeClose = this.closing
+          ? undefined
+          : setImmediate().then(() => this.sessions.close(event));
+        const cleanup = Promise.allSettled([nativeClose, finalRead]).then(() => {
+          this.retiring.delete(taskId);
+        });
+        this.retiring.set(taskId, cleanup);
       }
       if (!this.closing) this.changed();
     }
@@ -332,10 +332,8 @@ export class TaskRunner {
     this.closing = true;
     this.cancelQuestions.abort();
     const keys = [...this.current.values()];
-    await Promise.allSettled([
-      ...this.retiring.values(),
-      ...keys.map((key) => this.sessions.close(key)),
-    ]);
+    await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
+    await Promise.allSettled(this.retiring.values());
     this.store.interruptRunning();
     this.store.close();
   }

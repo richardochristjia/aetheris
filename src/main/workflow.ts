@@ -79,7 +79,7 @@ export class WorkflowObserver {
   private runner?: { id: string; slug: string };
   private timer?: NodeJS.Timeout;
   private closed = false;
-  private reading = false;
+  private reading?: Promise<void>;
   private conflict = false;
 
   constructor(
@@ -184,31 +184,33 @@ export class WorkflowObserver {
     };
   }
 
-  private async refresh() {
-    if (!this.runner || this.closed || this.reading) return;
-    this.reading = true;
+  private refresh() {
+    if (!this.runner || this.closed) return;
     const finished = this.helpers.get(this.runner.id)?.item.state !== "running";
-    try {
-      const result = await this.inspect(this.runner.slug).catch(() => ({
-        steps: [],
-        issue: unavailable,
-      }));
-      if (!this.closed && JSON.stringify(result) !== JSON.stringify(this.evidence)) {
-        this.evidence = result;
-        this.publish();
-      }
-    } finally {
-      this.reading = false;
-      if (finished && this.helpers.get(this.runner.id)?.item.state !== "running") {
-        clearInterval(this.timer);
-        this.timer = undefined;
-      }
-    }
+    // A terminal event supersedes a poll that started before the last checkpoint.
+    if (finished) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    } else if (this.reading) return;
+    const read = this.inspect(this.runner.slug)
+      .catch(() => ({ steps: [], issue: unavailable }))
+      .then((result) => {
+        if (this.reading !== read) return;
+        this.reading = undefined;
+        if (JSON.stringify(result) !== JSON.stringify(this.evidence)) {
+          this.evidence = result;
+          this.publish();
+        }
+      });
+    this.reading = read;
   }
 
   close() {
     this.closed = true;
     clearInterval(this.timer);
+    // Only a runner that actually ended can finish its final read after close.
+    if (this.runner && this.helpers.get(this.runner.id)?.item.state === "running")
+      this.reading = undefined;
     let changed = false;
     for (const { item } of this.helpers.values()) {
       if (item.state === "running") {
@@ -217,5 +219,6 @@ export class WorkflowObserver {
       }
     }
     if (changed) this.publish();
+    return this.reading;
   }
 }
