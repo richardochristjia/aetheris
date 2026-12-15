@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { gitFixture, git } from "../.harness/fixture";
+import { gitFixture, git, threeRepositories } from "../.harness/fixture";
 import { _electron as electron } from "playwright";
 
 test("desktop: the isolated renderer starts without Node privileges", async (t) => {
@@ -113,7 +113,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   }, project);
   const page = await app.firstWindow({ timeout: 15000 });
   page.setDefaultTimeout(5000);
-  await page.getByText("No tasks yet.").waitFor();
+  await page.getByRole("button", { name: "New task" }).waitFor();
   assert.ok(await page.evaluate(() => window.aetheris.registerRepository()));
   const unsupported = {
     repositoryId: crypto.randomUUID(),
@@ -150,7 +150,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
       assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
     } else assert.equal(await workflow.count(), 0);
     await page.getByRole("button", { name: "Start task" }).click();
-    await page.getByRole("button", { name: "New task" }).waitFor();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await page.getByText(brief, { exact: false }).waitFor();
   }
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
@@ -247,7 +247,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
     await button("Start task").click();
-    await button("New task").waitFor();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
   }
   await button(/Check session/).waitFor();
   assert.doesNotMatch(await page.locator("main").innerText(), /paused here|Reviewing the fixture/);
@@ -356,7 +356,7 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   assert.equal(git(project, "show", `notes-${saved.id}:notes.txt`), "Updated notes");
   assert.equal(git(project, "status", "--porcelain"), before);
   await button(/^Done$/).click();
-  await page.getByRole("region", { name: "Results" }).getByText("Prepare changes").waitFor();
+  await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").waitFor();
 });
 
 test("desktop: approve once, inspect a failed edit and explicitly resume without replay after relaunch", async (t) => {
@@ -392,4 +392,57 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   await restarted.button("Send reply").click();
   await restarted.page.getByText("New reply received: What is left?").waitFor();
   assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+});
+
+test("desktop: Home draws two rings, prefixes the third repository and holds still under reduced motion", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const { app, page } = await launchWorkflow(t, projects[0], profile);
+  await page.getByRole("button", { name: "New task" }).waitFor();
+  await page.evaluate(() => window.aetheris.discover());
+  const ids: string[] = [];
+  for (const project of projects) {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, project);
+    const repository = await page.evaluate(() => window.aetheris.registerRepository());
+    assert.ok(repository);
+    ids.push(repository.id);
+  }
+  const base = { account: "fixture", provider: "offline", model: "demo", base: "main" } as const;
+  for (const [brief, repository, backend, mode] of [
+    ["Alpha one", 0, "pi", undefined],
+    ["Beta one", 1, "pi", undefined],
+    ["Gamma forge", 2, "claude", "forge"],
+    ["Alpha two", 0, "pi", undefined],
+  ] as const) {
+    await page.evaluate((details) => window.aetheris.startTask(details), {
+      ...base,
+      brief,
+      backend,
+      mode,
+      repositoryId: ids[repository],
+    });
+  }
+  await page.locator('[data-testid="orbit-guide"]').first().waitFor({ state: "attached" });
+  assert.equal(await page.getByTestId("orbit-guide").count(), 2);
+  const gamma = await page.evaluate(async () => {
+    const tasks = await window.aetheris.listTasks();
+    return tasks.find((task) => task.repository === "gamma")?.key;
+  });
+  assert.equal(gamma, "GAM-1");
+  assert.match(await page.locator(".hm-crew-lbl", { hasText: /^GAM · / }).innerText(), /^GAM · /);
+  assert.equal(await page.locator(".hm-crew-lbl", { hasText: /^[A-Z]{3} · / }).count(), 1);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const face = await page.evaluate(() =>
+    document.fonts.load("600 14px Geist").then((f) => f.length),
+  );
+  assert.ok(face > 0);
+  // The orbit repaints its settled frame on the media-query change, not synchronously.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const first = await page.screenshot();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  const second = await page.screenshot();
+  assert.ok(first.equals(second));
 });

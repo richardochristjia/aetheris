@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { TaskSummary } from "../shared/contracts";
 import { NewTaskForm } from "./NewTaskForm";
-import { TaskDetail, attention, progress, stateLabel, workerName } from "./TaskDetail";
+import { Home } from "./home/Home";
+import { TaskDetail } from "./TaskDetail";
 
 export function App() {
   const [creating, setCreating] = useState(false);
@@ -47,94 +48,14 @@ export function App() {
     };
   }, []);
 
-  const groups = {
-    "Needs you": [] as TaskSummary[],
-    "In progress": [] as TaskSummary[],
-    Results: [] as TaskSummary[],
-  };
-  for (const task of tasks ?? []) {
-    if (attention(task)) groups["Needs you"].push(task);
-    else if (task.state === "active" || task.state === "starting") groups["In progress"].push(task);
-    else groups.Results.push(task);
-  }
   return (
-    <main>
-      <header className="page-header">
-        <h1>Home</h1>
-        {tasks && !failed && (
-          <button
-            type="button"
-            className="primary"
-            aria-hidden={creating}
-            onClick={() => setCreating(true)}
-          >
-            <span aria-hidden="true">＋ </span>New task
-          </button>
-        )}
-      </header>
-      {failed ? (
-        <p role="alert">Could not load tasks. Restart Aetheris to reconnect.</p>
-      ) : !tasks ? (
-        <p role="status">Loading tasks…</p>
-      ) : !tasks.length ? (
-        <div className="empty">
-          <svg
-            viewBox="0 0 64 64"
-            width="64"
-            height="64"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            aria-hidden="true"
-          >
-            <rect x="11" y="8" width="42" height="48" rx="9" />
-            <path
-              d="m20 24 4 4 8-9m4 6h8m-24 14 4 4 8-9m4 6h8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <h2>No tasks yet.</h2>
-          <p>
-            Choose a Git repository and give a worker a brief.
-            <br />
-            Each task runs in its own worktree.
-          </p>
-        </div>
-      ) : (
-        Object.entries(groups).map(([title, group]) =>
-          group.length ? (
-            <section key={title} aria-label={title} className="group">
-              <h2>
-                {title} <span>{group.length}</span>
-              </h2>
-              <ul className="tasks">
-                {group.map((task) => {
-                  const action = attention(task);
-                  return (
-                    <li key={task.id}>
-                      <button type="button" className="task" onClick={() => setSelected(task.id)}>
-                        <span className="dot" data-state={action ? "attention" : task.state} />
-                        <span className="summary">
-                          <strong>{task.brief}</strong>
-                          <span className="metadata">
-                            {task.key} · {task.projectName} · {workerName[task.backend]} ·{" "}
-                            {stateLabel[task.state]}
-                            {progress(task)}
-                          </span>
-                        </span>
-                        <span className="action">
-                          {action ?? "Details"} <span aria-hidden="true">›</span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ) : null,
-        )
-      )}
+    <>
+      <Home
+        tasks={tasks}
+        failed={failed}
+        onOpen={setSelected}
+        onNewTask={() => setCreating(true)}
+      />
       {creating && (
         <Modal title="New task" close={closeNewTask}>
           <NewTaskForm close={closeNewTask} />
@@ -145,7 +66,7 @@ export function App() {
           <TaskDetail task={task} close={closeDetails} />
         </Modal>
       )}
-    </main>
+    </>
   );
 }
 

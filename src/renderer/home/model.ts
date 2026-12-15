@@ -1,0 +1,421 @@
+// DOM-free logic behind the Home screen: ring layout, orbit maths, labels, task groups and the
+// activity feed. No React, no CSS, no DOM, so node tests import it directly.
+import { type Crew, isRunning, type TaskSummary } from "../../shared/contracts";
+import { attention, stateLabel } from "../task-labels";
+
+export const DEG = Math.PI / 180;
+
+// ---- Orbit scene -----------------------------------------------------------------------------
+
+export const SCENE = { width: 760, height: 520, cx: 380, cy: 258 } as const;
+// Reduced motion paints one settled frame at this time on the orbit clock.
+export const SETTLED_T = 2.6;
+export const MAX_LABELED_CREW = 12;
+
+export interface RingSpec {
+  id: "outer" | "inner";
+  tilt: number;
+  orient: number;
+  /** Radians per second at full speed. */
+  speed: number;
+  phase: number;
+  rMin: number;
+  rMax: number;
+  cap: number;
+  /** Which side of the ring carries the repository tag. */
+  tag: "left" | "right";
+}
+
+export const RING_SPECS: Record<RingSpec["id"], RingSpec> = {
+  outer: {
+    id: "outer",
+    tilt: 64 * DEG,
+    orient: -12 * DEG,
+    speed: 9 * DEG,
+    phase: 0,
+    rMin: 230,
+    rMax: 320,
+    cap: 8,
+    tag: "left",
+  },
+  inner: {
+    id: "inner",
+    tilt: 52 * DEG,
+    orient: 24 * DEG,
+    speed: -16 * DEG,
+    phase: 0.5,
+    rMin: 140,
+    rMax: 190,
+    cap: 6,
+    tag: "right",
+  },
+};
+
+export interface LayoutCrew {
+  id: string;
+  repository: string;
+  /** Falling home: still drawn, but not counted when ranking or sizing rings. */
+  leaving?: boolean;
+}
+
+export interface Ring extends RingSpec {
+  repositories: string[];
+  /** Every crewmate on the ring, falling ones included. */
+  members: string[];
+  /** Members that are not falling home; they share the ring evenly. */
+  active: string[];
+}
+
+export interface RingLayout {
+  rings: Ring[];
+  /** Repositories by live-crew count (descending), ties by first appearance. */
+  ranked: string[];
+}
+
+export function rankRepositories(crew: readonly LayoutCrew[]): string[] {
+  const live = new Map<string, number>();
+  for (const member of crew) {
+    live.set(member.repository, (live.get(member.repository) ?? 0) + (member.leaving ? 0 : 1));
+  }
+  // Map keeps insertion order and Array.sort is stable, so ties keep first appearance.
+  return [...live.keys()].sort((a, b) => (live.get(b) ?? 0) - (live.get(a) ?? 0));
+}
+
+/** Rank 0 takes the outer ring, rank 1 the inner, the rest join whichever has fewer members. */
+export function layoutRings(crew: readonly LayoutCrew[]): RingLayout {
+  const ranked = rankRepositories(crew);
+  const outer: Ring = { ...RING_SPECS.outer, repositories: [], members: [], active: [] };
+  const inner: Ring = { ...RING_SPECS.inner, repositories: [], members: [], active: [] };
+  const count = (ring: Ring) => crew.filter((c) => ring.repositories.includes(c.repository)).length;
+  ranked.forEach((repository, rank) => {
+    const ring =
+      rank === 0 ? outer : rank === 1 ? inner : count(inner) < count(outer) ? inner : outer;
+    ring.repositories.push(repository);
+  });
+  const rings = [outer, inner].filter((ring) => ring.repositories.length > 0);
+  for (const ring of rings) {
+    for (const c of crew) {
+      if (!ring.repositories.includes(c.repository)) continue;
+      ring.members.push(c.id);
+      if (!c.leaving) ring.active.push(c.id);
+    }
+  }
+  return { rings, ranked };
+}
+
+export function ringRadius(ring: Pick<RingSpec, "rMin" | "rMax" | "cap">, active: number) {
+  const n = Math.max(1, active);
+  return ring.rMin + (ring.rMax - ring.rMin) * Math.min(1, (n - 1) / Math.max(1, ring.cap - 1));
+}
+
+/** One exponential-ish step toward a target; `rate` is per second, dt in seconds. */
+export function spring(current: number, target: number, dt: number, rate = 3.2) {
+  return current + (target - current) * Math.min(1, dt * rate);
+}
+
+export function wrapAngle(angle: number) {
+  const turn = 2 * Math.PI;
+  return angle - turn * Math.round(angle / turn);
+}
+
+/** Even spacing: member i of n wants offset 2*pi*i/n. */
+export function wantedOffset(index: number, count: number) {
+  return (2 * Math.PI * index) / Math.max(1, count);
+}
+
+export function place(
+  ring: Pick<RingSpec, "tilt" | "orient">,
+  r: number,
+  angle: number,
+  cx: number = SCENE.cx,
+  cy: number = SCENE.cy,
+) {
+  const px = r * Math.cos(angle);
+  const py = r * Math.sin(angle);
+  const yy = py * Math.cos(ring.tilt);
+  const z = py * Math.sin(ring.tilt);
+  const co = Math.cos(ring.orient);
+  const so = Math.sin(ring.orient);
+  return { x: cx + px * co - yy * so, y: cy + px * so + yy * co, z };
+}
+
+export function depth(z: number, r: number) {
+  const norm = z / r;
+  return {
+    scale: 1 + 0.12 * norm,
+    alpha: 0.62 + 0.38 * ((norm + 1) / 2),
+    zIndex: 1000 + Math.round(z),
+  };
+}
+
+/** 0 while a crewmate is hovered, 0.3 while the pointer is in the stage, else 1. */
+export function nextSpeed(
+  speed: number,
+  input: { hovered: boolean; inStage: boolean },
+  dt: number,
+) {
+  return spring(speed, input.hovered ? 0 : input.inStage ? 0.3 : 1, dt, 5);
+}
+
+const SPAWN_SECONDS = 0.75;
+const FALL_SECONDS = 0.7;
+
+export interface Motion {
+  /** Fraction of the way from the core to the crewmate's ring position. */
+  reach: number;
+  scale: number;
+  alpha: number;
+  done: boolean;
+}
+
+/** Arrival: ease-out cubic out of the core. */
+export function spawnMotion(age: number): Motion {
+  const grow = Math.min(1, Math.max(0, age / SPAWN_SECONDS));
+  const reach = 1 - (1 - grow) ** 3;
+  return { reach, scale: 0.35 + 0.65 * reach, alpha: Math.min(1, grow * 2), done: grow >= 1 };
+}
+
+/** Falling home: ease-in quadratic back into the core; `done` means remove it. */
+export function fallMotion(age: number): Motion {
+  const k = Math.min(1, Math.max(0, age / FALL_SECONDS));
+  return { reach: 1 - k * k, scale: 1 - 0.6 * k * k, alpha: 1 - k, done: k >= 1 };
+}
+
+export const SPARK_SECONDS = 0.75;
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Xenon's spark: a lead dot and two trailing dots along a quadratic Bezier to a crewmate. */
+export function sparkDots(from: Point, to: Point, progress: number) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const qx = (from.x + to.x) / 2 - dy * 0.22;
+  const qy = (from.y + to.y) / 2 + dx * 0.22 - 30;
+  const fade = progress < 0.1 ? progress / 0.1 : progress > 0.85 ? (1 - progress) / 0.15 : 1;
+  return [0, 1, 2].map((i) => {
+    const u = Math.max(0, Math.min(1, 1 - (1 - progress) ** 2 - i * 0.05));
+    return {
+      x: (1 - u) ** 2 * from.x + 2 * (1 - u) * u * qx + u * u * to.x,
+      y: (1 - u) ** 2 * from.y + 2 * (1 - u) * u * qy + u * u * to.y,
+      opacity: fade * (1 - i * 0.3),
+    };
+  });
+}
+
+/**
+ * Crewmates that stopped running between two snapshots keep a spot in `leaving` (with their newest
+ * summary) while they fall home; one that runs again leaves the map.
+ */
+export function departures(
+  previous: readonly TaskSummary[],
+  next: readonly TaskSummary[],
+  leaving: ReadonlyMap<string, TaskSummary>,
+) {
+  const now = new Map(next.map((task) => [task.id, task]));
+  const out = new Map(leaving);
+  for (const [id, task] of now) {
+    if (isRunning(task.state)) out.delete(id);
+  }
+  for (const task of previous) {
+    const current = now.get(task.id);
+    if (isRunning(task.state) && !(current && isRunning(current.state))) {
+      out.set(task.id, current ?? task);
+    }
+  }
+  return out;
+}
+
+/** The scene is one fixed 760x520 box, scaled to the room it has, never below 0.6 or above 1. */
+export function sceneScale(width: number, height: number) {
+  const fit = Math.min(width / SCENE.width, height / SCENE.height);
+  return Math.min(1, Math.max(0.6, Number.isFinite(fit) ? fit : 1));
+}
+
+const CARD_WIDTH = 210;
+/** The hover card sits right of the glyph and flips left near the scene's right edge. */
+export function cardPlacement(x: number, half: number) {
+  const flip = x + half + CARD_WIDTH + 12 > SCENE.width;
+  return { flip, dx: flip ? -(half + CARD_WIDTH + 10) : half + 10, dy: -half - 8 };
+}
+
+// ---- Labels ----------------------------------------------------------------------------------
+
+export type LabelMode = "model" | "key" | "off";
+
+export function keyPrefix(key: string) {
+  const dash = key.lastIndexOf("-");
+  return dash > 0 ? key.slice(0, dash) : key;
+}
+
+/**
+ * Text under a crewmate, or null when nothing is drawn. More than 12 live crew hides every label,
+ * and a repository ranked 2 or lower (sharing a ring) prefixes its model with the key prefix.
+ */
+export function crewLabel(input: {
+  mode: LabelMode;
+  live: number;
+  rank: number;
+  key: string;
+  model: string;
+}) {
+  if (input.mode === "off" || input.live > MAX_LABELED_CREW) return null;
+  if (input.mode === "key") return input.key;
+  return input.rank >= 2 ? `${keyPrefix(input.key)} · ${input.model}` : input.model;
+}
+
+// ---- Tasks -----------------------------------------------------------------------------------
+
+export const CREW_NAMES: Record<Crew | "xe", string> = {
+  he: "Helium",
+  ne: "Neon",
+  ar: "Argon",
+  kr: "Krypton",
+  rn: "Radon",
+  xe: "Xenon",
+};
+
+export function briefTitle(brief: string) {
+  return (
+    brief
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean) ?? "New task"
+  );
+}
+
+export type TaskGroupId = "waiting" | "working" | "done";
+export interface TaskGroup {
+  id: TaskGroupId;
+  label: string;
+  tasks: TaskSummary[];
+}
+export const DONE_LIMIT = 7;
+
+export function groupOf(task: TaskSummary): TaskGroupId {
+  if (attention(task)) return "waiting";
+  return isRunning(task.state) ? "working" : "done";
+}
+
+/** Waiting (needs `attention`), Working (running), Done (the rest, newest 7). Empty groups are dropped. */
+export function groupTasks(tasks: readonly TaskSummary[]): TaskGroup[] {
+  const groups: TaskGroup[] = [
+    { id: "waiting", label: "Waiting on you", tasks: [] },
+    { id: "working", label: "Working", tasks: [] },
+    { id: "done", label: "Done", tasks: [] },
+  ];
+  for (const task of tasks) {
+    const group = groups.find((g) => g.id === groupOf(task));
+    group?.tasks.push(task);
+  }
+  // `list()` returns newest first, so the first 7 are the newest 7.
+  groups[2].tasks = groups[2].tasks.slice(0, DONE_LIMIT);
+  return groups.filter((g) => g.tasks.length > 0);
+}
+
+export type CrewStatus = "working" | "waiting" | "idle";
+const CREW_STATES = {
+  waiting: { word: "Waiting on you", status: "waiting" },
+  working: { word: "Working", status: "working" },
+  done: { word: "Idle", status: "idle" },
+} as const satisfies Record<TaskGroupId, { word: string; status: CrewStatus }>;
+
+/** The orbit's state word and Avatar status for a task. */
+export function crewState(task: TaskSummary) {
+  return CREW_STATES[groupOf(task)];
+}
+
+/** Accessible name of a Tasks panel row; carries the state the coloured mark alone would hide. */
+export function rowName(task: TaskSummary) {
+  const action = attention(task);
+  return [
+    briefTitle(task.brief),
+    task.key,
+    CREW_NAMES[task.crew],
+    stateLabel[task.state],
+    ...(action ? [action] : []),
+  ].join(" · ");
+}
+
+/** Accessible name of an orbit crewmate: key and crewmate only, never the title. */
+export function crewName(task: TaskSummary) {
+  return `${task.key}, ${CREW_NAMES[task.crew]}`;
+}
+
+// ---- Activity --------------------------------------------------------------------------------
+
+export const MAX_ACTIVITY = 20;
+
+export interface ActivityLine {
+  id: string;
+  key: string;
+  text: string;
+  /** Epoch milliseconds. */
+  at: number;
+  /** Amber: the line needs the user. */
+  waiting: boolean;
+}
+
+const offerText = {
+  plan: "brought a plan",
+  question: "has a question",
+  permission: "asks for permission",
+} as const;
+const endText = { completed: "finished", stopped: "stopped", failed: "failed" } as const;
+
+/**
+ * Lines for what changed between two snapshots. The first snapshot (`prev` null) is a baseline and
+ * emits nothing. Lines never carry worker text: only keys, crewmate names and fixed words.
+ */
+export function activityFrom(
+  prev: readonly TaskSummary[] | null,
+  next: readonly TaskSummary[],
+  now: number,
+): ActivityLine[] {
+  if (!prev) return [];
+  const before = new Map(prev.map((task) => [task.id, task]));
+  const lines: ActivityLine[] = [];
+  const add = (task: TaskSummary, event: string, text: string, waiting = false) =>
+    lines.push({
+      id: `${now}:${task.id}:${event}`,
+      key: task.key,
+      text: `${CREW_NAMES[task.crew]} ${text}`,
+      at: now,
+      waiting,
+    });
+  for (const task of next) {
+    const old = before.get(task.id);
+    if (!old) {
+      add(task, "started", "started");
+      continue;
+    }
+    const seen = new Set(old.conversation?.offers.map((o) => `${o.id}:${o.revision}`));
+    for (const offer of task.conversation?.offers ?? []) {
+      const id = `${offer.id}:${offer.revision}`;
+      if (!seen.has(id)) add(task, `offer:${id}`, offerText[offer.kind], true);
+    }
+    if (
+      isRunning(old.state) &&
+      (task.state === "completed" || task.state === "stopped" || task.state === "failed")
+    ) {
+      add(task, task.state, endText[task.state]);
+    }
+  }
+  return lines;
+}
+
+export function appendActivity(lines: readonly ActivityLine[], added: readonly ActivityLine[]) {
+  return [...lines, ...added].slice(-MAX_ACTIVITY);
+}
+
+/** Oldest line first (`rank` 0): opacity .15 + .85*t^2 with t = (rank + 1) / count. */
+export function activityOpacity(rank: number, count: number) {
+  const t = (rank + 1) / Math.max(1, count);
+  return 0.15 + 0.85 * t * t;
+}
+
+export function clockTime(at: number) {
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
