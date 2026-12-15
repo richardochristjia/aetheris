@@ -104,8 +104,21 @@ export const workflowView = z.strictObject({
 });
 export type WorkflowView = z.infer<typeof workflowView>;
 
+export type Crew = "he" | "ne" | "ar" | "kr" | "rn";
+export interface Repository {
+  id: string;
+  name: string;
+  path: string;
+  prefix: string;
+  tasks: number;
+}
+
 export interface TaskSummary {
   projectName: string;
+  key: string;
+  repository: string;
+  crew: Crew;
+  modelLabel: string;
   workflow?: WorkflowView;
   conversation?: ConversationView;
   recovery?: "try-resume" | "missing-reference";
@@ -120,7 +133,7 @@ export interface TaskSummary {
 
 export const newTask = selection.extend({
   mode: taskMode.optional(),
-  projectToken: z.uuid(),
+  repositoryId: z.uuid(),
   base: z
     .string()
     .trim()
@@ -131,13 +144,30 @@ export const newTask = selection.extend({
   brief: z.string().trim().min(1).max(8000),
 });
 export type NewTask = z.infer<typeof newTask>;
-export interface SelectedProject {
-  token: string;
-  name: string;
-}
+
+export const repositoryId = z.uuid();
+export const renamePrefixRequest = z.strictObject({
+  id: repositoryId,
+  prefix: z.string().regex(/^[A-Z][A-Z0-9]{2}$/),
+});
+export type RenamePrefixRequest = z.infer<typeof renamePrefixRequest>;
+
+export const settingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel"]);
+export type SettingKey = z.infer<typeof settingKey>;
+export const settingWrite = z.strictObject({
+  key: settingKey,
+  value: z.json().refine((value) => JSON.stringify(value).length <= 16_384),
+});
+export type SettingWrite = z.infer<typeof settingWrite>;
 
 export interface DesktopBridge {
-  pickRepository(): Promise<SelectedProject | null>;
+  listRepositories(): Promise<Repository[]>;
+  // Opens the folder dialog; null when it is cancelled.
+  registerRepository(): Promise<Repository | null>;
+  renamePrefix(input: RenamePrefixRequest): Promise<void>;
+  removeRepository(id: string): Promise<void>;
+  getSetting(key: SettingKey): Promise<unknown>;
+  setSetting(input: SettingWrite): Promise<void>;
   discover(): Promise<Connection[]>;
   briefingModels(): Promise<BriefingModel[]>;
   askFirstMate(input: BriefingRequest): Promise<Briefing>;

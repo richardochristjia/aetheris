@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { symlinkSync } from "node:fs";
 import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { git, gitFixture } from "../.harness/fixture";
@@ -281,4 +282,38 @@ test("same-task resume and shutdown wait for the previous adapter to close", asy
   assert.equal(finished, false);
   release();
   await shutdown;
+});
+
+test("repository actions reach the renderer as session errors and start resolves the registry", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const runner = new TaskRunner(profile, [offlineAdapter("pi", async () => {})]);
+  await runner.discover();
+  await assert.rejects(runner.registerRepository(`${project}/missing`), SessionError);
+  const link = `${profile}/link`;
+  symlinkSync(project, link);
+  const repository = await runner.registerRepository(link);
+  assert.equal((await runner.registerRepository(project)).id, repository.id);
+  assert.equal(runner.repositories().length, 1);
+  assert.throws(
+    () => runner.renamePrefix({ id: crypto.randomUUID(), prefix: "ABC" }),
+    SessionError,
+  );
+  const details = { ...selection, base: "main", brief: "Check" };
+  await assert.rejects(
+    runner.startTask({ ...details, repositoryId: crypto.randomUUID() }),
+    /Select the repository again/,
+  );
+  await runner.startTask({ ...details, repositoryId: repository.id });
+  const [started] = runner.list();
+  assert.equal(started.key, `${repository.prefix}-1`);
+  assert.throws(
+    () => runner.removeRepository(repository.id),
+    (error) => error instanceof SessionError && /has tasks/.test(error.message),
+  );
+  assert.throws(() => runner.renamePrefix({ id: repository.id, prefix: "abc" }));
+  assert.equal(runner.setting("focus"), null);
+  runner.setSetting({ key: "focus", value: { repository: repository.id } });
+  assert.deepEqual(runner.setting("focus"), { repository: repository.id });
+  assert.throws(() => runner.setSetting({ key: "panels", value: "x".repeat(20_000) }));
+  await runner.shutdown();
 });

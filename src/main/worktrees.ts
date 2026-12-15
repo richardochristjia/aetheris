@@ -29,7 +29,7 @@ export async function verifyLocalBranch(worktree: string, name: string, base: st
   return head !== base && (await git(worktree, "merge-base", base, head)) === base;
 }
 
-export type Preparation = Omit<NewTask, "projectToken"> & { project: string };
+export type Preparation = Omit<NewTask, "repositoryId"> & { project: string };
 
 export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
   const project = await realpath(input.project).catch(() => {

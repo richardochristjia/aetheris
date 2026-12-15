@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { displayName, prefixFor } from "./repositories";
 import { sessionResume } from "./session/manager";
 import type { EvidenceBaseline } from "./evidence";
 import {
@@ -9,6 +11,8 @@ import {
   taskMode,
   taskState,
   workflowView,
+  type Crew,
+  type Repository,
   type WorkflowView,
   type TaskSummary,
 } from "../shared/contracts";
@@ -56,7 +60,10 @@ export class TaskStore {
     this.db = new DatabaseSync(path);
     try {
       chmodSync(path, 0o600);
-      const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
+      const version = z
+        .int()
+        .min(0)
+        .parse(this.db.prepare("PRAGMA user_version").get()?.user_version);
       if (version === 0) {
         this.db.exec(`
           BEGIN IMMEDIATE;
@@ -80,28 +87,168 @@ export class TaskStore {
           COMMIT;
         `);
       }
-      if (version === 0 || version === 1 || version === 2) {
+      if (version <= 2) {
         this.db.exec(`
           BEGIN IMMEDIATE;
           ALTER TABLE tasks ADD COLUMN workflow TEXT;
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version !== 3) {
+      } else if (version !== 3 && version !== 4) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
+      if (version <= 3) this.transaction(() => this.migrateToRepositories());
     } catch (error) {
       this.db.close();
       throw error;
     }
   }
 
-  insert(record: Task) {
+  private transaction<T>(work: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private migrateToRepositories() {
+    this.db.exec(`
+      CREATE TABLE repositories (
+        id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, path TEXT UNIQUE NOT NULL,
+        prefix TEXT UNIQUE NOT NULL CHECK (prefix GLOB '[A-Z][A-Z0-9][A-Z0-9]'),
+        next INTEGER NOT NULL CHECK (next > 0)
+      ) STRICT;
+      ALTER TABLE tasks ADD COLUMN repositoryId TEXT REFERENCES repositories(id);
+      ALTER TABLE tasks ADD COLUMN number INTEGER;
+      ALTER TABLE tasks ADD COLUMN crew INTEGER CHECK (crew BETWEEN 0 AND 4);
+      CREATE UNIQUE INDEX tasks_key ON tasks(repositoryId, number);
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+    `);
+    // Paths are stored as-is: a folder that no longer exists must not fail the upgrade.
+    const rows = z
+      .array(z.object({ rowid: z.int(), project: z.string() }))
+      .parse(this.db.prepare("SELECT rowid, project FROM tasks ORDER BY rowid").all());
+    const folders = [...new Set(rows.map((row) => row.project))];
+    for (const path of folders)
+      this.ensureRepository(
+        path,
+        folders.some((other) => other !== path && folderOf(other) === folderOf(path)),
+      );
+    const counts = new Map<string, number>();
+    const update = this.db.prepare(
+      "UPDATE tasks SET repositoryId = ?, number = ?, crew = ? WHERE rowid = ?",
+    );
+    rows.forEach(({ rowid, project }, index) => {
+      const { id } = this.ensureRepository(project);
+      const number = (counts.get(id) ?? 0) + 1;
+      counts.set(id, number);
+      update.run(id, number, index % 5, rowid);
+    });
+    for (const [id, count] of counts)
+      this.db.prepare("UPDATE repositories SET next = ? WHERE id = ?").run(count + 1, id);
+    this.db.exec("PRAGMA user_version = 4");
+  }
+
+  // `qualify` forces parent/folder when another folder shares this basename.
+  private ensureRepository(path: string, qualify = false): Repository {
+    const found = this.findRepository("path", path);
+    if (found) return found;
+    const rows = z
+      .array(z.object({ name: z.string(), prefix: z.string() }))
+      .parse(this.db.prepare("SELECT name, prefix FROM repositories").all());
+    const names = new Set(rows.map((row) => row.name));
+    if (qualify) names.add(folderOf(path));
+    const name = displayName(path, names);
+    const prefix = prefixFor(name, new Set(rows.map((row) => row.prefix)));
     this.db
-      .prepare(`INSERT INTO tasks
-      (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode)
-      VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode)`)
-      .run(task.parse(record));
+      .prepare("INSERT INTO repositories (id, name, path, prefix, next) VALUES (?, ?, ?, ?, 1)")
+      .run(randomUUID(), name, path, prefix);
+    const created = this.findRepository("path", path);
+    if (!created) throw new Error("Repository was not saved");
+    return created;
+  }
+
+  private findRepository(column: "id" | "path", value: string): Repository | undefined {
+    const row = this.db.prepare(`${repositorySelect} WHERE r.${column} = ?`).get(value);
+    return row && repository.parse(row);
+  }
+
+  repositories(): Repository[] {
+    return this.db
+      .prepare(`${repositorySelect} ORDER BY r.rowid`)
+      .all()
+      .map((row) => repository.parse(row));
+  }
+
+  registerRepository(path: string): Repository {
+    return this.transaction(() => this.ensureRepository(path));
+  }
+
+  // Keys stay stable: a repository with tasks keeps its prefix and cannot be removed.
+  private idleRepository(id: string) {
+    const found = this.findRepository("id", id);
+    if (!found) throw new Error("Unknown repository");
+    if (found.tasks > 0) throw new Error("Repository has tasks");
+  }
+
+  renamePrefix(id: string, prefix: string) {
+    this.transaction(() => {
+      this.idleRepository(id);
+      try {
+        this.db.prepare("UPDATE repositories SET prefix = ? WHERE id = ?").run(prefix, id);
+      } catch (error) {
+        if (error instanceof Error && /UNIQUE/.test(error.message))
+          throw new Error("Prefix is taken");
+        throw error;
+      }
+    });
+  }
+
+  removeRepository(id: string) {
+    this.transaction(() => {
+      this.idleRepository(id);
+      this.db.prepare("DELETE FROM repositories WHERE id = ?").run(id);
+    });
+  }
+
+  getSetting(key: string): string | undefined {
+    const value = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
+    return typeof value === "string" ? value : undefined;
+  }
+
+  setSetting(key: string, json: string) {
+    this.db
+      .prepare(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, json);
+  }
+
+  insert(record: Task) {
+    const row = task.parse(record);
+    // One transaction: a failed insert burns no number and registers no repository.
+    this.transaction(() => {
+      const { id: repositoryId } = this.ensureRepository(row.project);
+      const number = z
+        .int()
+        .parse(
+          this.db
+            .prepare("UPDATE repositories SET next = next + 1 WHERE id = ? RETURNING next - 1 AS n")
+            .get(repositoryId)?.n,
+        );
+      this.db
+        .prepare(`INSERT INTO tasks
+      (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
+       repositoryId, number, crew)
+      VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
+       $repositoryId, $number, (SELECT COUNT(*) FROM tasks) % 5)`)
+        .run({ ...row, repositoryId, number });
+    });
   }
 
   get(id: string): Task | undefined {
@@ -140,7 +287,9 @@ export class TaskStore {
   list(): TaskSummary[] {
     return this.db
       .prepare(
-        "SELECT id, brief, project, backend, mode, generation, state, workflow, sessionRef FROM tasks ORDER BY rowid DESC",
+        `SELECT t.id, t.brief, t.backend, t.mode, t.generation, t.state, t.workflow, t.sessionRef,
+        t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
+        FROM tasks t JOIN repositories r ON r.id = t.repositoryId ORDER BY t.rowid DESC`,
       )
       .all()
       .map(({ workflow, sessionRef, ...row }) => {
@@ -191,14 +340,35 @@ export class TaskStore {
   }
 }
 
+const folderOf = (path: string) => basename(path) || path;
+
+const repositorySelect = `SELECT r.id, r.name, r.path, r.prefix,
+  (SELECT COUNT(*) FROM tasks t WHERE t.repositoryId = r.id) AS tasks FROM repositories r`;
+const repository = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  prefix: z.string(),
+  tasks: z.int(),
+});
+
+const crews = { 0: "he", 1: "ne", 2: "ar", 3: "kr", 4: "rn" } as const satisfies Record<
+  number,
+  Crew
+>;
 const summary = task
-  .pick({
-    project: true,
-    mode: true,
-    id: true,
-    brief: true,
-    backend: true,
-    generation: true,
-    state: true,
+  .pick({ mode: true, id: true, brief: true, backend: true, generation: true, state: true })
+  .extend({
+    modelLabel: z.string(),
+    crew: z.literal([0, 1, 2, 3, 4]),
+    number: z.int(),
+    prefix: z.string(),
+    repository: z.string(),
   })
-  .transform(({ project, ...fields }) => ({ ...fields, projectName: basename(project) }));
+  .transform(({ crew, number, prefix, repository, ...fields }) => ({
+    ...fields,
+    repository,
+    projectName: repository,
+    key: `${prefix}-${number}`,
+    crew: crews[crew],
+  }));

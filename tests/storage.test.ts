@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -32,6 +33,10 @@ test("a task is durable, generation-checked and projected without resume handles
     {
       id: task.id,
       projectName: "project",
+      key: "PRO-1",
+      repository: "project",
+      crew: "he",
+      modelLabel: "example",
       mode: "ordinary",
       brief: task.brief,
       backend: "pi",
@@ -52,4 +57,129 @@ test("a task is durable, generation-checked and projected without resume handles
     reopened.list().map((t) => t.state),
     ["completed", "interrupted"],
   );
+});
+
+function record(project: string, worktree: string): Task {
+  return {
+    id: randomUUID(),
+    mode: "ordinary",
+    brief: "Brief",
+    project,
+    base: "main",
+    worktree,
+    backend: "pi",
+    provider: "example",
+    model: "example",
+    account: "opaque",
+    generation: 1,
+    sessionRef: null,
+    state: "completed",
+  };
+}
+
+// TaskStore always migrates to the latest schema, so older stores are built by hand.
+function oldStore(profile: string, version: number, projects: string[] = []) {
+  mkdirSync(join(profile, "tasks"), { recursive: true });
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  db.exec(`
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY, brief TEXT NOT NULL, project TEXT NOT NULL,
+      base TEXT NOT NULL, worktree TEXT UNIQUE NOT NULL, backend TEXT NOT NULL,
+      provider TEXT NOT NULL, model TEXT NOT NULL, account TEXT NOT NULL,
+      generation INTEGER NOT NULL, sessionRef TEXT, state TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'ordinary', baseline TEXT, workflow TEXT
+    ) STRICT;
+    PRAGMA user_version = ${version};
+  `);
+  for (const [index, project] of projects.entries())
+    db.prepare(
+      "INSERT INTO tasks (id, brief, project, base, worktree, backend, provider, model, account, generation, state) VALUES (?, 'b', ?, 'main', ?, 'pi', 'p', 'm', 'a', 1, 'completed')",
+    ).run(randomUUID(), project, `/w${index}`);
+  db.close();
+}
+
+test("a v3 store with two folders named api upgrades to v4 with distinct keys", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v3-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  oldStore(profile, 3, ["/work/billing/api", "/work/web/api", "/work/web/api", "/gone/solo"]);
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const repositories = store.repositories();
+  assert.deepEqual(
+    repositories.map(({ name, prefix, tasks }) => ({ name, prefix, tasks })),
+    [
+      { name: "billing/api", prefix: "API", tasks: 1 },
+      { name: "web/api", prefix: "APA", tasks: 2 },
+      { name: "solo", prefix: "SOL", tasks: 1 },
+    ],
+  );
+  assert.deepEqual(
+    store
+      .list()
+      .map((task) => [task.key, task.crew])
+      .reverse(),
+    [
+      ["API-1", "he"],
+      ["APA-1", "ne"],
+      ["APA-2", "ar"],
+      ["SOL-1", "kr"],
+    ],
+  );
+});
+
+test("a store from a newer version is rejected untouched", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  oldStore(profile, 5);
+  const path = join(profile, "tasks", "state.sqlite");
+  const before = readFileSync(path);
+  assert.throws(() => new TaskStore(profile), /newer version/);
+  assert.deepEqual(readFileSync(path), before);
+});
+
+test("insert numbers per repository, rotates the crew and burns nothing on failure", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-keys-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const first = record("/work/alpha", "/w/0");
+  store.insert(first);
+  assert.throws(() => store.insert(record("/work/beta", "/w/0")), /UNIQUE/);
+  assert.deepEqual(
+    store.repositories().map((r) => r.name),
+    ["alpha"],
+  );
+  store.insert(record("/work/alpha", "/w/1"));
+  for (let i = 2; i < 6; i++) store.insert(record("/work/beta", `/w/${i}`));
+  assert.deepEqual(
+    store
+      .list()
+      .map((task) => `${task.key}:${task.crew}`)
+      .reverse(),
+    ["ALP-1:he", "ALP-2:ne", "BET-1:ar", "BET-2:kr", "BET-3:rn", "BET-4:he"],
+  );
+});
+
+test("repository changes are guarded and settings round-trip", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-settings-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const used = store.registerRepository("/work/used");
+  assert.equal(store.registerRepository("/work/used").id, used.id);
+  const spare = store.registerRepository("/work/spare");
+  store.insert(record("/work/used", "/w/0"));
+  assert.throws(() => store.renamePrefix(used.id, "ABC"), /has tasks/);
+  assert.throws(() => store.removeRepository(used.id), /has tasks/);
+  assert.throws(() => store.renamePrefix(spare.id, used.prefix), /taken/);
+  store.renamePrefix(spare.id, "ABC");
+  store.removeRepository(spare.id);
+  assert.deepEqual(
+    store.repositories().map((r) => r.id),
+    [used.id],
+  );
+  assert.equal(store.getSetting("focus"), undefined);
+  store.setSetting("focus", JSON.stringify({ id: used.id }));
+  store.setSetting("focus", JSON.stringify(null));
+  assert.equal(store.getSetting("focus"), "null");
 });

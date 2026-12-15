@@ -61,6 +61,10 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
       mode: "ordinary",
       brief: "Check the release",
       projectName: "project",
+      key: "PRO-1",
+      repository: "project",
+      crew: "he",
+      modelLabel: "example",
       backend: "pi",
       generation: 1,
       state: "interrupted",
@@ -110,11 +114,9 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   const page = await app.firstWindow({ timeout: 15000 });
   page.setDefaultTimeout(5000);
   await page.getByText("No tasks yet.").waitFor();
-  const selected = await page.evaluate(() => window.aetheris.pickRepository());
-  assert.ok(selected);
-  assert.deepEqual(Object.keys(selected).sort(), ["name", "token"]);
+  assert.ok(await page.evaluate(() => window.aetheris.registerRepository()));
   const unsupported = {
-    projectToken: crypto.randomUUID(),
+    repositoryId: crypto.randomUUID(),
     brief: "Unknown",
     account: "fixture",
     provider: "offline",
@@ -132,8 +134,11 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     ["Update notes", "main", "claude"],
   ]) {
     await page.getByRole("button", { name: "New task" }).click();
-    await page.getByRole("button", { name: "Choose repository" }).click();
-    await page.getByRole("dialog").getByText("Sample project").waitFor();
+    await page.getByRole("button", { name: "Register…" }).click();
+    await page
+      .getByRole("dialog")
+      .locator("option:checked", { hasText: "Sample project" })
+      .waitFor({ state: "attached" });
     await page.getByLabel("Base branch, tag or commit").fill(base);
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
@@ -148,14 +153,9 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     await page.getByRole("button", { name: "New task" }).waitFor();
     await page.getByText(brief, { exact: false }).waitFor();
   }
-  await assert.rejects(
-    page.evaluate((details) => window.aetheris.startTask(details), {
-      ...unsupported,
-      projectToken: selected.token,
-    }),
-    /Select the repository again/,
-  );
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  for (const task of tasks) assert.match(task.key, /^[A-Z][A-Z0-9]{2}-\d+$/);
+  assert.match(await page.locator("main").innerText(), new RegExp(tasks[0].key));
   assert.deepEqual(
     tasks.map((task) => task.backend),
     ["claude", "pi"],
@@ -243,7 +243,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ["Inspect notes", "antigravity"],
   ]) {
     await button("New task").click();
-    await button("Choose repository").click();
+    await button("Register…").click();
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
     await button("Start task").click();
@@ -320,7 +320,7 @@ async function launchWorkflow(t: TestContext, project: string, profile: string) 
 async function approveNotes(t: TestContext, project: string, profile: string) {
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await button("New task").click();
-  await button("Choose repository").click();
+  await button("Register…").click();
   await page.getByLabel("Brief").fill("Prepare changes");
   await page.getByLabel("Worker").selectOption("claude");
   await page.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("forge");

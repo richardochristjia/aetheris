@@ -4,14 +4,19 @@ import type {
   BriefingModel,
   ControlRequest,
   ResumeRequest,
+  RenamePrefixRequest,
+  Repository,
   Response,
   ReviewRequest,
+  SettingKey,
+  SettingWrite,
+  NewTask,
   TaskSummary,
 } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 import { type SessionAdapter, SessionError } from "./session/manager";
 import { TaskRunner } from "./task-runner";
-import { type Preparation, PreparationError } from "./worktrees";
+import { PreparationError } from "./worktrees";
 
 export type Command =
   | { type: "briefing-models" }
@@ -23,7 +28,13 @@ export type Command =
   | { type: "review"; input: ReviewRequest }
   | { type: "busy" }
   | { type: "discover" }
-  | { type: "start"; details: Preparation }
+  | { type: "start"; details: NewTask }
+  | { type: "repositories" }
+  | { type: "register-repository"; path: string }
+  | { type: "rename-prefix"; input: RenamePrefixRequest }
+  | { type: "remove-repository"; id: string }
+  | { type: "get-setting"; key: SettingKey }
+  | { type: "set-setting"; input: SettingWrite }
   | { type: "shutdown" };
 export type Results = {
   "briefing-models": BriefingModel[];
@@ -36,6 +47,12 @@ export type Results = {
   busy: boolean;
   discover: Connection[];
   start: TaskSummary[];
+  repositories: Repository[];
+  "register-repository": Repository;
+  "rename-prefix": undefined;
+  "remove-repository": undefined;
+  "get-setting": unknown;
+  "set-setting": undefined;
   shutdown: undefined;
 };
 export type Request = { id: number; command: Command };
@@ -51,7 +68,19 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
       case "ask":
         return runner.ask(command.input);
       case "start":
-        return runner.start(command.details);
+        return runner.startTask(command.details);
+      case "repositories":
+        return runner.repositories();
+      case "register-repository":
+        return runner.registerRepository(command.path);
+      case "rename-prefix":
+        return runner.renamePrefix(command.input);
+      case "remove-repository":
+        return runner.removeRepository(command.id);
+      case "get-setting":
+        return runner.setting(command.key);
+      case "set-setting":
+        return runner.setSetting(command.input);
       case "resume":
         return runner.resume(command.input).then(() => undefined);
       case "control":

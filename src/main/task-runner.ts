@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import {
   briefingRequest,
@@ -5,12 +6,21 @@ import {
   controlRequest,
   type ControlRequest,
   isRunning,
+  type NewTask,
+  type RenamePrefixRequest,
+  renamePrefixRequest,
+  type Repository,
+  repositoryId,
   resumeRequest,
   type ResumeRequest,
   response,
   reviewRequest,
   type Response,
   type ReviewRequest,
+  type SettingKey,
+  settingKey,
+  type SettingWrite,
+  settingWrite,
   type TaskSummary,
 } from "../shared/contracts";
 import type { Connection, SessionEvent, SessionKey } from "../shared/session";
@@ -31,6 +41,23 @@ function failure(error: unknown) {
   return error instanceof SessionError
     ? error.message
     : "Worker failed. Check the provider connection and inspect the worktree.";
+}
+
+// Store failures the renderer can act on. worker.ts masks every other error.
+const repositoryFailures = new Set([
+  "Repository has tasks",
+  "Prefix is taken",
+  "Unknown repository",
+]);
+
+function repositoryAction<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof Error && repositoryFailures.has(error.message))
+      throw new SessionError(error.message);
+    throw error;
+  }
 }
 
 export class TaskRunner {
@@ -267,6 +294,44 @@ export class TaskRunner {
       this.changed();
       throw new SessionError(failure(error));
     }
+  }
+
+  repositories(): Repository[] {
+    return this.store.repositories();
+  }
+
+  // Resolve first: a symlinked folder must register the same repository `prepareTask` stores.
+  async registerRepository(path: string): Promise<Repository> {
+    const resolved = await realpath(path).catch(() => {
+      throw new SessionError("Choose an existing folder.");
+    });
+    return this.store.registerRepository(resolved);
+  }
+
+  renamePrefix(input: RenamePrefixRequest) {
+    const { id, prefix } = renamePrefixRequest.parse(input);
+    repositoryAction(() => this.store.renamePrefix(id, prefix));
+  }
+
+  removeRepository(id: string) {
+    repositoryAction(() => this.store.removeRepository(repositoryId.parse(id)));
+  }
+
+  setting(key: SettingKey): unknown {
+    const json = this.store.getSetting(settingKey.parse(key));
+    return json === undefined ? null : JSON.parse(json);
+  }
+
+  setSetting(input: SettingWrite) {
+    const { key, value } = settingWrite.parse(input);
+    this.store.setSetting(key, JSON.stringify(value));
+  }
+
+  async startTask(input: NewTask) {
+    const { repositoryId: id, ...details } = input;
+    const project = this.store.repositories().find((r) => r.id === id)?.path;
+    if (!project) throw new SessionError("Select the repository again.");
+    return this.start({ ...details, project });
   }
 
   async start(input: Preparation) {
