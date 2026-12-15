@@ -139,6 +139,10 @@ test("resume passes only the original handle; duplicate and prior-generation upd
   const resumed = await manager.resume({ ...spec, generation: 2 }, ref);
   contexts[0].emit({ type: "text", text: "late" });
   contexts[0].reference({ ...ref, sessionFile: "late" });
+  contexts[1].emit({ type: "text", text: "replayed" }, "event");
+  assert.equal(await contexts[1].request(permission), undefined);
+  assert.deepEqual(calls, ["open", "close", "resume"]);
+  await manager.prompt(resumed, "fresh reply");
   contexts[1].emit({ type: "text", text: "current" }, "event");
   assert.deepEqual(
     events.filter((e) => e.data.type === "text").map((e) => e.sessionId),
@@ -146,7 +150,7 @@ test("resume passes only the original handle; duplicate and prior-generation upd
   );
   assert.deepEqual(references, [ref]);
   assert.doesNotMatch(JSON.stringify(events), /private/);
-  assert.deepEqual(calls, ["open", "close", "resume"]);
+  assert.deepEqual(calls, ["open", "close", "resume", "fresh reply"]);
   await manager.close(resumed);
 });
 

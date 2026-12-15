@@ -130,6 +130,11 @@ export class Conversation {
     }
   }
 
+  // Restored history has no actionable offer. The user can start a new turn.
+  resume() {
+    this.chat = { id: randomUUID(), revision: ++this.serial, kind: "session" };
+  }
+
   view(): ConversationView {
     const text = display(this.text);
     const offers = [...this.native.values()];

@@ -83,3 +83,19 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     state: "starting",
   };
 }
+
+// A missing checkout must never cause a worker to run in the source repository,
+// a substituted directory or another task's worktree.
+export async function hasOriginalWorktree(profile: string, task: Task) {
+  try {
+    const expected = join(await realpath(profile), "worktrees", task.id);
+    if (task.worktree !== expected || (await realpath(expected)) !== expected) return false;
+    const [top, registered] = await Promise.all([
+      git(expected, "rev-parse", "--show-toplevel"),
+      git(task.project, "worktree", "list", "--porcelain", "-z"),
+    ]);
+    return top === expected && registered.split("\0").includes(`worktree ${expected}`);
+  } catch {
+    return false;
+  }
+}

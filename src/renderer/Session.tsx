@@ -1,0 +1,265 @@
+import { useState } from "react";
+import type { ConversationView, TaskSummary } from "../shared/contracts";
+import type { Answer, Intervention, Offer } from "../shared/session";
+
+function useRequest() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function send(request: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await request();
+      return true;
+    } catch (error) {
+      setError(
+        (error instanceof Error && error.message.split("Error: ").at(-1)) ||
+          "Check the current session and try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, send, error: error && <p role="alert">{error}</p> };
+}
+
+export function Session({ task }: { task: TaskSummary }) {
+  const conversation = task.conversation;
+  const { send, busy, error } = useRequest();
+  if (!conversation)
+    return (
+      <section aria-label="Session">
+        <p className="muted">Live session text is unavailable.</p>
+        {task.recovery === "missing-reference" && (
+          <p>No valid session reference was saved. Inspect the worktree with git worktree list.</p>
+        )}
+        {task.recovery === "try-resume" && (
+          <>
+            <p>
+              Reconnect to the original worker and worktree. Send a new reply to continue. Earlier
+              prompts and approvals will not be resent.
+            </p>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                send(() => window.aetheris.resume({ taskId: task.id, generation: task.generation }))
+              }
+            >
+              Resume session
+            </button>
+          </>
+        )}
+        {error}
+      </section>
+    );
+  const { offers, review, session, text, reply, controls } = conversation;
+  return (
+    <section aria-label="Session">
+      {review && (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy}
+          onClick={() => send(() => window.aetheris.openReview({ session, review }))}
+        >
+          Open Lavish review ↗
+        </button>
+      )}
+      {error}
+      {offers.map((offer) => (
+        <Decision
+          key={JSON.stringify([offer.id, offer.revision])}
+          session={session}
+          offer={offer}
+        />
+      ))}
+      {text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
+        <>
+          <h3>Latest message</h3>
+          <div className="message">{text}</div>
+        </>
+      ) : (
+        !text &&
+        !offers.length &&
+        !review && <p className="muted">No message available for this turn.</p>
+      )}
+      {reply && (
+        <Decision
+          key={reply.id}
+          session={session}
+          offer={{ ...reply, kind: "question", text: "" }}
+        />
+      )}
+      {controls && <Controls session={session} interventions={controls.interventions} />}
+    </section>
+  );
+}
+
+type Key = ConversationView["session"];
+
+function Decision({ offer, session }: { offer: Offer; session: Key }) {
+  const { busy, send, error } = useRequest();
+  const [text, setText] = useState("");
+  const { id, revision } = offer;
+  const respond = (answer: Answer) => send(() => window.aetheris.respond({ session, answer }));
+  return (
+    <div className="decision">
+      {offer.kind === "permission" ? (
+        <>
+          <h3>Allow {offer.tool}?</h3>
+          <pre className="message">{offer.detail}</pre>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => respond({ id, revision, kind: "permission", allow: false })}
+            >
+              Deny
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => respond({ id, revision, kind: "permission", allow: true })}
+            >
+              Allow once
+            </button>
+          </div>
+        </>
+      ) : offer.kind === "plan" ? (
+        <>
+          <h3>Review plan</h3>
+          <div className="message">{offer.text}</div>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => respond({ id, revision, kind: "plan", approve: false })}
+            >
+              Request changes
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => respond({ id, revision, kind: "plan", approve: true })}
+            >
+              Approve plan
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void respond({ id, revision, kind: "question", text });
+          }}
+        >
+          {offer.text && <div className="message">{offer.text}</div>}
+          {offer.choices?.length ? (
+            <div className="actions">
+              {offer.choices.map((choice) => (
+                <button type="button" key={choice} disabled={busy} onClick={() => setText(choice)}>
+                  {choice}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <label>
+            {offer.text ? "Your answer" : "Reply to worker"}
+            <textarea
+              required
+              rows={3}
+              maxLength={8000}
+              disabled={busy}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </label>
+          <div className="actions">
+            <button type="submit" className="primary" disabled={busy || !text.trim()}>
+              {offer.text ? "Send answer" : "Send reply"}
+            </button>
+          </div>
+        </form>
+      )}
+      {error}
+    </div>
+  );
+}
+
+function Controls({
+  session,
+  interventions,
+}: {
+  session: Key;
+  interventions: readonly Intervention[];
+}) {
+  const { busy, send, error } = useRequest();
+  const [confirm, setConfirm] = useState(false);
+  const [text, setText] = useState("");
+  const [notice, setNotice] = useState("");
+  async function intervene(action: Intervention) {
+    setNotice("");
+    if (await send(() => window.aetheris.control({ session, action, text }))) {
+      setText("");
+      setNotice(action === "steer" ? "Direction sent." : "Follow-up queued.");
+    }
+  }
+  return (
+    <div className="controls">
+      {interventions.length > 0 && (
+        <>
+          <label>
+            Message the worker
+            <textarea
+              rows={2}
+              maxLength={8000}
+              disabled={busy}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </label>
+          <div className="actions">
+            {interventions.map((action) => (
+              <button
+                type="button"
+                key={action}
+                disabled={busy || !text.trim()}
+                onClick={() => intervene(action)}
+              >
+                {action === "steer" ? "Steer now" : "Queue follow-up"}
+              </button>
+            ))}
+          </div>
+          {notice && <p role="status">{notice}</p>}
+        </>
+      )}
+      {confirm ? (
+        <>
+          <p>Stop this task? Its worktree and changes will be kept.</p>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => setConfirm(false)}>
+              Keep running
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              className="danger"
+              onClick={() => send(() => window.aetheris.control({ session, action: "stop" }))}
+            >
+              Confirm stop
+            </button>
+          </div>
+        </>
+      ) : (
+        <button type="button" disabled={busy} className="danger" onClick={() => setConfirm(true)}>
+          Stop task
+        </button>
+      )}
+      {error}
+    </div>
+  );
+}

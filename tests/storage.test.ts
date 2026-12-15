@@ -31,6 +31,7 @@ test("a task is durable, generation-checked and projected without resume handles
   assert.deepEqual(store.list(), [
     {
       id: task.id,
+      projectName: "project",
       mode: "ordinary",
       brief: task.brief,
       backend: "pi",

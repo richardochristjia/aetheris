@@ -6,8 +6,10 @@ import {
   selection,
   sessionKey,
   offerKey,
+  type Intervention,
   type Offer,
   type Connection,
+  type ModelOption,
   type SessionKey,
 } from "./session";
 export { backend };
@@ -29,12 +31,39 @@ export function isRunning(state: TaskState) {
 
 export const taskMode = z.enum(["ordinary", "forge"]);
 
+export const briefingRequest = z.strictObject({
+  taskId: z.uuid(),
+  generation: z.int().positive(),
+  selection: selection.extend({ backend: z.enum(["pi", "claude"]) }),
+  question: z.string().trim().min(1).max(1000),
+});
+export type BriefingRequest = z.infer<typeof briefingRequest>;
+export type BriefingModel = BriefingRequest["selection"] & Pick<ModelOption, "label">;
+export interface Briefing {
+  answer: string;
+  citations: { id: string; fact: string }[];
+}
+
+export const resumeRequest = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
+export type ResumeRequest = z.infer<typeof resumeRequest>;
+
 export const response = z.strictObject({ session: sessionKey, answer });
 export type Response = z.infer<typeof response>;
 export const reviewRequest = z.strictObject({ session: sessionKey, review: offerKey });
 export type ReviewRequest = z.infer<typeof reviewRequest>;
 
+export const controlRequest = z.discriminatedUnion("action", [
+  z.strictObject({ session: sessionKey, action: z.literal("stop") }),
+  z.strictObject({
+    session: sessionKey,
+    action: z.enum(["steer", "follow-up"]),
+    text: z.string().trim().min(1).max(8000),
+  }),
+]);
+export type ControlRequest = z.infer<typeof controlRequest>;
+
 export interface ConversationView {
+  controls?: { interventions: readonly Intervention[] };
   session: SessionKey;
   offers: Offer[];
   review?: ReviewRequest["review"];
@@ -47,6 +76,7 @@ export interface ConversationView {
 // Project only structured evidence. Raw tool payloads, native task IDs and
 // checkpoint outcomes (which may contain secrets) stay out of the renderer.
 export const workflowView = z.strictObject({
+  saved: z.boolean().optional(),
   phase: z.enum(["ordinary", "forge", "approve-plan", "ship-plan"]),
   helpers: z.array(
     z.strictObject({
@@ -75,8 +105,10 @@ export const workflowView = z.strictObject({
 export type WorkflowView = z.infer<typeof workflowView>;
 
 export interface TaskSummary {
+  projectName: string;
   workflow?: WorkflowView;
   conversation?: ConversationView;
+  recovery?: "try-resume" | "missing-reference";
   mode: z.infer<typeof taskMode>;
   id: string;
   brief: string;
@@ -107,9 +139,13 @@ export interface SelectedProject {
 export interface DesktopBridge {
   pickRepository(): Promise<SelectedProject | null>;
   discover(): Promise<Connection[]>;
+  briefingModels(): Promise<BriefingModel[]>;
+  askFirstMate(input: BriefingRequest): Promise<Briefing>;
   startTask(details: NewTask): Promise<TaskSummary[]>;
   onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
+  resume(input: ResumeRequest): Promise<void>;
+  control(input: ControlRequest): Promise<void>;
   respond(input: Response): Promise<void>;
   openReview(request: ReviewRequest): Promise<void>;
 }

@@ -26,6 +26,10 @@ Use the offline tests for development. They require no provider accounts or cust
 
 To start work, choose **New task**, select the Git repository root, confirm the base and brief, and choose the worker, account and model. Ordinary sessions are the default. If the selected worker supports **Forge**, choose it under **Workflow** to review a plan before implementation. **Start task** creates its own detached worktree and submits the brief once. For Forge, the worker rechecks skills before creating the worktree, records hashes of existing workflow files and review pages, then invokes the discovered Forge command. If a provider becomes unavailable after confirmation, the failed task and worktree remain for inspection. A finished turn leaves the conversation open.
 
+Home groups decisions, running tasks and results. Open a task for **Workflow** checkpoints, the helper **Graph** or the live **Session**. **Check session** opens the worker’s latest message when there is no recognized decision. Review tool permissions separately from plan approvals. During supported Pi turns, **Steer now** changes direction and **Queue follow-up** schedules another message. **Stop task** asks for confirmation and preserves the worktree. Press Escape to dismiss a task view.
+
+Open **First Mate** in a task and choose a connected Pi or Claude model. **Ask First Mate** sends your question and a small snapshot of structured task facts, including pending decision types, observed checks and delivery status. Aetheris excludes the brief, paths, transcripts and permission details from those facts. Avoid pasting secrets into questions. Each answer uses an independent tool-free session and includes the cited facts as they were when you asked. To act on a decision, return to **Session**. All task views and controls remain available if First Mate is offline.
+
 ## Architecture
 
 - The Electron main process in `src/main/index.ts` owns windows, application lifecycle and trusted IPC endpoints. The local worker owns SQLite, Git worktrees and provider sessions.
@@ -52,6 +56,10 @@ For Antigravity, install and sign in to `agy` with ACP support. Aetheris launche
 
 The app checks absolute PATH entries, `~/.local/bin`, standard Homebrew locations and user NVM installations. If a client is missing from a Dock launch, make it available in one of those locations and refresh connections. The offline tests use an SDK stream double for Claude and an in-memory ACP agent for Antigravity. Live sign-in, provider entitlements and client behavior still require a manual check.
 
-Closing the last window leaves work running. Click the Dock icon to reopen Aetheris. If you need to restart, quit the app and inspect the task on return before resuming with its original provider. Check `git worktree list` in the original repository to locate saved work, then `git -C "/path/to/worktree" status` to inspect edits. Preserve uncommitted changes and untracked files before removing a worktree. Avoid deleting the app's data directory during recovery.
+Closing the last window leaves work running. Click the Dock icon to reopen Aetheris. A second launch with the same profile reopens the existing window. Full quit asks before interrupting active tasks. On restart, Aetheris marks orphaned tasks and helpers interrupted. Saved checkpoints and delivery remain historical observations. Old decisions expire.
+
+To continue an interrupted, stopped or failed task, open **Session** and choose **Resume session**. Aetheris checks the original worktree, account, model, workflow capabilities and saved session reference. Reconnecting sends no prompt or approval. Use **Reply to worker** to start a new turn. If history is missing or the provider cannot resume, the worktree and saved progress remain available. Restore the original client or account before retrying. Aetheris never starts a replacement conversation automatically.
+
+Check `git worktree list` in the original repository to locate saved work, then `git -C "/path/to/worktree" status` to inspect edits. Preserve uncommitted changes and untracked files before removing a worktree. Avoid deleting the app's data directory during recovery.
 
 If the local build breaks, run `npm ci` and `npm run build` again. These regenerate dependencies and build output without clearing task data.

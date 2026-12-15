@@ -1,7 +1,8 @@
 import { mkdirSync, chmodSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { sessionResume } from "./session/manager";
 import type { EvidenceBaseline } from "./evidence";
 import {
   backend,
@@ -28,6 +29,20 @@ const task = z.strictObject({
   state: taskState,
 });
 export type Task = z.infer<typeof task>;
+
+export function canRecover(state: Task["state"]) {
+  return state === "interrupted" || state === "failed" || state === "stopped";
+}
+
+export function reference(value: unknown, backend: Task["backend"]) {
+  if (typeof value !== "string") return;
+  try {
+    const ref = sessionResume.parse(JSON.parse(value));
+    if (ref.backend === backend) return ref;
+  } catch {
+    // Invalid or legacy references can be inspected, never replaced with a new session.
+  }
+}
 
 // Only the utility process opens this database. A complete task is one atomic row.
 export class TaskStore {
@@ -117,14 +132,23 @@ export class TaskStore {
       .run(JSON.stringify(view), id, generation);
   }
 
+  workflow(id: string): WorkflowView | undefined {
+    const value = this.db.prepare("SELECT workflow FROM tasks WHERE id = ?").get(id)?.workflow;
+    if (typeof value === "string") return workflowView.parse(JSON.parse(value));
+  }
+
   list(): TaskSummary[] {
     return this.db
       .prepare(
-        "SELECT id, brief, backend, mode, generation, state, workflow FROM tasks ORDER BY rowid DESC",
+        "SELECT id, brief, project, backend, mode, generation, state, workflow, sessionRef FROM tasks ORDER BY rowid DESC",
       )
       .all()
-      .map(({ workflow, ...row }) => {
+      .map(({ workflow, sessionRef, ...row }) => {
         const result: TaskSummary = summary.parse(row);
+        if (canRecover(result.state))
+          result.recovery = reference(sessionRef, result.backend)
+            ? "try-resume"
+            : "missing-reference";
         if (typeof workflow === "string")
           result.workflow = workflowView.parse(JSON.parse(workflow));
         return result;
@@ -148,6 +172,15 @@ export class TaskStore {
   }
 
   interruptRunning() {
+    // Also repair helpers after a crash between writing the terminal state
+    // and closing its observer. A saved checkpoint never proves liveness.
+    for (const { id, generation, workflow } of this.list()) {
+      if (!workflow || (workflow.saved && !workflow.helpers.some((h) => h.state === "running")))
+        continue;
+      for (const helper of workflow.helpers)
+        if (helper.state === "running") helper.state = "interrupted";
+      this.saveWorkflow(id, generation, { ...workflow, saved: true });
+    }
     this.db.exec(
       "UPDATE tasks SET state = 'interrupted' WHERE state IN ('starting','active','awaiting-input')",
     );
@@ -158,11 +191,14 @@ export class TaskStore {
   }
 }
 
-const summary = task.pick({
-  mode: true,
-  id: true,
-  brief: true,
-  backend: true,
-  generation: true,
-  state: true,
-});
+const summary = task
+  .pick({
+    project: true,
+    mode: true,
+    id: true,
+    brief: true,
+    backend: true,
+    generation: true,
+    state: true,
+  })
+  .transform(({ project, ...fields }) => ({ ...fields, projectName: basename(project) }));

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { SessionBackend } from "../../shared/contracts";
+import type { BriefingModel, SessionBackend } from "../../shared/contracts";
 import {
   answer,
   type Answer,
@@ -75,6 +75,7 @@ type Run = {
   option?: ModelOption;
   session?: ModelSession;
   busy: boolean;
+  awaitingFreshPrompt: boolean;
   ended: boolean;
   seen: Set<string>;
   revisions: Map<string, number>;
@@ -115,6 +116,20 @@ export class SessionManager {
             : "Check the client installation and sign-in.",
       };
     }
+  }
+
+  async briefingModels(): Promise<BriefingModel[]> {
+    // No workflow probes, plugin staging or worker-only clients for a question.
+    const connections = await Promise.all(
+      this.adapters.filter((a) => a.backend !== "antigravity").map((a) => this.discoverOne(a)),
+    );
+    return connections.flatMap((connection) =>
+      connection.options.flatMap(({ roles, backend, account, provider, model, label }) =>
+        backend !== "antigravity" && roles.includes("first-mate")
+          ? [{ backend, provider, account, model, label }]
+          : [],
+      ),
+    );
   }
 
   async preflightWorkflow(backend: SessionBackend) {
@@ -171,7 +186,12 @@ export class SessionManager {
     return {
       signal: run.controller.signal,
       emit: (data, eventId) => {
-        if (run.ended || (eventId !== undefined && run.seen.has(eventId))) return;
+        if (
+          run.ended ||
+          (run.awaitingFreshPrompt && data.type !== "end") ||
+          (eventId !== undefined && run.seen.has(eventId))
+        )
+          return;
         if (eventId !== undefined) run.seen.add(eventId);
         this.send(run, data, eventId);
         if (data.type === "end") this.end(run, data.state);
@@ -185,6 +205,7 @@ export class SessionManager {
       request: async (offer) => {
         if (
           run.ended ||
+          run.awaitingFreshPrompt ||
           run.spec.role !== "worker" ||
           !Number.isSafeInteger(offer.revision) ||
           offer.revision <= (run.revisions.get(offer.id) ?? 0)
@@ -248,6 +269,9 @@ export class SessionManager {
       key,
       controller: new AbortController(),
       busy: false,
+      // Native clients may replay their old turns during load. Never project
+      // those events as new work or give an old request a fresh decision.
+      awaitingFreshPrompt: !!resume,
       ended: false,
       seen: new Set(),
       revisions: new Map(),
@@ -309,6 +333,7 @@ export class SessionManager {
       throw new SessionError(
         "Check the active turn and outstanding requests before sending a prompt.",
       );
+    run.awaitingFreshPrompt = false;
     run.busy = true;
     try {
       await run.session.prompt(text);
@@ -334,14 +359,20 @@ export class SessionManager {
     this.resolve(run, parsed.id, parsed.revision, parsed);
   }
 
+  controls(key: SessionKey) {
+    const run = this.current(key);
+    if (run.spec.role !== "worker" || !run.session || !run.option) return;
+    return {
+      interventions:
+        run.busy && !run.pending.size && run.session.intervene ? run.option.interventions : [],
+    };
+  }
+
   async intervene(key: SessionKey, action: Intervention, text: string) {
     const run = this.current(key);
     if (
-      run.spec.role !== "worker" ||
-      !run.busy ||
-      run.pending.size ||
       !text.trim() ||
-      !run.option?.interventions.includes(action) ||
+      !this.controls(key)?.interventions.includes(action) ||
       !run.session?.intervene
     )
       throw new SessionError("This intervention is unavailable for the current turn.");

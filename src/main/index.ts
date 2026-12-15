@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
-import { newTask, response, reviewRequest, type SelectedProject } from "../shared/contracts";
+import {
+  briefingRequest,
+  controlRequest,
+  newTask,
+  resumeRequest,
+  response,
+  reviewRequest,
+  type SelectedProject,
+} from "../shared/contracts";
 import type { Command, Reply, Request, Results } from "./worker";
 
 const page = join(import.meta.dirname, "../renderer/index.html");
@@ -11,6 +19,8 @@ function openWindow() {
   const window = new BrowserWindow({
     width: 1100,
     height: 760,
+    minWidth: 520,
+    minHeight: 450,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -54,7 +64,13 @@ function startWorker(onChanged: () => void) {
           pending.delete(id);
           reject(new Error("Local worker did not respond."));
         },
-        command.type === "start" ? 420000 : command.type === "discover" ? 45000 : 10000,
+        command.type === "start" || command.type === "resume"
+          ? 420000
+          : command.type === "ask"
+            ? 65000
+            : command.type === "discover" || command.type === "briefing-models"
+              ? 45000
+              : 10000,
       );
       pending.set(id, (reply) => {
         pending.delete(id);
@@ -68,7 +84,12 @@ function startWorker(onChanged: () => void) {
   return { request, stop: () => child.kill() };
 }
 
-app.whenReady().then(() => {
+// Acquire ownership before creating a worker. A second launch must not
+// reconcile the first instance's live sessions as orphans.
+if (!app.requestSingleInstanceLock()) app.quit();
+else void app.whenReady().then(start);
+
+function start() {
   const worker = startWorker(() => {
     if (window && !window.isDestroyed()) window.webContents.send("tasks:changed");
   });
@@ -110,6 +131,16 @@ app.whenReady().then(() => {
     validate(event, args.length);
     return worker.request({ type: "discover" });
   });
+  ipcMain.handle("briefing:models", (event, ...args) => {
+    validate(event, args.length);
+    return worker.request({ type: "briefing-models" });
+  });
+  ipcMain.handle("briefing:ask", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = briefingRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid First Mate question.");
+    return worker.request({ type: "ask", input: input.data });
+  });
   ipcMain.handle("tasks:start", (event, ...args) => {
     validate(event, args.length, 1);
     const input = newTask.safeParse(args[0]);
@@ -124,6 +155,18 @@ app.whenReady().then(() => {
   ipcMain.handle("tasks:list", (event, ...args) => {
     validate(event, args.length, 0, true);
     return worker.request({ type: "list" });
+  });
+  ipcMain.handle("tasks:resume", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = resumeRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid resume request.");
+    return worker.request({ type: "resume", input: input.data });
+  });
+  ipcMain.handle("tasks:control", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = controlRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid session control.");
+    return worker.request({ type: "control", input: input.data });
   });
   ipcMain.handle("tasks:respond", (event, ...args) => {
     validate(event, args.length, 1);
@@ -143,13 +186,15 @@ app.whenReady().then(() => {
   app.on("window-all-closed", () => {
     // The worker belongs to the app, independent of the window's lifetime.
   });
-  app.on("activate", () => {
+  function activate() {
     if (quitting) return;
     if (window.isDestroyed()) {
       selected = undefined;
       window = openWindow();
     } else window.focus();
-  });
+  }
+  app.on("activate", activate);
+  app.on("second-instance", activate);
 
   async function confirmQuit() {
     const active = await worker.request({ type: "busy" }).catch(() => null);
@@ -183,4 +228,4 @@ app.whenReady().then(() => {
       quitting = false;
     });
   });
-});
+}

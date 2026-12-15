@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 import type { SelectedProject, SessionBackend, TaskSummary } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 
+import { workerName as names } from "./TaskDetail";
+
 interface Props {
   onCreated(tasks: TaskSummary[]): void;
   onCancel(): void;
 }
-
-const names = { pi: "Pi", claude: "Claude", antigravity: "Antigravity" };
 
 export function NewTaskForm({ onCreated, onCancel }: Props) {
   const [project, setProject] = useState<SelectedProject>();
@@ -90,26 +90,29 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
     <form aria-label="New task" onSubmit={start}>
       <fieldset disabled={busy}>
         <legend>New task</legend>
-        <div>
-          <button type="button" onClick={pick}>
-            Choose repository
-          </button>{" "}
-          {project?.name}
+        <div className="fields">
+          <div className="picker">
+            <button type="button" onClick={pick}>
+              Choose repository
+            </button>{" "}
+            {project && <span>{project.name}</span>}
+          </div>
+          <label>
+            Base branch, tag or commit
+            <input
+              required
+              maxLength={512}
+              value={base}
+              onChange={(event) => setBase(event.target.value)}
+            />
+          </label>
         </div>
-        <label>
-          Base branch, tag or commit
-          <input
-            required
-            maxLength={512}
-            value={base}
-            onChange={(event) => setBase(event.target.value)}
-          />
-        </label>
         <label>
           Brief
           <textarea
             required
             rows={3}
+            placeholder="What should the worker do?"
             maxLength={8000}
             value={brief}
             onChange={(event) => setBrief(event.target.value)}
@@ -117,41 +120,43 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
         </label>
         {backend && !loading && (
           <>
-            <label>
-              Worker
-              <select
-                value={backend}
-                onChange={(event) => {
-                  setBackend(event.target.value as SessionBackend);
-                  setForge(false);
-                  setIndex(0);
-                }}
-              >
-                {connections
-                  .filter((c) => c.options.length)
-                  .map((c) => (
-                    <option key={c.backend} value={c.backend}>
-                      {names[c.backend]}
+            <div className="fields">
+              <label>
+                Worker
+                <select
+                  value={backend}
+                  onChange={(event) => {
+                    setBackend(event.target.value as SessionBackend);
+                    setForge(false);
+                    setIndex(0);
+                  }}
+                >
+                  {connections
+                    .filter((c) => c.options.length)
+                    .map((c) => (
+                      <option key={c.backend} value={c.backend}>
+                        {names[c.backend]}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Account and model
+                <select
+                  value={index}
+                  onChange={(event) => {
+                    setIndex(Number(event.target.value));
+                    setForge(false);
+                  }}
+                >
+                  {options.map((o, i) => (
+                    <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
+                      {o.label}
                     </option>
                   ))}
-              </select>
-            </label>
-            <label>
-              Account and model
-              <select
-                value={index}
-                onChange={(event) => {
-                  setIndex(Number(event.target.value));
-                  setForge(false);
-                }}
-              >
-                {options.map((o, i) => (
-                  <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                </select>
+              </label>
+            </div>
             {selectedModel?.workflow ? (
               <label>
                 Workflow
@@ -168,7 +173,7 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
             )}
           </>
         )}
-        <div>
+        <div className="connections">
           <button type="button" onClick={refresh} disabled={loading}>
             Refresh connections
           </button>
@@ -191,15 +196,16 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
                 ? "Connect a worker to start a task."
                 : `Start ${forge ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
         </p>
-        <div>
+        <div className="actions">
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
           <button
+            className="primary"
             type="submit"
             disabled={loading || !selectedModel || !project || !base.trim() || !brief.trim()}
           >
             Start task
-          </button>{" "}
-          <button type="button" onClick={onCancel}>
-            Cancel
           </button>
         </div>
       </fieldset>

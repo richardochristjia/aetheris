@@ -8,7 +8,7 @@ type Step = WorkflowView["steps"][number];
 type Evidence = Pick<WorkflowView, "tier" | "loop" | "steps" | "delivery" | "issue">;
 
 const unavailable = "Current workflow evidence is unavailable. Check the session.";
-const stepNames = [
+export const stepNames = [
   "Build",
   "Context pack",
   "Review",
@@ -87,8 +87,13 @@ export class WorkflowObserver {
     private readonly base: string,
     private readonly baseline: EvidenceBaseline | undefined,
     private readonly changed: (view: WorkflowView) => void,
+    private readonly previous?: WorkflowView,
   ) {
-    this.phase = baseline ? "forge" : "ordinary";
+    this.phase = previous?.phase ?? (baseline ? "forge" : "ordinary");
+    if (previous) {
+      const { tier, loop, steps, delivery, issue } = previous;
+      this.evidence = { tier, loop, steps, delivery, issue };
+    }
   }
 
   receive(event: SessionEvent["data"]) {
@@ -105,13 +110,16 @@ export class WorkflowObserver {
     if (event.state === "running") {
       if (previous && (!event.runId || (previous.runId && event.runId <= previous.runId))) return;
       const item = {
-        id: previous?.item.id ?? this.helpers.size + 1,
+        id: previous?.item.id ?? (this.previous?.helpers.length ?? 0) + this.helpers.size + 1,
         parentId: event.parentId ? this.helpers.get(event.parentId)?.item.id : undefined,
         name: "Helper",
         state: event.state,
       };
       if (event.shipPlan && this.phase !== "ordinary" && !event.parentId) {
-        if (this.runner && (this.runner.id !== event.id || this.runner.slug !== event.shipPlan)) {
+        if (
+          this.previous?.phase === "ship-plan" ||
+          (this.runner && (this.runner.id !== event.id || this.runner.slug !== event.shipPlan))
+        ) {
           this.conflict = true;
         } else if (this.phase === "approve-plan" && /^[\w-]{1,120}$/.test(event.shipPlan)) {
           this.runner = { id: event.id, slug: event.shipPlan };
@@ -135,7 +143,11 @@ export class WorkflowObserver {
   private publish() {
     this.changed({
       phase: this.phase,
-      helpers: Array.from(this.helpers.values(), ({ item }) => ({ ...item })),
+      helpers: [
+        ...(this.previous?.helpers ?? []),
+        ...Array.from(this.helpers.values(), ({ item }) => ({ ...item })),
+      ],
+      ...(this.previous?.phase === "ship-plan" ? { saved: true } : {}),
       ...this.evidence,
       ...(this.conflict
         ? { issue: "Multiple Ship Plan handoffs observed. Check the session." }

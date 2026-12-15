@@ -54,6 +54,13 @@ test("concurrent workers receive one prompt each and persist separate task and s
     revision: 1,
   });
   assert.equal(runner.list()[0].state, "awaiting-input");
+  const blocked = runner.list()[0].conversation;
+  assert.ok(blocked);
+  assert.deepEqual(blocked.controls?.interventions, []);
+  await assert.rejects(
+    runner.control({ session: blocked.session, action: "steer", text: "Do it" }),
+    /unavailable/,
+  );
   context.emit({ type: "end", state: "completed" });
   assert.equal(await decision, undefined);
   assert.deepEqual(
@@ -99,4 +106,130 @@ test("provider failure leaves a recoverable task and exposes only a display-safe
   assert.equal(tasks[0].issue, "Sign in again.");
   assert.equal(tasks[0].state, "failed");
   assert.equal(runner.busy(), false);
+});
+
+test("relaunch interrupts stale helpers and resumes the original worker once, without repeating approval", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const plan = "## Problem\nNotes\n## Solution\nFix\n## Acceptance criteria\nSaved";
+  const prompts: string[] = [];
+  const adapter = offlineAdapter("claude", async (_spec, context, text) => {
+    prompts.push(text);
+    context.emit({ type: "text", text: plan });
+  });
+  const first = new TaskRunner(profile, [adapter]);
+  await first.discover();
+  const [task] = await first.start({
+    ...selection,
+    backend: "claude",
+    mode: "forge",
+    project,
+    brief: "Check",
+    base: "main",
+  });
+  const original = first.list()[0].conversation;
+  assert.ok(original);
+  const { id, revision } = original.offers[0];
+  const approval = {
+    session: original.session,
+    answer: { id, revision, kind: "plan", approve: true },
+  } as const;
+  first.respond(approval);
+  await first.shutdown();
+  const store = new TaskStore(profile);
+  const row = store.get(task.id);
+  assert.ok(row?.sessionRef);
+  const saved = JSON.parse(row.sessionRef);
+  // A crash can leave both a running helper and an unanswered request in the snapshot.
+  store.update(task.id, 1, { state: "awaiting-input" });
+  store.saveWorkflow(task.id, 1, {
+    phase: "ship-plan",
+    helpers: [{ id: 1, name: "Ship Plan", state: "running" }],
+    steps: [{ name: "Verify", status: "skipped" }],
+  });
+  store.close();
+  const resumes: unknown[] = [];
+  const connect = adapter.open;
+  adapter.open = async (spec, context, ref) => {
+    resumes.push([spec.selection, spec.worktree, ref]);
+    context.emit({ type: "approve-plan" });
+    context.emit({ type: "text", text: plan });
+    assert.equal(
+      await context.request({ id: "old", revision: 1, kind: "plan", text: plan }),
+      undefined,
+    );
+    return connect(spec, context, ref);
+  };
+  const restarted = new TaskRunner(profile, [adapter]);
+  const [interrupted] = restarted.list();
+  assert.equal(interrupted.state, "interrupted");
+  assert.equal(interrupted.workflow?.helpers[0].state, "interrupted");
+  assert.equal(interrupted.conversation, undefined);
+  assert.equal(restarted.busy(), false);
+  assert.deepEqual(resumes, []);
+  const request = { taskId: task.id, generation: 1 };
+  const pending = restarted.resume(request);
+  assert.ok(restarted.busy());
+  await assert.rejects(restarted.resume(request), /no longer/);
+  await pending;
+  assert.deepEqual(resumes, [[{ ...selection, backend: "claude" }, row.worktree, saved]]);
+  assert.deepEqual(prompts, ["/fixture:forge Check", "/fixture:approve-plan"]);
+  assert.throws(() => restarted.respond(approval), /no longer/);
+  const [restored] = restarted.list();
+  const conversation = restored.conversation;
+  assert.ok(conversation?.reply);
+  assert.equal(restored.generation, 2);
+  assert.equal(restored.workflow?.saved, true);
+  assert.equal(restored.workflow?.steps[0].status, "skipped");
+  assert.equal(conversation.text, "");
+  assert.deepEqual(conversation.offers, []);
+  restarted.respond({
+    session: conversation.session,
+    answer: { ...conversation.reply, kind: "question", text: "Status?" },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(prompts, ["/fixture:forge Check", "/fixture:approve-plan", "Status?"]);
+  assert.deepEqual(restarted.list()[0].conversation?.offers, []);
+  await restarted.shutdown();
+});
+
+test("recovery rejects wrong references, missing history and a substituted worktree without starting a replacement", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const adapter = offlineAdapter("pi");
+  const runner = new TaskRunner(profile, [adapter]);
+  await runner.discover();
+  const [task] = await runner.start({ ...selection, project, base: "main", brief: "Check" });
+  await runner.shutdown();
+  const store = new TaskStore(profile);
+  const row = store.get(task.id);
+  assert.ok(row?.sessionRef);
+  store.update(task.id, 1, {
+    sessionRef: JSON.stringify({ backend: "claude", sessionId: "other" }),
+  });
+  store.close();
+  const wrong = new TaskRunner(profile, [adapter]);
+  const request = { taskId: task.id, generation: 1 };
+  assert.equal(wrong.list()[0].recovery, "missing-reference");
+  await assert.rejects(wrong.resume(request), /reference unavailable/);
+  await wrong.shutdown();
+  const original = new TaskStore(profile);
+  original.update(task.id, 1, { sessionRef: row.sessionRef });
+  original.close();
+  let opens = 0;
+  adapter.open = async (_spec, _context, ref) => {
+    opens++;
+    assert.deepEqual(ref, JSON.parse(row.sessionRef ?? ""));
+    throw new SessionError("Pi history is missing.");
+  };
+  const missing = new TaskRunner(profile, [adapter]);
+  t.after(() => missing.shutdown());
+  await assert.rejects(missing.resume(request), /history is missing/);
+  const [failed] = missing.list();
+  assert.equal(failed.state, "interrupted");
+  assert.equal(failed.issue, "Pi history is missing.");
+  assert.ok(!JSON.stringify(failed).includes("/fixture/"));
+  const { rename, symlink } = await import("node:fs/promises");
+  await rename(row.worktree, `${row.worktree}-saved`);
+  await symlink(project, row.worktree);
+  await assert.rejects(missing.resume({ ...request, generation: 2 }), /worktree unavailable/);
+  assert.equal(opens, 1);
 });

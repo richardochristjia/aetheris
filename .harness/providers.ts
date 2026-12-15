@@ -4,7 +4,15 @@ import type { SessionAdapter, SessionContext, SessionSpec } from "../src/main/se
 
 export type Scenario = (spec: SessionSpec, context: SessionContext, brief: string) => Promise<void>;
 
-async function working(_spec: SessionSpec, context: SessionContext) {
+export async function working(spec: SessionSpec, context: SessionContext, text: string) {
+  if (spec.role === "first-mate") {
+    const { facts } = JSON.parse(text.slice(text.lastIndexOf("\n") + 1));
+    context.emit({
+      type: "text",
+      text: JSON.stringify({ answer: facts.session, citations: ["session"] }),
+    });
+    return;
+  }
   context.emit({ type: "text", text: "Reviewing the fixture." });
   await new Promise<void>((resolve) =>
     context.signal.addEventListener("abort", () => resolve(), { once: true }),
@@ -27,9 +35,9 @@ export function offlineAdapter(
             account: "fixture",
             provider: "offline",
             label: `Fixture · ${backend}`,
-            roles: ["worker"],
+            roles: backend === "antigravity" ? ["worker"] : ["worker", "first-mate"],
             resume: true,
-            interventions: [],
+            interventions: backend === "pi" ? ["steer", "follow-up"] : [],
             workflow: backend === "claude",
           },
         ],
@@ -47,14 +55,18 @@ export function offlineAdapter(
           })
         : undefined,
     async open(spec, context, resume) {
-      context.reference(
-        resume ??
-          (backend === "pi"
-            ? { backend, sessionFile: `/fixture/${spec.taskId}.jsonl` }
-            : { backend, sessionId: crypto.randomUUID() }),
-      );
+      if (spec.role === "worker")
+        context.reference(
+          resume ??
+            (backend === "pi"
+              ? { backend, sessionFile: `/fixture/${spec.taskId}.jsonl` }
+              : { backend, sessionId: crypto.randomUUID() }),
+        );
       return {
         prompt: (text) => scenario(spec, context, text),
+        async intervene(action, text) {
+          context.emit({ type: "text", text: `\n${action} received: ${text}` });
+        },
         async close() {},
         async stop() {},
       };

@@ -1,5 +1,11 @@
 import {
+  briefingRequest,
+  type BriefingRequest,
+  controlRequest,
+  type ControlRequest,
   isRunning,
+  resumeRequest,
+  type ResumeRequest,
   response,
   reviewRequest,
   type Response,
@@ -7,6 +13,7 @@ import {
   type TaskSummary,
 } from "../shared/contracts";
 import type { Connection, SessionEvent, SessionKey } from "../shared/session";
+import { askFirstMate } from "./briefing";
 import { Conversation } from "./conversation";
 import {
   type SessionAdapter,
@@ -16,8 +23,8 @@ import {
 } from "./session/manager";
 import { evidenceBaseline } from "./evidence";
 import { WorkflowObserver } from "./workflow";
-import { TaskStore } from "./storage";
-import { type Preparation, prepareTask } from "./worktrees";
+import { canRecover, reference, TaskStore } from "./storage";
+import { type Preparation, prepareTask, hasOriginalWorktree } from "./worktrees";
 
 function failure(error: unknown) {
   return error instanceof SessionError
@@ -28,6 +35,8 @@ function failure(error: unknown) {
 export class TaskRunner {
   private readonly store: TaskStore;
   private readonly sessions: SessionManager;
+  private readonly asking = new Set<string>();
+  private readonly cancelQuestions = new AbortController();
   private readonly current = new Map<string, SessionKey>();
   private readonly conversations = new Map<string, Conversation>();
   private readonly workflows = new Map<string, WorkflowObserver>();
@@ -38,10 +47,11 @@ export class TaskRunner {
 
   constructor(
     private readonly profile: string,
-    adapters: SessionAdapter[],
+    private readonly adapters: SessionAdapter[],
     private readonly changed: () => void = () => {},
   ) {
     this.store = new TaskStore(profile);
+    this.store.interruptRunning();
     this.sessions = new SessionManager(
       adapters,
       (event, spec) => this.receive(event, spec),
@@ -58,16 +68,26 @@ export class TaskRunner {
       const key = { taskId, generation, backend, sessionId };
       this.current.set(taskId, key);
       const baseline = this.store.baseline(taskId);
-      this.conversations.set(taskId, new Conversation(key, spec, baseline, this.changed));
+      const previous = generation > 1 ? this.store.workflow(taskId) : undefined;
+      const conversation = new Conversation(key, spec, baseline, this.changed);
+      if (previous?.phase === "approve-plan" || previous?.phase === "ship-plan")
+        conversation.receive({ type: "approve-plan" });
+      this.conversations.set(taskId, conversation);
       const task = this.store.get(taskId);
       if (task) {
         this.workflows.set(
           taskId,
-          new WorkflowObserver(task.worktree, task.base, baseline, (view) => {
-            if (this.current.get(taskId)?.sessionId !== sessionId) return;
-            this.store.saveWorkflow(taskId, generation, view);
-            if (!this.closing) this.changed();
-          }),
+          new WorkflowObserver(
+            task.worktree,
+            task.base,
+            baseline,
+            (view) => {
+              if (this.current.get(taskId)?.sessionId !== sessionId) return;
+              this.store.saveWorkflow(taskId, generation, view);
+              if (!this.closing) this.changed();
+            },
+            previous,
+          ),
         );
       }
     }
@@ -91,6 +111,27 @@ export class TaskRunner {
     if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
   }
 
+  briefingModels() {
+    return this.sessions.briefingModels();
+  }
+
+  async ask(input: BriefingRequest) {
+    const request = briefingRequest.parse(input);
+    const { taskId, generation } = request;
+    const task = this.list().find((t) => t.id === taskId && t.generation === generation);
+    if (!task || this.closing) throw new SessionError("This task is no longer current.");
+    if (this.asking.has(taskId)) throw new SessionError("First Mate is answering this task.");
+    this.asking.add(taskId);
+    try {
+      const result = await askFirstMate(task, request, this.adapters, this.cancelQuestions.signal);
+      if (this.closing || this.store.get(taskId)?.generation !== generation)
+        throw new SessionError("This task is no longer current.");
+      return result;
+    } finally {
+      this.asking.delete(taskId);
+    }
+  }
+
   async discover() {
     this.connections = await this.sessions.discover();
     return this.connections;
@@ -104,6 +145,8 @@ export class TaskRunner {
       if (conversation) {
         if (conversation.reply && task.workflow?.helpers.some((h) => h.state === "running"))
           conversation.checkSession = false;
+        const controls = this.sessions.controls(conversation.session);
+        conversation.controls = controls && conversation.review ? { interventions: [] } : controls;
         task.conversation = conversation;
         if (conversation.offers.length || conversation.review) task.state = "awaiting-input";
       }
@@ -122,6 +165,16 @@ export class TaskRunner {
     )
       throw new SessionError("This conversation is no longer current.");
     return run;
+  }
+
+  async control(input: ControlRequest) {
+    const request = controlRequest.parse(input);
+    const { session, action } = request;
+    const conversation = this.conversation(session);
+    if (!this.sessions.controls(session)) throw new SessionError("Session controls unavailable.");
+    if (action === "stop") return this.sessions.stop(session);
+    if (conversation.view().review) throw new SessionError("Finish the current review first.");
+    await this.sessions.intervene(session, action, request.text);
   }
 
   respond(input: Response) {
@@ -144,12 +197,7 @@ export class TaskRunner {
   private prompt(key: SessionKey, text: string) {
     // A provider turn can take minutes or pause for an interactive permission.
     void this.sessions.prompt(key, text).catch((error) => {
-      if (
-        this.closing ||
-        (this.current.get(key.taskId)?.sessionId &&
-          this.current.get(key.taskId)?.sessionId !== key.sessionId)
-      )
-        return;
+      if (this.closing || this.store.get(key.taskId)?.generation !== key.generation) return;
       this.issues.set(key.taskId, failure(error));
       this.changed();
     });
@@ -157,6 +205,54 @@ export class TaskRunner {
 
   busy() {
     return this.preparing > 0 || this.store.list().some((task) => isRunning(task.state));
+  }
+
+  async resume(input: ResumeRequest) {
+    const { taskId, generation } = resumeRequest.parse(input);
+    if (this.closing) throw new SessionError("Aetheris is shutting down.");
+    const task = this.store.get(taskId);
+    if (!task || !canRecover(task.state) || task.generation !== generation)
+      throw new SessionError("This task is no longer available to resume.");
+    const ref = reference(task.sessionRef, task.backend);
+    if (!ref) throw new SessionError("Session reference unavailable. Inspect the saved worktree.");
+
+    // Reserve a fresh generation before any asynchronous validation. Neither the
+    // caller nor a repeated click can change the worker, worktree or prompt.
+    const next = generation + 1;
+    this.store.update(taskId, generation, { generation: next, state: "starting" });
+    this.issues.delete(taskId);
+    this.changed();
+    try {
+      if (!(await hasOriginalWorktree(this.profile, task)))
+        throw new SessionError("Original worktree unavailable. Check git worktree list.");
+      if (this.closing) return;
+      const { backend, provider, account, model, worktree } = task;
+      if (task.mode === "forge" && !this.store.baseline(taskId))
+        throw new SessionError("Workflow baseline unavailable. Inspect the saved worktree.");
+      const workflow =
+        task.mode === "forge" ? await this.sessions.preflightWorkflow(backend) : undefined;
+      if (this.closing) return;
+      const key = await this.sessions.resume(
+        {
+          role: "worker",
+          taskId,
+          generation: next,
+          worktree,
+          workflow,
+          selection: { backend, provider, account, model },
+        },
+        ref,
+      );
+      if (this.closing) return;
+      this.conversation(key).resume();
+      this.changed();
+    } catch (error) {
+      if (this.closing) return;
+      this.store.update(taskId, next, { state: "interrupted" });
+      this.issues.set(taskId, failure(error));
+      this.changed();
+      throw new SessionError(failure(error));
+    }
   }
 
   async start(input: Preparation) {
@@ -219,6 +315,7 @@ export class TaskRunner {
 
   async shutdown() {
     this.closing = true;
+    this.cancelQuestions.abort();
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
     this.store.interruptRunning();

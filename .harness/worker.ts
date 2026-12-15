@@ -1,8 +1,59 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { runWorker } from "../src/main/worker";
-import { offlineAdapter } from "./providers";
+import { offlineAdapter, working, type Scenario } from "./providers";
+
+// The simulated harness owns approval and handoff, just as the real plugin does.
+const forge: Scenario = async (spec, context, text) => {
+  const commands = spec.workflow?.commands;
+  if (spec.role !== "worker" || !commands) return working(spec, context, text);
+  if (spec.generation > 1) {
+    context.emit({ type: "text", text: `New reply received: ${text}` });
+  } else if (text.startsWith(`/${commands.forge} `)) {
+    context.emit({ type: "text", text: "Should the notes retain their dates?" });
+  } else if (text === `/${commands.approvePlan}`) {
+    const root = join(spec.worktree, ".plans", "notes");
+    await mkdir(join(spec.worktree, ".plans"));
+    await mkdir(root);
+    await writeFile(join(root, "plan.md"), "Update notes");
+    await writeFile(join(root, "tasks.md"), "- [x] Update notes");
+    await writeFile(join(root, "tier.md"), "TIER: S\nLOOP: micro\nDELIVERY: local");
+    await writeFile(
+      join(root, "run-state.md"),
+      "## Verify\nstatus: skipped\noutcome: offline fixture",
+    );
+    context.emit({
+      type: "helper",
+      id: "runner",
+      name: "Ship Plan",
+      state: "running",
+      shipPlan: "notes",
+    });
+    const answer = await context.request({
+      kind: "permission",
+      id: "edit",
+      revision: 1,
+      tool: "Edit",
+      detail: "Update notes.txt",
+    });
+    if (answer?.kind === "permission" && !answer.allow)
+      context.emit({
+        type: "end",
+        state: "failed",
+        reason: "The fixture could not edit the notes.",
+      });
+  } else {
+    context.emit({
+      type: "text",
+      text: "## Problem\nUnclear notes\n## Solution\nEdit notes\n## Acceptance criteria\nDates retained",
+    });
+  }
+};
 
 runWorker(process.argv[2], [
   offlineAdapter("pi"),
-  offlineAdapter("claude"),
-  offlineAdapter("antigravity"),
+  offlineAdapter("claude", forge),
+  offlineAdapter("antigravity", async (_spec, context) => {
+    context.emit({ type: "text", text: "I have paused here." });
+  }),
 ]);

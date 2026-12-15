@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +22,7 @@ test("desktop: the isolated renderer starts without Node privileges", async (t) 
   assert.equal(await window.evaluate(() => typeof require), "undefined");
 });
 
-test("desktop: worker keeps its SQLite tasks after closing the last window and checks before quitting", async (t) => {
+test("desktop: startup interrupts orphaned tasks and hides invalid references across window close", async (t) => {
   const profile = await mkdtemp(join(tmpdir(), "aetheris-worker-"));
   t.after(() => rm(profile, { recursive: true, force: true }));
   const { TaskStore } = await import("../src/main/storage");
@@ -58,9 +60,11 @@ test("desktop: worker keeps its SQLite tasks after closing the last window and c
       id,
       mode: "ordinary",
       brief: "Check the release",
+      projectName: "project",
       backend: "pi",
       generation: 1,
-      state: "active",
+      state: "interrupted",
+      recovery: "missing-reference",
     },
   ]);
   const pid = await instance.evaluate(
@@ -80,24 +84,9 @@ test("desktop: worker keeps its SQLite tasks after closing the last window and c
     ),
     pid,
   );
-  const message = await instance.evaluate(
-    ({ app, dialog }) =>
-      new Promise<string>((resolve) => {
-        dialog.showMessageBox = async (
-          first: Electron.BaseWindow | Electron.MessageBoxOptions,
-          second?: Electron.MessageBoxOptions,
-        ) => {
-          resolve("message" in first ? first.message : (second?.message ?? ""));
-          return { response: 0, checkboxChecked: false };
-        };
-        app.quit();
-      }),
-  );
-  assert.match(message, /interrupt active tasks/);
-  assert.deepEqual(await second.evaluate(() => window.aetheris.listTasks()), tasks);
-  await instance.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
-  });
+  await second.getByRole("button", { name: /Inspect session/ }).click();
+  await second.getByText(/No valid session reference/).waitFor({ timeout: 5000 });
+  assert.equal(await second.getByRole("button", { name: "Resume session" }).count(), 0);
   await instance.close();
   const saved = new TaskStore(profile);
   assert.equal(saved.get(id)?.state, "interrupted");
@@ -144,7 +133,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   ]) {
     await page.getByRole("button", { name: "New task" }).click();
     await page.getByRole("button", { name: "Choose repository" }).click();
-    await page.getByText("Sample project").waitFor();
+    await page.getByRole("dialog").getByText("Sample project").waitFor();
     await page.getByLabel("Base branch, tag or commit").fill(base);
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
@@ -175,15 +164,206 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     tasks.map((task) => task.mode),
     ["forge", "ordinary"],
   );
-  assert.ok(tasks.every((task) => task.state === "active"));
+  assert.deepEqual(
+    tasks.map((task) => task.state),
+    ["awaiting-input", "active"],
+  );
   assert.equal(git(project, "worktree", "list").split("\n").length, 3);
   assert.equal(git(project, "status", "--porcelain"), before);
+  await page.getByRole("button", { name: /Update notes/ }).click();
+  await page.getByRole("button", { name: "First Mate" }).click();
+  const models = page.getByLabel("Account and model");
+  await models.waitFor();
+  assert.deepEqual(await models.locator("option").allTextContents(), [
+    "Fixture · pi",
+    "Fixture · claude",
+  ]);
+  for (const label of ["Fixture · pi", "Fixture · claude"]) {
+    await models.selectOption({ label });
+    await page.getByLabel("Ask about this task").fill("Is the worker active?");
+    await page.getByRole("button", { name: "Ask First Mate" }).click();
+    await page.getByRole("heading", { name: "Evidence when you asked" }).waitFor();
+    assert.equal(
+      await page.getByText("Worker: claude. State: awaiting-input.", { exact: true }).count(),
+      2,
+    );
+    assert.deepEqual(await page.evaluate(() => window.aetheris.listTasks()), tasks);
+  }
+  await page.getByRole("button", { name: "Done" }).click();
   await page.close();
   const opened = app.waitForEvent("window", { timeout: 5000 });
-  await app.evaluate(({ app }) => {
-    app.emit("activate");
-  });
+  // A second launch must reopen the owner's window without starting a second worker.
+  const executable = await app.evaluate(() => process.execPath);
+  await promisify(execFile)(
+    executable,
+    [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
+    {
+      timeout: 5000,
+    },
+  );
   const second = await opened;
   await second.getByText("Update notes", { exact: false }).waitFor({ timeout: 5000 });
   assert.deepEqual(await second.evaluate(() => window.aetheris.listTasks()), tasks);
+  const message = await app.evaluate(
+    ({ app, dialog }) =>
+      new Promise<string>((resolve) => {
+        dialog.showMessageBox = async (
+          first: Electron.BaseWindow | Electron.MessageBoxOptions,
+          second?: Electron.MessageBoxOptions,
+        ) => {
+          resolve("message" in first ? first.message : (second?.message ?? ""));
+          return { response: 0, checkboxChecked: false };
+        };
+        app.quit();
+      }),
+  );
+  assert.match(message, /interrupt active tasks/);
+  assert.deepEqual(await second.evaluate(() => window.aetheris.listTasks()), tasks);
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+});
+
+test("desktop: Home routes unclear waits to Session and only exposes live worker controls", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const app = await electron.launch({
+    args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
+    timeout: 15000,
+  });
+  t.after(() => app.close());
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, project);
+  const page = await app.firstWindow({ timeout: 15000 });
+  page.setDefaultTimeout(5000);
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
+  for (const [brief, backend] of [
+    ["Check the repository", "pi"],
+    ["Inspect notes", "antigravity"],
+  ]) {
+    await button("New task").click();
+    await button("Choose repository").click();
+    await page.getByLabel("Brief").fill(brief);
+    await page.getByLabel("Worker").selectOption(backend);
+    await button("Start task").click();
+    await button("New task").waitFor();
+  }
+  await button(/Check session/).waitFor();
+  assert.doesNotMatch(await page.locator("main").innerText(), /paused here|Reviewing the fixture/);
+  await button(/Check session/).press("Enter");
+  await page.getByText("I have paused here.").waitFor();
+  await page.getByLabel("Reply to worker").waitFor();
+  assert.equal(await button("Steer now").count(), 0);
+  await page.keyboard.press("Escape");
+  await button(/Check the repository/).click();
+  await button("Workflow").click();
+  await page.getByText(/without a plan workflow/).waitFor();
+  await button("Graph").click();
+  await page.getByText(/No helper activity/).waitFor();
+  await button(/^Session$/).click();
+  await page.getByLabel("Message the worker").fill("Keep the notes");
+  await button("Steer now").click();
+  await page.getByText(/steer received: Keep the notes/).waitFor();
+  await page.getByLabel("Message the worker").fill("Check spelling");
+  await button("Queue follow-up").click();
+  await page.getByText(/follow-up received: Check spelling/).waitFor();
+  const session = await page.evaluate(async () => {
+    const tasks = await window.aetheris.listTasks();
+    return tasks.find((task) => task.backend === "pi")?.conversation?.session;
+  });
+  assert.ok(session);
+  await assert.rejects(
+    page.evaluate(
+      (session) =>
+        window.aetheris.control({ session: { ...session, generation: 2 }, action: "stop" }),
+      session,
+    ),
+    /no longer current/,
+  );
+  await assert.rejects(
+    page.evaluate(
+      (session) => window.aetheris.control({ session, action: "steer", text: " " }),
+      session,
+    ),
+    /Invalid session control/,
+  );
+  await button("Stop task").click();
+  await button("Keep running").click();
+  await button("Stop task").click();
+  await button("Confirm stop").click();
+  await page.getByText("Live session text is unavailable.").waitFor();
+  await button("Done").click();
+  await button(/Check the repository.*Stopped/).waitFor();
+  await assert.rejects(
+    page.evaluate((session) => window.aetheris.control({ session, action: "stop" }), session),
+    /no longer current/,
+  );
+});
+
+test("desktop: approve once, inspect a failed edit and explicitly resume without replay after relaunch", async (t) => {
+  const { profile, project } = gitFixture(t);
+  async function launch() {
+    const app = await electron.launch({
+      args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
+      timeout: 15000,
+    });
+    t.after(() => app.close());
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, project);
+    const page = await app.firstWindow({ timeout: 15000 });
+    page.setDefaultTimeout(5000);
+    const button = (name: string | RegExp) => page.getByRole("button", { name });
+    return { app, page, button };
+  }
+
+  const { app, page, button } = await launch();
+  await button("New task").click();
+  await button("Choose repository").click();
+  await page.getByLabel("Brief").fill("Prepare changes");
+  await page.getByLabel("Worker").selectOption("claude");
+  await page.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("forge");
+  await button("Start task").click();
+  await button(/Answer question/).click();
+  await page.getByLabel("Your answer").fill("Keep the dates");
+  await button("Send answer").click();
+  await button("Approve plan").click();
+  await page.getByText("Allow Edit?").waitFor();
+  await button(/^Workflow$/).click();
+  await page.getByText("skipped", { exact: true }).waitFor();
+  await button("Graph").click();
+  await page.getByText("Ship Plan 1", { exact: true }).waitFor();
+  await button(/^Session$/).click();
+  await button("Deny").click();
+  await page.getByText(/fixture could not edit/).waitFor();
+  await app.close();
+
+  const restarted = await launch();
+  await restarted.button(/Prepare changes.*Failed/).click();
+  await restarted.button(/^Session$/).click();
+  const [saved] = await restarted.page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(saved.workflow?.helpers[0].state, "interrupted");
+  assert.equal(saved.workflow?.saved, true);
+  assert.equal(saved.conversation, undefined);
+  await assert.rejects(
+    restarted.page.evaluate(
+      (taskId) => window.aetheris.resume({ taskId, generation: 1, backend: "pi" } as never),
+      saved.id,
+    ),
+    /Invalid resume/,
+  );
+  await restarted.button("Resume session").click();
+  await restarted.page.getByLabel("Reply to worker").waitFor();
+  const [resumed] = await restarted.page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(resumed.generation, 2);
+  assert.equal(resumed.conversation?.text, "");
+  assert.equal(resumed.workflow?.helpers.length, 1);
+  assert.equal(resumed.workflow?.phase, "ship-plan");
+  assert.deepEqual(resumed.conversation?.offers, []);
+  await restarted.page.getByLabel("Reply to worker").fill("What is left?");
+  await restarted.button("Send reply").click();
+  await restarted.page.getByText("New reply received: What is left?").waitFor();
+  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
 });

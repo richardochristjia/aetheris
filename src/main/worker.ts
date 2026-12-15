@@ -1,11 +1,24 @@
-import type { Response, ReviewRequest, TaskSummary } from "../shared/contracts";
+import type {
+  Briefing,
+  BriefingRequest,
+  BriefingModel,
+  ControlRequest,
+  ResumeRequest,
+  Response,
+  ReviewRequest,
+  TaskSummary,
+} from "../shared/contracts";
 import type { Connection } from "../shared/session";
 import { type SessionAdapter, SessionError } from "./session/manager";
 import { TaskRunner } from "./task-runner";
 import { type Preparation, PreparationError } from "./worktrees";
 
 export type Command =
+  | { type: "briefing-models" }
+  | { type: "ask"; input: BriefingRequest }
   | { type: "list" }
+  | { type: "resume"; input: ResumeRequest }
+  | { type: "control"; input: ControlRequest }
   | { type: "respond"; input: Response }
   | { type: "review"; input: ReviewRequest }
   | { type: "busy" }
@@ -13,7 +26,11 @@ export type Command =
   | { type: "start"; details: Preparation }
   | { type: "shutdown" };
 export type Results = {
+  "briefing-models": BriefingModel[];
+  ask: Briefing;
   list: TaskSummary[];
+  resume: undefined;
+  control: undefined;
   respond: undefined;
   review: string;
   busy: boolean;
@@ -29,8 +46,16 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
 
   function handle(command: Command) {
     switch (command.type) {
+      case "briefing-models":
+        return runner.briefingModels();
+      case "ask":
+        return runner.ask(command.input);
       case "start":
         return runner.start(command.details);
+      case "resume":
+        return runner.resume(command.input).then(() => undefined);
+      case "control":
+        return runner.control(command.input).then(() => undefined);
       case "respond":
         runner.respond(command.input);
         return undefined;
