@@ -360,6 +360,8 @@ export interface CrewOrbitProps {
   /** Repository name kept lit while the others dim; null lights them all. */
   focus?: string | null;
   coreState?: CoreState;
+  /** Xenon is unavailable. */
+  dim?: boolean;
   onOpen: (taskId: string) => void;
 }
 
@@ -368,6 +370,7 @@ export function CrewOrbit({
   labels,
   focus = null,
   coreState = "idle",
+  dim = false,
   onOpen,
 }: CrewOrbitProps) {
   const reduced = usePrefersReducedMotion();
@@ -510,7 +513,7 @@ export function CrewOrbit({
           data-core=""
           style={{ left: SCENE.cx - 60, top: SCENE.cy - 60 }}
         >
-          <CoreTile size={120} state={coreState} />
+          <CoreTile size={120} state={coreState} dim={dim} />
         </div>
         {crew.map((member) => (
           <CrewMate

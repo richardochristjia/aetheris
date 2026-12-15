@@ -30,7 +30,14 @@ import {
   spawnMotion,
   wrapAngle,
   briefTitle,
+  chooseWorker,
+  draftedLine,
+  nextCrew,
+  nextKey,
+  type Proposal,
+  proposedRows,
 } from "../src/renderer/home/model";
+import type { Connection, ModelOption } from "../src/shared/session";
 import { createOrbitLoop, type OrbitLoopDeps } from "../src/renderer/home/orbit-loop";
 
 let counter = 0;
@@ -474,4 +481,89 @@ test("stored panel settings parse with defaults and fall back when malformed", (
   assert.deepEqual(parsePanels({ railsHidden: true }), { ...defaults, railsHidden: true });
   assert.deepEqual(parsePanels({ railsHidden: "yes" }), defaults);
   assert.deepEqual(parsePanels("junk"), defaults);
+});
+
+const option = (
+  backend: ModelOption["backend"],
+  patch: Partial<ModelOption> = {},
+): ModelOption => ({
+  backend,
+  provider: "offline",
+  model: "demo",
+  account: "fixture",
+  label: `Fixture · ${backend}`,
+  roles: ["worker", "first-mate"],
+  interventions: [],
+  resume: true,
+  workflow: false,
+  ...patch,
+});
+const connection = (...options: ModelOption[]): Connection => ({
+  backend: options[0]?.backend ?? "pi",
+  options,
+});
+
+test("the worker is the first worker option; Forge takes the first that supports workflow", () => {
+  const pi = option("pi");
+  const claude = option("claude", { workflow: true });
+  const connections = [connection(pi), connection(claude)];
+  assert.deepEqual(chooseWorker(connections, "ordinary"), { option: pi, mode: "ordinary" });
+  assert.deepEqual(chooseWorker(connections, "forge"), { option: claude, mode: "forge" });
+});
+
+test("a Forge proposal without a workflow worker starts an ordinary session", () => {
+  const pi = option("pi");
+  assert.deepEqual(chooseWorker([connection(pi)], "forge"), { option: pi, mode: "ordinary" });
+});
+
+test("options that cannot work are skipped and no worker gives undefined", () => {
+  const reviewer = option("pi", { roles: ["first-mate"] });
+  assert.equal(chooseWorker([connection(reviewer)], "ordinary"), undefined);
+  assert.equal(chooseWorker([], "forge"), undefined);
+  const worker = option("claude");
+  assert.equal(chooseWorker([connection(reviewer, worker)], "ordinary")?.option, worker);
+});
+
+test("the next key follows the repository's task count and the next crewmate rotates through five", () => {
+  assert.equal(nextKey({ prefix: "PAY", tasks: 0 }), "PAY-1");
+  assert.equal(nextKey({ prefix: "PAY", tasks: 6 }), "PAY-7");
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 11].map(nextCrew), [
+    "he",
+    "ne",
+    "ar",
+    "kr",
+    "rn",
+    "he",
+    "ne",
+  ]);
+});
+
+test("proposed rows carry the next key and crewmate and skip a repository that left", () => {
+  const repository = { id: "r1", name: "payroll", path: "/x", prefix: "PAY", tasks: 2 };
+  const proposal = (id: number, repositoryId: string, brief: string): Proposal => ({
+    id,
+    repositoryId,
+    repository: "payroll",
+    brief,
+    mode: "ordinary",
+    question: brief,
+  });
+  assert.deepEqual(
+    proposedRows(
+      [proposal(1, "r1", "Add CSV\nmore"), proposal(2, "gone", "Lost")],
+      [repository],
+      7,
+    ),
+    [{ id: 1, key: "PAY-3", title: "Add CSV", crew: "ar" }],
+  );
+});
+
+test("a drafted line names the key and carries no proposal text", () => {
+  assert.deepEqual(draftedLine("PAY-3", 4, 1000), {
+    id: "1000:draft:4",
+    key: "Xe",
+    text: "drafted PAY-3",
+    at: 1000,
+    waiting: false,
+  });
 });

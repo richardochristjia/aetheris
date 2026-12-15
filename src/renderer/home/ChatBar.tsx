@@ -1,8 +1,7 @@
-import { type RefObject, type SubmitEvent, useEffect, useState } from "react";
-import type { BriefingModel, TaskSummary } from "../../shared/contracts";
+import { type RefObject, type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { BriefingModel, HomeBriefing, Repository, TaskSummary } from "../../shared/contracts";
 import { attention } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-import { CREW_NAMES } from "./model";
 
 interface Turn {
   id: number;
@@ -12,80 +11,125 @@ interface Turn {
   failed: boolean;
 }
 
-const KEPT_TURNS = 2;
-
-/** The chip defaults to the first task that needs you, else the newest. */
-function defaultTask(tasks: readonly TaskSummary[]) {
-  return tasks.find((task) => attention(task)) ?? tasks[0];
-}
+// Three turns are kept so two completed ones can go back as history next to the pending one.
+const KEPT_TURNS = 3;
+const SHOWN_TURNS = 2;
 
 export function ChatBar({
   tasks,
+  repositories,
+  repositoryId,
   inputRef,
   onThinking,
+  onUnavailable,
+  onProposal,
 }: {
   /** Newest first. */
   tasks: readonly TaskSummary[];
+  repositories: readonly Repository[];
+  /** The chip's default, e.g. the focused repository; absent means "Any". */
+  repositoryId?: string;
   inputRef: RefObject<HTMLInputElement | null>;
   onThinking: (thinking: boolean) => void;
+  /** No First Mate model is signed in, so Xenon cannot answer. */
+  onUnavailable: (unavailable: boolean) => void;
+  /** Xenon drafted work. Nothing starts until the user accepts it. */
+  onProposal: (proposal: NonNullable<HomeBriefing["proposal"]>, question: string) => void;
 }) {
   const [models, setModels] = useState<BriefingModel[]>();
   const [chosen, setChosen] = useState<string>();
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [nextId, setNextId] = useState(1);
+  const nextId = useRef(1);
+  // The ask whose result may still land; Stop and a newer ask make an older result stale.
+  const live = useRef(0);
   const model = models?.[0];
-  const task = tasks.find((t) => t.id === chosen) ?? defaultTask(tasks);
+  const chip = repositories.find((r) => r.id === (chosen ?? repositoryId));
   const pending = turns.some((turn) => turn.reply === null);
-  const ready = Boolean(model && task);
+  const ready = Boolean(model);
+  const reading = tasks
+    .filter((t) => !chip || t.repository === chip.name)
+    .sort((a, b) => Number(attention(b)) - Number(attention(a)))
+    .slice(0, 2)
+    .map((t) => t.key);
+
+  // Settings arrive in Phase 5; until then "Choose a model" re-reads the signed-in models.
+  const loadModels = useCallback(async () => {
+    try {
+      setModels(await window.aetheris.briefingModels());
+    } catch {
+      setModels([]);
+    }
+  }, []);
 
   useEffect(() => {
-    let disposed = false;
-    window.aetheris
-      .briefingModels()
-      .then((list) => !disposed && setModels(list))
-      .catch(() => !disposed && setModels([]));
-    return () => {
-      disposed = true;
-    };
-  }, []);
+    void loadModels();
+  }, [loadModels]);
+
+  const unavailable = Boolean(models) && !model;
+  useEffect(() => onUnavailable(unavailable), [unavailable, onUnavailable]);
 
   useEffect(() => onThinking(pending), [pending, onThinking]);
 
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
-    if (!model || !task || pending || !text) return;
-    const id = nextId;
+    if (!model || pending || !text) return;
+    const id = nextId.current++;
+    live.current = id;
     const patch = (change: Partial<Turn>) =>
       setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
-    setNextId(id + 1);
+    const history = turns
+      .filter((turn) => turn.reply !== null && !turn.failed)
+      .slice(-2)
+      .map((turn) => ({ ask: turn.ask, answer: (turn.reply ?? "").slice(0, 1600) }));
     setQuestion("");
     setTurns((all) => [...all, { id, ask: text, reply: null, failed: false }].slice(-KEPT_TURNS));
     const { backend, provider, model: name, account } = model;
     try {
-      const result = await window.aetheris.askFirstMate({
-        taskId: task.id,
-        generation: task.generation,
+      const result = await window.aetheris.askHome({
         selection: { backend, provider, model: name, account },
         question: text,
+        repositoryId: chip?.id,
+        history,
       });
+      if (live.current !== id) return;
       patch({ reply: result.answer });
+      if (result.proposal) onProposal(result.proposal, text);
     } catch {
+      if (live.current !== id) return;
       patch({ reply: "Xenon couldn’t answer. Check the connection and try again.", failed: true });
     }
+  }
+
+  function stop() {
+    live.current = 0;
+    setTurns((all) => all.filter((turn) => turn.reply !== null));
   }
 
   return (
     <div className="hm-chat">
       {turns.length > 0 && (
         <div className="hm-turns" aria-live="polite">
-          {turns.map((turn) => (
+          {turns.slice(-SHOWN_TURNS).map((turn) => (
             <div key={turn.id} className="hm-turn">
               <span className="hm-ask">{turn.ask}</span>
               <span className="hm-reply" role={turn.failed ? "alert" : undefined}>
-                <CoreTile size={16} state="idle" />
-                {turn.reply ?? <span className="hm-muted">Reading the task…</span>}
+                {turn.reply === null ? (
+                  <>
+                    <span className="hm-think">
+                      <CoreTile size={16} state="think" />
+                    </span>
+                    <span className="hm-shimmer">
+                      Reading{reading.length ? ` ${reading.join(" and ")}` : ""}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <CoreTile size={16} state="idle" />
+                    {turn.reply}
+                  </>
+                )}
               </span>
             </div>
           ))}
@@ -94,30 +138,25 @@ export function ChatBar({
       {models && !model && (
         <p className="hm-notice" role="status">
           Xenon can’t answer: no First Mate model is signed in. Running work carries on.
-        </p>
-      )}
-      {model && !task && (
-        <p className="hm-notice" role="status">
-          Start a task and Xenon can answer questions about it.
+          <button type="button" className="hm-link" onClick={() => void loadModels()}>
+            Choose a model
+          </button>
         </p>
       )}
       <form className="hm-pill" onSubmit={send}>
         <select
           className="hm-chip"
-          aria-label="Selected task"
-          value={task?.id ?? ""}
+          aria-label="Project"
+          value={chip?.id ?? ""}
           disabled={!ready}
           onChange={(event) => setChosen(event.target.value)}
         >
-          {task ? (
-            tasks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.key} · {CREW_NAMES[t.crew]}
-              </option>
-            ))
-          ) : (
-            <option value="">No task</option>
-          )}
+          <option value="">Any</option>
+          {repositories.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
         </select>
         <input
           ref={inputRef}
@@ -132,26 +171,32 @@ export function ChatBar({
           onChange={(event) => setQuestion(event.target.value)}
         />
         <span className="hm-pill-model">{model ? model.model : "no model"}</span>
-        <button
-          type="submit"
-          className="hm-send"
-          aria-label="Send"
-          disabled={!ready || pending || !question.trim()}
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+        {pending ? (
+          <button type="button" className="hm-stop" aria-label="Stop Xenon" onClick={stop}>
+            <span />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="hm-send"
+            aria-label="Send"
+            disabled={!ready || !question.trim()}
           >
-            <path d="M12 19V5M5 12l7-7 7 7" />
-          </svg>
-        </button>
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
+        )}
       </form>
     </div>
   );

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { gitFixture, git, threeRepositories } from "../.harness/fixture";
+import { crewNames } from "../src/shared/contracts";
 import { _electron as electron } from "playwright";
 
 test("desktop: the isolated renderer starts without Node privileges", async (t) => {
@@ -301,9 +303,15 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   );
 });
 
-async function launchWorkflow(t: TestContext, project: string, profile: string) {
+async function launchWorkflow(
+  t: TestContext,
+  project: string,
+  profile: string,
+  env: Record<string, string> = {},
+) {
   const app = await electron.launch({
     args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
+    env: { ...process.env, ...env } as Record<string, string>,
     timeout: 15000,
   });
   t.after(() => app.close());
@@ -445,4 +453,78 @@ test("desktop: Home draws two rings, prefixes the third repository and holds sti
   await new Promise((resolve) => setTimeout(resolve, 2000));
   const second = await page.screenshot();
   assert.ok(first.equals(second));
+});
+
+test("desktop: Xenon proposes a task, nothing starts until Start, and Start creates exactly one", async (t) => {
+  const { profile, project } = gitFixture(t);
+  // The fake provider names the repository found in the question, so it needs a "payroll" folder.
+  const payroll = join(dirname(project), "payroll");
+  mkdirSync(payroll);
+  git(payroll, "init", "-q", "-b", "main");
+  git(payroll, "config", "user.name", "Fixture");
+  git(payroll, "config", "user.email", "fixture@example.invalid");
+  writeFileSync(join(payroll, "export.txt"), "rows");
+  git(payroll, "add", "export.txt");
+  git(payroll, "commit", "-qm", "Initial");
+  const { app, page, button } = await launchWorkflow(t, payroll, profile);
+  await page.getByRole("button", { name: "New task" }).waitFor();
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  assert.equal(repository.name, "payroll");
+  // One earlier task, so the proposal must take the second key and the second crewmate.
+  await page.evaluate(() => window.aetheris.discover());
+  await page.evaluate(
+    (repositoryId) =>
+      window.aetheris.startTask({
+        repositoryId,
+        brief: "Earlier work",
+        backend: "pi",
+        account: "fixture",
+        provider: "offline",
+        model: "demo",
+        base: "HEAD",
+      }),
+    repository.id,
+  );
+  const key = `${repository.prefix}-2`;
+  const ask = "add CSV to the payroll export";
+  await page.getByLabel("Message Xenon").fill(ask);
+  await button("Send").click();
+  const card = page.getByLabel("Proposal from Xenon");
+  await card.waitFor();
+  await card.getByRole("heading", { name: `Start ${key}: ${ask}?` }).waitFor();
+  await card.getByText(`${crewNames.ne} takes it`).waitFor();
+  assert.equal(await card.getByLabel("Proposed work").inputValue(), ask);
+  await page.getByRole("region", { name: "Proposed" }).getByText(key).waitFor();
+  // Nothing exists yet: no second task in the store or in the Tasks panel.
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
+  assert.equal(await page.getByRole("button", { name: new RegExp(key) }).count(), 0);
+
+  await card.getByRole("button", { name: "Start", exact: true }).click();
+  await card.waitFor({ state: "hidden" });
+  // The Tasks row names the title, the orbit crewmate only the key and crewmate.
+  await page.getByRole("button", { name: `${ask} · ${key} · ${crewNames.ne} · Active` }).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Proposed" }).count(), 0);
+  const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(tasks.length, 2);
+  assert.deepEqual(
+    tasks.map((task) => [task.key, task.crew, task.brief]),
+    [
+      [key, "ne", ask],
+      [`${repository.prefix}-1`, "he", "Earlier work"],
+    ],
+  );
+  assert.equal(git(payroll, "worktree", "list").split("\n").length, 3);
+  await app.close();
+});
+
+test("desktop: without a First Mate model the chat bar is disabled and offers Choose a model", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_NO_FIRST_MATE: "1",
+  });
+  await page.getByText(/no First Mate model is signed in/).waitFor();
+  assert.equal(await page.getByLabel("Message Xenon").isDisabled(), true);
+  await page.getByRole("button", { name: "Choose a model" }).waitFor();
+  await app.close();
 });

@@ -44,6 +44,25 @@ export interface Briefing {
   citations: { id: string; fact: string }[];
 }
 
+export const homeAsk = z.strictObject({
+  selection: selection.extend({ backend: z.enum(["pi", "claude"]) }),
+  question: z.string().trim().min(1).max(1000),
+  // The chat bar's project chip; absent means "Any".
+  repositoryId: z.uuid().optional(),
+  history: z
+    .array(z.strictObject({ ask: z.string().max(1000), answer: z.string().max(1600) }))
+    .max(2),
+});
+export type HomeAsk = z.infer<typeof homeAsk>;
+export interface HomeBriefing extends Briefing {
+  proposal?: {
+    repositoryId: string;
+    repository: string;
+    brief: string;
+    mode: z.infer<typeof taskMode>;
+  };
+}
+
 export const resumeRequest = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
 export type ResumeRequest = z.infer<typeof resumeRequest>;
 
@@ -105,6 +124,13 @@ export const workflowView = z.strictObject({
 export type WorkflowView = z.infer<typeof workflowView>;
 
 export type Crew = "he" | "ne" | "ar" | "kr" | "rn";
+export const crewNames: Record<Crew, string> = {
+  he: "Helium",
+  ne: "Neon",
+  ar: "Argon",
+  kr: "Krypton",
+  rn: "Radon",
+};
 export interface Repository {
   id: string;
   name: string;
@@ -171,6 +197,7 @@ export interface DesktopBridge {
   discover(): Promise<Connection[]>;
   briefingModels(): Promise<BriefingModel[]>;
   askFirstMate(input: BriefingRequest): Promise<Briefing>;
+  askHome(input: HomeAsk): Promise<HomeBriefing>;
   startTask(details: NewTask): Promise<TaskSummary[]>;
   onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
