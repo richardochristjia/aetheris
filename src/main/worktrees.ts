@@ -22,6 +22,12 @@ async function git(cwd: string, ...args: string[]) {
   return stdout.replace(/\n$/, "");
 }
 
+export async function verifyLocalBranch(worktree: string, name: string, base: string) {
+  if ((await realpath(worktree)) !== worktree) return false;
+  const head = await git(worktree, "symbolic-ref", "--short", "HEAD");
+  return head === name && (await git(worktree, "rev-parse", "--verify", "HEAD")) !== base;
+}
+
 export type Preparation = Omit<NewTask, "projectToken"> & { project: string };
 
 export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
@@ -67,6 +73,7 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     base,
     worktree,
     brief: input.brief,
+    mode: input.mode ?? "ordinary",
     backend: input.backend,
     provider: input.provider,
     model: input.model,

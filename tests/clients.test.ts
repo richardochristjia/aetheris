@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { AgentApp, type ClientConnection, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
@@ -14,92 +14,161 @@ import {
   SessionManager,
   type SessionResume,
 } from "../src/main/session/manager";
+import { resolveCommands, workflowResources } from "../src/main/skills";
 import type { SessionEvent } from "../src/shared/session";
 
 function mockClaude(profile = "/fixture") {
   const calls: Options[] = [];
+  const frames: unknown[] = [];
   const prompts: string[] = [];
   const decisions: string[] = [];
   let interrupts = 0;
   let installed = true;
   let history = true;
+  const helpers = [{ name: "general-purpose", description: "test" }];
+  const commands = [
+    "workflow:forge",
+    "workflow:approve-plan",
+    "workflow:ship-plan",
+    "unrelated",
+  ].map((name) => ({ name, description: "test", argumentHint: "", builtin: false }));
   let signedIn = true;
-  const adapter = new ClaudeAdapter(profile, {
-    executable: async () => (installed ? "/installed/claude" : undefined),
-    history: async (sessionId, { dir }) => (history ? { sessionId, cwd: dir } : undefined),
-    launch({ prompt, options }) {
-      calls.push(options);
-      const session_id = options.sessionId ?? options.resume;
-      return {
-        async initializationResult() {
-          return {
-            account: signedIn ? { email: "private@example.test" } : { tokenSource: "none" },
-            models: [{ value: "sonnet", displayName: "Sonnet", description: "test" }],
-            agents: [{ name: "general-purpose", description: "test" }],
-            commands: [
-              "workflow:forge",
-              "workflow:approve-plan",
-              "workflow:ship-plan",
-              "unrelated",
-            ].map((name) => ({ name, description: "test", argumentHint: "" })),
-          };
-        },
-        async *[Symbol.asyncIterator]() {
-          for await (const message of prompt) {
-            const text = String(message.message.content);
-            prompts.push(text);
-            if (text === "disconnect") throw new Error("private error");
-            if (text === "hold") continue;
-            const asking = text === "question";
-            const reply = await options.canUseTool?.(
-              asking ? "AskUserQuestion" : "Bash",
-              asking
-                ? {
-                    questions: [
-                      { question: "Pick", options: [{ label: "One" }, { label: "Two" }] },
+  const adapter = new ClaudeAdapter(
+    profile,
+    {
+      executable: async () => (installed ? "/installed/claude" : undefined),
+      history: async (sessionId, { dir }) => (history ? { sessionId, cwd: dir } : undefined),
+      launch({ prompt, options }) {
+        calls.push(options);
+        const session_id = options.sessionId ?? options.resume;
+        return {
+          async initializationResult() {
+            return {
+              account: signedIn ? { email: "private@example.test" } : { tokenSource: "none" },
+              models: [{ value: "sonnet", displayName: "Sonnet", description: "test" }],
+              agents: helpers,
+              commands,
+            };
+          },
+          async *[Symbol.asyncIterator]() {
+            for await (const message of prompt) {
+              const text = String(message.message.content);
+              prompts.push(text);
+              if (text === "disconnect") throw new Error("private error");
+              if (text === "hold") continue;
+              if (text === "events") {
+                for (const frame of frames)
+                  yield {
+                    session_id,
+                    uuid: crypto.randomUUID(),
+                    ...(frame as object),
+                  } as SDKMessage;
+                yield {
+                  type: "result",
+                  session_id,
+                  subtype: "success",
+                  is_error: false,
+                } as SDKMessage;
+                continue;
+              }
+              if (text === "lavish") {
+                const output =
+                  'session:\n  file: /fixture/local reviews/plan.html\n  url: "http://127.0.0.1:4387/session/9384783478347834"\n  status: opened\nnext_step: Poll for feedback.';
+                yield {
+                  type: "assistant",
+                  session_id,
+                  uuid: crypto.randomUUID(),
+                  parent_tool_use_id: null,
+                  message: {
+                    content: [
+                      {
+                        type: "tool_use",
+                        id: "review",
+                        name: "Bash",
+                        input: { command: 'bunx lavish-axi "local reviews/plan.html"' },
+                      },
                     ],
-                  }
-                : { command: "pwd" },
-              { signal: new AbortController().signal, toolUseID: text, requestId: text },
-            );
-            if (reply?.behavior === "allow" && asking)
-              assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
-            decisions.push(reply?.behavior ?? "none");
-            yield {
-              type: "assistant",
-              session_id,
-              uuid: text,
-              message: { content: [{ type: "text", text }] },
-            } as SDKMessage;
-            yield {
-              type: "system",
-              session_id,
-              uuid: `${text}-start`,
-              subtype: "task_started",
-              task_id: "child",
-              description: "review",
-            } as SDKMessage;
-            yield {
-              type: "system",
-              session_id,
-              uuid: `${text}-end`,
-              subtype: "task_notification",
-              task_id: "child",
-              summary: "review",
-              status: "completed",
-            } as SDKMessage;
-            yield { type: "result", session_id, subtype: "success", is_error: false } as SDKMessage;
-          }
-        },
-        async interrupt() {
-          interrupts++;
-        },
-        close() {},
-      };
+                  },
+                } as SDKMessage;
+                for (const tool_use_id of ["unrelated", "review", "review"]) {
+                  yield {
+                    type: "user",
+                    session_id,
+                    message: {
+                      role: "user",
+                      content: [{ type: "tool_result", tool_use_id, content: output }],
+                    },
+                  } as SDKMessage;
+                }
+                yield {
+                  type: "result",
+                  session_id,
+                  subtype: "success",
+                  is_error: false,
+                } as SDKMessage;
+                continue;
+              }
+              const asking = text === "question";
+              const reply = await options.canUseTool?.(
+                asking ? "AskUserQuestion" : "Bash",
+                asking
+                  ? {
+                      questions: [
+                        { question: "Pick", options: [{ label: "One" }, { label: "Two" }] },
+                      ],
+                    }
+                  : { command: "pwd" },
+                { signal: new AbortController().signal, toolUseID: text, requestId: text },
+              );
+              if (reply?.behavior === "allow" && asking)
+                assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
+              decisions.push(reply?.behavior ?? "none");
+              yield {
+                type: "assistant",
+                session_id,
+                uuid: text,
+                message: { content: [{ type: "text", text }] },
+              } as SDKMessage;
+              yield {
+                type: "system",
+                session_id,
+                uuid: `${text}-start`,
+                subtype: "task_started",
+                task_type: "local_agent",
+                task_id: "child",
+                description: "review",
+              } as SDKMessage;
+              yield {
+                type: "system",
+                session_id,
+                uuid: `${text}-end`,
+                subtype: "task_notification",
+                task_id: "child",
+                summary: "review",
+                status: "completed",
+              } as SDKMessage;
+              yield {
+                type: "result",
+                session_id,
+                subtype: "success",
+                is_error: false,
+              } as SDKMessage;
+            }
+          },
+          async interrupt() {
+            interrupts++;
+          },
+          close() {},
+        };
+      },
     },
-  });
+    profile,
+  );
   return {
     adapter,
+    frames,
+    helpers,
+    commands,
     calls,
     prompts,
     decisions,
@@ -339,16 +408,25 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   assert.match((await f.adapter.discover()).issue ?? "", /Install Claude/);
 });
 
+async function makeWorkflow(root: string) {
+  for (const [name, resources] of Object.entries(workflowResources)) {
+    for (const file of ["SKILL.md", ...resources]) {
+      const path = join(root, name, file);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "fake");
+    }
+  }
+  return Object.keys(workflowResources).map((n) => join(root, n));
+}
+
 test("Claude stages only selected skills and supporting files until the session closes", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "aetheris-skills-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const roots = ["forge", "approve-plan", "ship-plan"].map((n) => join(root, n));
-  for (const dir of roots) {
-    await mkdir(dir);
-    await writeFile(join(dir, "SKILL.md"), "fake");
-  }
+  const roots = await makeWorkflow(root);
   await writeFile(join(roots[0], "support.txt"), "shared");
   await writeFile(join(root, ".mcp.json"), "{}");
+  await mkdir(join(root, "unrelated"));
+  await writeFile(join(root, "unrelated/SKILL.md"), "unrelated");
   const f = mockClaude(root);
   const { manager, spec } = await setup(f.adapter);
   await assert.rejects(f.adapter.workflowCommands(roots.slice(0, 2)), /workflow/);
@@ -357,10 +435,19 @@ test("Claude stages only selected skills and supporting files until the session 
     "workflow:approve-plan",
     "workflow:ship-plan",
   ]);
-  const key = await manager.open({ ...spec, workflow: { skillRoots: roots } });
+  const workflow = await manager.preflightWorkflow("claude");
+  assert.deepEqual(workflow.skillRoots, roots);
+  assert.equal(workflow.commands.forge, "workflow:forge");
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual(f.calls.at(-1)?.tools, ["Agent", "Skill", "AskUserQuestion"]);
+  const key = await manager.open({ ...spec, workflow });
   const plugin = f.calls.at(-1)?.plugins?.[0];
   assert.ok(plugin?.skipMcpDiscovery);
   assert.deepEqual((await readdir(plugin.path)).sort(), [".claude-plugin", "skills"]);
+  assert.deepEqual(
+    (await readdir(join(plugin.path, "skills"))).sort(),
+    Object.keys(workflowResources).sort(),
+  );
   const support = join(plugin.path, "skills/forge/support.txt");
   assert.equal(await readFile(support, "utf8"), "shared");
   await writeFile(support, "changed");
@@ -378,4 +465,135 @@ test("malformed ACP version and missing client cannot open sessions", async () =
     throw new SessionError("Install agy.");
   });
   assert.match((await missing.discover()).issue ?? "", /Install agy/);
+});
+
+test("command resolution binds one complete plugin namespace and rejects ambiguous names", () => {
+  const names = ["local:forge", "local:approve-plan", "local:ship-plan"];
+  assert.deepEqual(resolveCommands(names), {
+    forge: "local:forge",
+    approvePlan: "local:approve-plan",
+    shipPlan: "local:ship-plan",
+  });
+  assert.throws(() => resolveCommands([...names, "local:forge"]), /forge/);
+  assert.throws(() => resolveCommands(["foreign:forge", ...names.slice(1)]), /single/);
+  assert.throws(() => resolveCommands(["forge", ...names.slice(1)]), /forge/);
+});
+
+test("preflight fails closed on missing helpers, command shadowing and vanished supporting files", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "aetheris-preflight-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const roots = await makeWorkflow(root);
+  const f = mockClaude(root);
+  const { manager, spec } = await setup(f.adapter);
+  assert.equal((await manager.discover())[0].options[0].workflow, true);
+  f.helpers[0].name = "Explore";
+  assert.equal((await manager.discover())[0].options[0].workflow, false);
+  await assert.rejects(manager.preflightWorkflow("claude"), /workflow/);
+  f.helpers[0].name = "general-purpose";
+  f.commands.push({ ...f.commands[0], builtin: true });
+  await assert.rejects(manager.preflightWorkflow("claude"), /forge/);
+  f.commands.pop();
+  const helper = join(root, "pick-tier/tier.mjs");
+  await rm(helper);
+  const [connection] = await manager.discover();
+  assert.equal(connection.options[0].workflow, false);
+  assert.match(connection.workflowIssue ?? "", /pick-tier\/tier.mjs/);
+  assert.ok(!JSON.stringify(connection).includes(root));
+  await symlink(join(root, "forge/SKILL.md"), helper);
+  await assert.rejects(manager.preflightWorkflow("claude"), /tier.mjs/);
+  const launches = f.calls.length;
+  await assert.rejects(manager.open({ ...spec, workflow: { skillRoots: roots } }), /workflow/);
+  assert.equal(f.calls.length, launches + 1); // account check only
+  assert.deepEqual(f.prompts, []);
+  const key = await manager.open({ ...spec, taskId: "ordinary" });
+  await manager.prompt(key, "ordinary");
+  assert.deepEqual(f.prompts, ["ordinary"]);
+  assert.deepEqual(f.calls.at(-1)?.plugins, []);
+  await manager.close(key);
+  assert.ok(!(await readdir(root)).some((name) => name.startsWith("claude-workflow-")));
+});
+
+test("Claude attributes a TOON Lavish receipt to the parent tool call only once", async () => {
+  const { manager, events, spec } = await setup(mockClaude().adapter);
+  const key = await manager.open(spec);
+  await manager.prompt(key, "lavish");
+  assert.deepEqual(
+    events.flatMap(({ data }) => (data.type === "review" ? [data] : [])),
+    [
+      {
+        type: "review",
+        file: "/fixture/local reviews/plan.html",
+        url: "http://127.0.0.1:4387/session/9384783478347834",
+      },
+    ],
+  );
+  await manager.close(key);
+});
+
+test("Claude binds approval and the runner to parent tool calls, and excludes non-agent tasks", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "aetheris-runner-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await makeWorkflow(root);
+  const f = mockClaude(root);
+  const { manager, spec, events } = await setup(f.adapter);
+  const workflow = await manager.preflightWorkflow("claude");
+  const key = await manager.open({ ...spec, workflow });
+  const start = {
+    type: "system",
+    subtype: "task_started",
+    task_type: "local_agent",
+    task_id: "a",
+    run_id: "01",
+  };
+  f.frames.push(
+    {
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "approve",
+            name: "Skill",
+            input: { skill: workflow.commands.approvePlan },
+          },
+          {
+            type: "tool_use",
+            id: "run",
+            name: "Agent",
+            input: {
+              prompt:
+                "Run the workflow:ship-plan skill with arguments /fixture/.plans/notes phased",
+            },
+          },
+        ],
+      },
+    },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "approve" }] } },
+    { ...start, task_type: "local_bash" },
+    { ...start, ambient: true },
+    { ...start, tool_use_id: "run" },
+    {
+      ...start,
+      task_id: "b",
+      run_id: "02",
+      parent_task_id: "a",
+      prompt: "run ship-plan /outside/.plans/other phased",
+    },
+    { type: "system", subtype: "task_notification", status: "stopped", task_id: "b", run_id: "02" },
+  );
+  await manager.prompt(key, "events");
+  assert.equal(events.filter((e) => e.data.type === "approve-plan").length, 1);
+  assert.deepEqual(
+    events.flatMap(({ data }) =>
+      data.type === "helper"
+        ? [[data.id, data.runId, data.parentId, data.state, data.shipPlan]]
+        : [],
+    ),
+    [
+      ["a", "01", undefined, "running", "notes"],
+      ["b", "02", "a", "running", undefined],
+      ["b", "02", undefined, "stopped", undefined],
+    ],
+  );
+  await manager.close(key);
 });

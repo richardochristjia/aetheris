@@ -29,6 +29,7 @@ test("desktop: worker keeps its SQLite tasks after closing the last window and c
   store.insert({
     id,
     brief: "Check the release",
+    mode: "ordinary",
     project: "/project",
     base: "main",
     worktree: "/worktree",
@@ -53,7 +54,14 @@ test("desktop: worker keeps its SQLite tasks after closing the last window and c
   await first.waitForFunction(() => window.aetheris !== undefined, undefined, { timeout: 5000 });
   const tasks = await first.evaluate(() => window.aetheris.listTasks());
   assert.deepEqual(tasks, [
-    { id, brief: "Check the release", backend: "pi", generation: 1, state: "active" },
+    {
+      id,
+      mode: "ordinary",
+      brief: "Check the release",
+      backend: "pi",
+      generation: 1,
+      state: "active",
+    },
   ]);
   const pid = await instance.evaluate(
     ({ app }) => app.getAppMetrics().find((entry) => entry.name === "Aetheris local worker")?.pid,
@@ -140,6 +148,13 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     await page.getByLabel("Base branch, tag or commit").fill(base);
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
+    const workflow = page.getByRole("combobox", { name: "Workflow", exact: true });
+    if (backend === "claude") {
+      assert.equal(await workflow.inputValue(), "ordinary");
+      await workflow.selectOption("forge");
+      await page.getByText(/Start Forge with/).waitFor();
+      assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
+    } else assert.equal(await workflow.count(), 0);
     await page.getByRole("button", { name: "Start task" }).click();
     await page.getByRole("button", { name: "New task" }).waitFor();
     await page.getByText(brief, { exact: false }).waitFor();
@@ -155,6 +170,10 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   assert.deepEqual(
     tasks.map((task) => task.backend),
     ["claude", "pi"],
+  );
+  assert.deepEqual(
+    tasks.map((task) => task.mode),
+    ["forge", "ordinary"],
   );
   assert.ok(tasks.every((task) => task.state === "active"));
   assert.equal(git(project, "worktree", "list").split("\n").length, 3);

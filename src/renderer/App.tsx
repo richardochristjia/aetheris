@@ -48,7 +48,8 @@ export function App() {
         <ul>
           {tasks.map((task) => (
             <li key={task.id}>
-              {task.brief} · {task.backend} · {task.state}
+              {task.brief} · {task.backend} · {task.mode === "forge" && "Forge · "}
+              {task.state}
               {task.issue && <p role="alert">{task.issue}</p>}
             </li>
           ))}

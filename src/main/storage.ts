@@ -2,7 +2,15 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { backend, taskState, type TaskSummary } from "../shared/contracts";
+import type { EvidenceBaseline } from "./evidence";
+import {
+  backend,
+  taskMode,
+  taskState,
+  workflowView,
+  type WorkflowView,
+  type TaskSummary,
+} from "../shared/contracts";
 
 const task = z.strictObject({
   id: z.uuid(),
@@ -10,6 +18,7 @@ const task = z.strictObject({
   project: z.string().min(1),
   base: z.string().min(1),
   worktree: z.string().min(1),
+  mode: taskMode,
   backend,
   provider: z.string().min(1),
   model: z.string().min(1),
@@ -45,7 +54,25 @@ export class TaskStore {
           PRAGMA user_version = 1;
           COMMIT;
         `);
-      } else if (version !== 1) {
+      }
+      if (version === 0 || version === 1) {
+        this.db.exec(`
+          BEGIN IMMEDIATE;
+          ALTER TABLE tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'ordinary'
+            CHECK (mode IN ('ordinary', 'forge'));
+          ALTER TABLE tasks ADD COLUMN baseline TEXT;
+          PRAGMA user_version = 2;
+          COMMIT;
+        `);
+      }
+      if (version === 0 || version === 1 || version === 2) {
+        this.db.exec(`
+          BEGIN IMMEDIATE;
+          ALTER TABLE tasks ADD COLUMN workflow TEXT;
+          PRAGMA user_version = 3;
+          COMMIT;
+        `);
+      } else if (version !== 3) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
     } catch (error) {
@@ -57,21 +84,51 @@ export class TaskStore {
   insert(record: Task) {
     this.db
       .prepare(`INSERT INTO tasks
-      (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state)
-      VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state)`)
+      (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode)
+      VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode)`)
       .run(task.parse(record));
   }
 
   get(id: string): Task | undefined {
-    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    const row = this.db
+      .prepare(`SELECT id, brief, project, base, worktree, backend, provider,
+      model, account, generation, sessionRef, state, mode FROM tasks WHERE id = ?`)
+      .get(id);
     return row && task.parse(row);
+  }
+
+  saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
+    const result = this.db
+      .prepare(`UPDATE tasks SET baseline = ?
+      WHERE id = ? AND generation = ? AND mode = 'forge' AND baseline IS NULL`)
+      .run(JSON.stringify(revisions), id, generation);
+    if (result.changes !== 1) throw new Error("Stale workflow baseline");
+  }
+
+  baseline(id: string): EvidenceBaseline | undefined {
+    const value = this.db.prepare("SELECT baseline FROM tasks WHERE id = ?").get(id)?.baseline;
+    if (typeof value !== "string") return;
+    return z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)).parse(JSON.parse(value));
+  }
+
+  saveWorkflow(id: string, generation: number, view: WorkflowView) {
+    this.db
+      .prepare("UPDATE tasks SET workflow = ? WHERE id = ? AND generation = ?")
+      .run(JSON.stringify(view), id, generation);
   }
 
   list(): TaskSummary[] {
     return this.db
-      .prepare("SELECT id, brief, backend, generation, state FROM tasks ORDER BY rowid DESC")
+      .prepare(
+        "SELECT id, brief, backend, mode, generation, state, workflow FROM tasks ORDER BY rowid DESC",
+      )
       .all()
-      .map((row) => summary.parse(row));
+      .map(({ workflow, ...row }) => {
+        const result: TaskSummary = summary.parse(row);
+        if (typeof workflow === "string")
+          result.workflow = workflowView.parse(JSON.parse(workflow));
+        return result;
+      });
   }
 
   update(
@@ -101,4 +158,11 @@ export class TaskStore {
   }
 }
 
-const summary = task.pick({ id: true, brief: true, backend: true, generation: true, state: true });
+const summary = task.pick({
+  mode: true,
+  id: true,
+  brief: true,
+  backend: true,
+  generation: true,
+  state: true,
+});

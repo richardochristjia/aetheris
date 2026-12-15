@@ -71,6 +71,8 @@ test("a request contains only a selected repository token, allowed worker, base 
   assert.ok(newTask.safeParse(input).success);
   for (const change of [
     { project: "/tmp" },
+    { mode: "ship-plan" },
+    { workflow: { skillRoots: ["/tmp"] } },
     { backend: "shell" },
     { model: "" },
     { account: null },

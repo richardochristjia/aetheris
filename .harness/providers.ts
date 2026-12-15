@@ -1,3 +1,4 @@
+import { resolveCommands } from "../src/main/skills";
 import type { SessionBackend } from "../src/shared/contracts";
 import type { SessionAdapter, SessionContext, SessionSpec } from "../src/main/session/manager";
 
@@ -29,11 +30,22 @@ export function offlineAdapter(
             roles: ["worker"],
             resume: true,
             interventions: [],
-            workflow: false,
+            workflow: backend === "claude",
           },
         ],
       };
     },
+    preflightWorkflow:
+      backend === "claude"
+        ? async () => ({
+            skillRoots: ["/fixture/skills/forge"],
+            commands: resolveCommands([
+              "fixture:forge",
+              "fixture:approve-plan",
+              "fixture:ship-plan",
+            ]),
+          })
+        : undefined,
     async open(spec, context, resume) {
       context.reference(
         resume ??

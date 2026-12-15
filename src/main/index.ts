@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, utilityProcess } from "electron";
-import { newTask, type SelectedProject } from "../shared/contracts";
+import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
+import { newTask, response, reviewRequest, type SelectedProject } from "../shared/contracts";
 import type { Command, Reply, Request, Results } from "./worker";
 
 const page = join(import.meta.dirname, "../renderer/index.html");
@@ -124,6 +124,20 @@ app.whenReady().then(() => {
   ipcMain.handle("tasks:list", (event, ...args) => {
     validate(event, args.length, 0, true);
     return worker.request({ type: "list" });
+  });
+  ipcMain.handle("tasks:respond", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = response.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid answer.");
+    return worker.request({ type: "respond", input: input.data });
+  });
+  ipcMain.handle("tasks:review", async (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = reviewRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid review request.");
+    const url = await worker.request({ type: "review", input: input.data });
+    validate(event, args.length, 1);
+    await shell.openExternal(url);
   });
   window = openWindow();
   app.on("window-all-closed", () => {

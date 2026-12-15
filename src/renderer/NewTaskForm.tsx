@@ -16,16 +16,19 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [backend, setBackend] = useState<SessionBackend>();
   const [index, setIndex] = useState(0);
+  const [forge, setForge] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const options = connections.find((c) => c.backend === backend)?.options ?? [];
+  const connection = connections.find((c) => c.backend === backend);
+  const options = connection?.options ?? [];
   const selectedModel = options[index];
 
   const refresh = useCallback(async () => {
     setError(undefined);
     setLoading(true);
     setConnections([]);
+    setForge(false);
     try {
       const available = (await window.aetheris.discover()).map((c) => ({
         ...c,
@@ -65,6 +68,7 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
       onCreated(
         await window.aetheris.startTask({
           projectToken: project.token,
+          mode: forge ? "forge" : "ordinary",
           base,
           brief,
           backend,
@@ -119,6 +123,7 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
                 value={backend}
                 onChange={(event) => {
                   setBackend(event.target.value as SessionBackend);
+                  setForge(false);
                   setIndex(0);
                 }}
               >
@@ -133,7 +138,13 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
             </label>
             <label>
               Account and model
-              <select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
+              <select
+                value={index}
+                onChange={(event) => {
+                  setIndex(Number(event.target.value));
+                  setForge(false);
+                }}
+              >
                 {options.map((o, i) => (
                   <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
                     {o.label}
@@ -141,6 +152,20 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
                 ))}
               </select>
             </label>
+            {selectedModel?.workflow ? (
+              <label>
+                Workflow
+                <select
+                  value={forge ? "forge" : "ordinary"}
+                  onChange={(event) => setForge(event.target.value === "forge")}
+                >
+                  <option value="ordinary">Ordinary session</option>
+                  <option value="forge">Forge · Review a plan before implementation</option>
+                </select>
+              </label>
+            ) : (
+              <p>{connection?.workflowIssue ?? "This worker supports ordinary sessions only."}</p>
+            )}
           </>
         )}
         <div>
@@ -164,7 +189,7 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
               ? "Checking worker connections…"
               : !selectedModel
                 ? "Connect a worker to start a task."
-                : `Start ${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
+                : `Start ${forge ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
         </p>
         <div>
           <button

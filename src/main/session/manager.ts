@@ -15,6 +15,7 @@ import {
   type SessionKey,
   type SessionUpdate,
 } from "../../shared/session";
+import type { Workflow } from "../skills";
 
 const handle = z
   .string()
@@ -34,7 +35,11 @@ export type SessionSpec = {
   generation: number;
   selection: Selection;
 } & (
-  | { role: "worker"; worktree: string; workflow?: { skillRoots: readonly string[] } }
+  | {
+      role: "worker";
+      worktree: string;
+      workflow?: { skillRoots: readonly string[]; commands?: Workflow["commands"] };
+    }
   | { role: "first-mate"; worktree?: never; workflow?: never }
 );
 
@@ -55,6 +60,7 @@ export interface ModelSession {
 export interface SessionAdapter {
   readonly backend: SessionBackend;
   discover(): Promise<Connection>;
+  preflightWorkflow?(): Promise<Workflow>;
   open(spec: SessionSpec, context: SessionContext, resume?: SessionResume): Promise<ModelSession>;
 }
 
@@ -81,7 +87,7 @@ export class SessionManager {
 
   constructor(
     private readonly adapters: readonly SessionAdapter[],
-    private readonly onEvent: (event: SessionEvent) => void,
+    private readonly onEvent: (event: SessionEvent, spec: SessionSpec) => void,
     private readonly onReference: (key: SessionKey, ref: SessionResume) => void = () => {},
   ) {}
 
@@ -111,12 +117,37 @@ export class SessionManager {
     }
   }
 
+  async preflightWorkflow(backend: SessionBackend) {
+    const adapter = this.adapters.find((a) => a.backend === backend);
+    if (!adapter?.preflightWorkflow)
+      throw new SessionError("Workflow skills are unavailable. Choose an ordinary session.");
+    return adapter.preflightWorkflow();
+  }
+
   discover() {
-    return Promise.all(this.adapters.map((a) => this.discoverOne(a)));
+    return Promise.all(
+      this.adapters.map(async (adapter) => {
+        const connection = await this.discoverOne(adapter);
+        if (!connection.options.some((o) => o.workflow)) return connection;
+        try {
+          await this.preflightWorkflow(adapter.backend);
+          return connection;
+        } catch (error) {
+          return {
+            ...connection,
+            options: connection.options.map((o) => ({ ...o, workflow: false })),
+            workflowIssue:
+              error instanceof SessionError
+                ? error.message
+                : "Check the workflow skills and refresh connections.",
+          };
+        }
+      }),
+    );
   }
 
   private send(run: Run, data: SessionEvent["data"], eventId: string = randomUUID()) {
-    this.onEvent({ ...run.key, eventId, data });
+    this.onEvent({ ...run.key, eventId, data }, run.spec);
   }
 
   private resolve(run: Run, id: string, revision: number, reply?: Answer) {
@@ -159,6 +190,11 @@ export class SessionManager {
           offer.revision <= (run.revisions.get(offer.id) ?? 0)
         )
           return;
+        if (offer.kind === "plan") {
+          for (const { offer: old } of run.pending.values()) {
+            if (old.kind === "plan") this.resolve(run, old.id, old.revision);
+          }
+        }
         const previous = run.pending.get(offer.id);
         if (previous) this.resolve(run, offer.id, previous.offer.revision);
         run.revisions.set(offer.id, offer.revision);
@@ -235,7 +271,10 @@ export class SessionManager {
         );
       if (resume && !option.resume)
         throw new SessionError("Resume is unavailable. Inspect the original task.");
-      if (spec.workflow && (!option.workflow || !spec.workflow.skillRoots.length))
+      if (
+        spec.workflow &&
+        (!option.workflow || !adapter.preflightWorkflow || !spec.workflow.skillRoots.length)
+      )
         throw new SessionError("Workflow skills are unavailable. Choose an ordinary session.");
       run.option = option;
       if (run.ended) throw new SessionError("Session closed during launch.");

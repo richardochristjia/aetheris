@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld("aetheris", {
     };
   },
   listTasks: () => ipcRenderer.invoke("tasks:list"),
+  respond: (input) => ipcRenderer.invoke("tasks:respond", input),
+  openReview: (input) => ipcRenderer.invoke("tasks:review", input),
 } satisfies DesktopBridge);

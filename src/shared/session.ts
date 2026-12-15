@@ -30,6 +30,7 @@ export interface Connection {
   backend: Selection["backend"];
   options: ModelOption[];
   issue?: string;
+  workflowIssue?: string;
 }
 
 // This session ID belongs to the app. Native resume handles stay in the worker.
@@ -41,7 +42,7 @@ export const sessionKey = z.strictObject({
 });
 export type SessionKey = z.infer<typeof sessionKey>;
 
-const offerKey = z.strictObject({ id: identifier, revision: z.int().positive() });
+export const offerKey = z.strictObject({ id: identifier, revision: z.int().positive() });
 export type Offer = z.infer<typeof offerKey> &
   (
     | { kind: "permission"; tool: string; detail: string }
@@ -58,11 +59,16 @@ export type Answer = z.infer<typeof answer>;
 export type SessionUpdate =
   | { type: "text"; text: string }
   | { type: "activity"; text: string }
+  | { type: "approve-plan" }
+  | { type: "review"; file: string; url: string }
+  | { type: "review-end"; file: string }
   | {
       type: "helper";
       id: string;
       name: string;
-      state: "running" | "completed" | "failed";
+      state: "running" | "completed" | "failed" | "stopped";
+      runId?: string;
+      shipPlan?: string;
       parentId?: string;
     }
   | { type: "end"; state: "completed" | "interrupted" | "failed"; reason?: string };

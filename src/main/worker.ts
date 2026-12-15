@@ -1,4 +1,4 @@
-import type { TaskSummary } from "../shared/contracts";
+import type { Response, ReviewRequest, TaskSummary } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 import { type SessionAdapter, SessionError } from "./session/manager";
 import { TaskRunner } from "./task-runner";
@@ -6,12 +6,16 @@ import { type Preparation, PreparationError } from "./worktrees";
 
 export type Command =
   | { type: "list" }
+  | { type: "respond"; input: Response }
+  | { type: "review"; input: ReviewRequest }
   | { type: "busy" }
   | { type: "discover" }
   | { type: "start"; details: Preparation }
   | { type: "shutdown" };
 export type Results = {
   list: TaskSummary[];
+  respond: undefined;
+  review: string;
   busy: boolean;
   discover: Connection[];
   start: TaskSummary[];
@@ -27,6 +31,11 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
     switch (command.type) {
       case "start":
         return runner.start(command.details);
+      case "respond":
+        runner.respond(command.input);
+        return undefined;
+      case "review":
+        return runner.openReview(command.input);
       case "list":
         return runner.list();
       case "busy":

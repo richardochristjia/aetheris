@@ -12,6 +12,7 @@ test("a task is durable, generation-checked and projected without resume handles
   const store = new TaskStore(profile);
   const task: Task = {
     id: randomUUID(),
+    mode: "ordinary",
     brief: "Review notes",
     project: "/project",
     base: "main",
@@ -28,7 +29,14 @@ test("a task is durable, generation-checked and projected without resume handles
   assert.throws(() => store.insert({ ...task, id: randomUUID() }), /UNIQUE/);
   assert.throws(() => store.update(task.id, 2, { state: "completed" }), /Stale/);
   assert.deepEqual(store.list(), [
-    { id: task.id, brief: task.brief, backend: "pi", generation: 1, state: "active" },
+    {
+      id: task.id,
+      mode: "ordinary",
+      brief: task.brief,
+      backend: "pi",
+      generation: 1,
+      state: "active",
+    },
   ]);
   store.update(task.id, 1, { generation: 2, sessionRef: null });
   store.close();

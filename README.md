@@ -24,7 +24,7 @@ Installation downloads the locked dependencies and Electron binary. Launching re
 
 Use the offline tests for development. They require no provider accounts or customer repositories. Keep desktop test names prefixed with `desktop:` in `tests/desktop.test.ts` so a regular test run can skip GUI work.
 
-To start work, choose **New task**, select the Git repository root, confirm the base and brief, and choose the worker, account and model. **Start task** creates its own detached worktree and submits the brief once. If a provider becomes unavailable after confirmation, the failed task and worktree remain for inspection. A finished turn leaves the conversation open.
+To start work, choose **New task**, select the Git repository root, confirm the base and brief, and choose the worker, account and model. Ordinary sessions are the default. If the selected worker supports **Forge**, choose it under **Workflow** to review a plan before implementation. **Start task** creates its own detached worktree and submits the brief once. For Forge, the worker rechecks skills before creating the worktree, records hashes of existing workflow files and review pages, then invokes the discovered Forge command. If a provider becomes unavailable after confirmation, the failed task and worktree remain for inspection. A finished turn leaves the conversation open.
 
 ## Architecture
 
@@ -43,6 +43,10 @@ For Pi, use the Pi CLI's `/login` command for your provider, including OpenAI Co
 Pi workers load the worktree's root `AGENTS.md` or `CLAUDE.md` and request permission before coding tool calls. Review each command and path before allowing it. A worktree isolates Git changes but does not sandbox shell commands. Embedded Pi lacks a helper runner, so use ordinary sessions with it. Pi First Mate uses a separate in-memory conversation without tools or project files.
 
 For Claude, install Claude Code, use `/login` there and refresh connections. Aetheris uses the installed executable with the Agent SDK and its reported models. Worker requests for coding tools go to the current conversation. Workflow tasks stage a private plugin containing the selected skill directories and supporting files. Project settings and MCP servers are excluded. First Mate uses a separate tool-free query with persistence and file mentions disabled. Resuming requires the original worktree and Claude transcript.
+
+For the Forge workflow, keep your trusted skill installation in `~/.agents/skills`. The worker checks the selected directories and support files listed in `src/main/skills.ts`, including tier selection, the three task loops, review and verification. It probes the isolated Claude plugin for Forge, Approve Plan, Ship Plan and a general-purpose helper without submitting a prompt. Restore missing resources and refresh connections if the workflow is unavailable. Ordinary tasks do not require workflow skills.
+
+Approve a plan in its originating conversation. Aetheris sends the discovered Approve Plan command for a chat plan and leaves the Ship Plan launch to that workflow. A helper launch must identify a plan folder in the current worktree before Aetheris reads its checkpoints. A running helper can outlive its parent’s turn. Old or incomplete evidence requires inspection. A local delivery is verified only when the reported branch is checked out at a commit different from the task base. Remote delivery remains a report from the runner.
 
 For Antigravity, install and sign in to `agy` with ACP support. Aetheris launches `agy acp` over stdio with the client's own default model. Only ordinary worker sessions are supported. Sign-in is checked at launch when the client cannot report it in advance. Approval applies to one call only. Resume depends on the client advertising `session/load`.
 

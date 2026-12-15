@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
@@ -14,6 +15,8 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { Connection, ModelOption } from "../../shared/session";
+import { lavishResult } from "../lavish";
+import { resolveCommands, resolveSkillRoots, workflowResources } from "../skills";
 import { ask, findClient, startup } from "./client";
 import {
   type ModelSession,
@@ -118,7 +121,7 @@ function choices(
       model: m.value,
       label: `Claude · ${m.displayName}`,
       roles: ["worker", "first-mate"],
-      workflow: init.agents.length > 0,
+      workflow: init.agents.some((a) => a.name === "general-purpose"),
       resume: true,
       interventions: [],
     }));
@@ -141,7 +144,7 @@ async function stage(profile: string, roots: readonly string[]) {
       const name = basename(root);
       if (
         !isAbsolute(root) ||
-        !/^[a-zA-Z0-9_-]+$/.test(name) ||
+        !Object.hasOwn(workflowResources, name) ||
         names.has(name) ||
         !(await lstat(join(root, "SKILL.md"))).isFile()
       )
@@ -155,6 +158,7 @@ async function stage(profile: string, roots: readonly string[]) {
         },
       });
     }
+    await resolveSkillRoots(join(path, "skills"));
     return { path, skills: Array.from(names, (n) => `workflow:${n}`), cleanup };
   } catch {
     await cleanup();
@@ -164,7 +168,10 @@ async function stage(profile: string, roots: readonly string[]) {
 
 interface ClaudeQuery extends AsyncIterable<SDKMessage> {
   initializationResult(): Promise<
-    Pick<SDKControlInitializeResponse, "commands" | "agents" | "models" | "account">
+    Pick<
+      SDKControlInitializeResponse,
+      "commands" | "agents" | "models" | "account" | "plugins_applied"
+    >
   >;
   close(): void;
   interrupt(): Promise<unknown>;
@@ -178,7 +185,23 @@ interface Client {
   ): Promise<{ sessionId: string; cwd?: string; fileSize?: number } | undefined>;
 }
 
+// Only inspect helper launch arguments for an explicit ship-plan invocation. A path mentioned in free-form assistant output is not a run.
+function shipPlanSlug(spec: SessionSpec, prompt: unknown) {
+  if (
+    !spec.workflow?.commands ||
+    typeof prompt !== "string" ||
+    !/(?:^|\b(?:run|invoke|start)\s+(?:the\s+)?)[\x60/\w:-]*\bship-plan\b/i.test(prompt)
+  )
+    return;
+  const marker = `${spec.worktree}/.plans/`;
+  const index = prompt.indexOf(marker);
+  if (index < 0 || (index > 0 && !/[\s"'`(]/.test(prompt[index - 1]))) return;
+  const rest = prompt.slice(index + marker.length);
+  return /^([\w-]{1,120})(?=\s|["'`)]|$)/.exec(rest)?.[1];
+}
+
 function conversation(
+  spec: SessionSpec,
   stream: ClaudeQuery,
   input: PassThrough,
   context: SessionContext,
@@ -186,6 +209,11 @@ function conversation(
   dispose: () => Promise<void>,
 ): ModelSession {
   let turn: { resolve: () => void; reject: (reason: Error) => void } | undefined;
+  const reviews = new Set<string>();
+  const agents = new Map<string, string | undefined>();
+  const approvals = new Set<string>();
+  const activeAgents = new Set<string>();
+  const commands = spec.workflow?.commands;
   const consume = async () => {
     try {
       for await (const frame of stream) {
@@ -195,28 +223,80 @@ function conversation(
           for (const [i, part] of frame.message.content.entries()) {
             if (part.type === "text")
               context.emit({ type: "text", text: part.text }, `${frame.uuid}-${i}`);
-            if (part.type === "tool_use")
+            if (part.type === "tool_use") {
+              const input = part.input as
+                | { command?: unknown; skill?: unknown; prompt?: unknown }
+                | undefined;
+              if (part.name === "Agent" || part.name === "Task")
+                agents.set(part.id, shipPlanSlug(spec, input?.prompt));
+              if (commands && part.name === "Skill" && input?.skill === commands.approvePlan)
+                approvals.add(part.id);
+              if (
+                part.name === "Bash" &&
+                typeof input?.command === "string" &&
+                /(?:^|\s)lavish-axi(?:@[^\s]+)?\s/.test(input.command)
+              )
+                reviews.add(part.id);
               context.emit({ type: "activity", text: part.name }, `${frame.uuid}-${i}`);
+            }
           }
         }
-        if (frame.type === "system" && frame.subtype === "task_started" && !frame.ambient)
+        if (
+          frame.type === "user" &&
+          !frame.parent_tool_use_id &&
+          Array.isArray(frame.message.content)
+        ) {
+          for (const part of frame.message.content) {
+            if (part.type !== "tool_result") continue;
+            if (approvals.delete(part.tool_use_id) && !part.is_error)
+              context.emit({ type: "approve-plan" }, `approve-${part.tool_use_id}`);
+            if (!reviews.delete(part.tool_use_id) || part.is_error) continue;
+            const output =
+              typeof part.content === "string"
+                ? part.content
+                : part.content?.map((c) => (c.type === "text" ? c.text : "")).join("");
+            const update = output && lavishResult(output);
+            if (update) context.emit(update, `lavish-${part.tool_use_id}`);
+          }
+        }
+        if (frame.type === "system" && frame.subtype === "task_started" && !frame.ambient) {
+          const fromAgent = !!frame.tool_use_id && agents.has(frame.tool_use_id);
+          if (
+            frame.task_type === "local_agent" ||
+            (!frame.task_type && (fromAgent || frame.subagent_type))
+          ) {
+            const shipPlan =
+              (frame.tool_use_id ? agents.get(frame.tool_use_id) : undefined) ??
+              shipPlanSlug(spec, frame.prompt);
+            activeAgents.add(frame.task_id);
+            context.emit(
+              {
+                type: "helper",
+                id: frame.task_id,
+                runId: frame.run_id,
+                parentId: frame.parent_task_id,
+                name: frame.subagent_type ?? "Helper",
+                shipPlan,
+                state: "running",
+              },
+              frame.uuid,
+            );
+          }
+          if (frame.tool_use_id) agents.delete(frame.tool_use_id);
+        }
+        if (
+          frame.type === "system" &&
+          frame.subtype === "task_notification" &&
+          !frame.ambient &&
+          activeAgents.has(frame.task_id)
+        )
           context.emit(
             {
               type: "helper",
               id: frame.task_id,
-              parentId: frame.parent_task_id,
-              name: frame.subagent_type ?? frame.description,
-              state: "running",
-            },
-            frame.uuid,
-          );
-        if (frame.type === "system" && frame.subtype === "task_notification")
-          context.emit(
-            {
-              type: "helper",
-              id: frame.task_id,
-              name: frame.summary,
-              state: frame.status === "completed" ? "completed" : "failed",
+              runId: frame.run_id,
+              name: "Helper",
+              state: frame.status,
             },
             frame.uuid,
           );
@@ -272,6 +352,7 @@ export class ClaudeAdapter implements SessionAdapter {
       launch: query,
       history: getSessionInfo,
     },
+    private readonly skillDirectory = join(homedir(), ".agents", "skills"),
   ) {}
 
   private async start(options: Options, roots?: readonly string[]) {
@@ -310,17 +391,18 @@ export class ClaudeAdapter implements SessionAdapter {
         },
       });
       const init = await startup(stream.initializationResult(), failed);
+      const builtin = new Set(init.commands.filter((c) => c.builtin).map((c) => c.name));
       const commands = init.commands
-        .filter((c) => !c.builtin && plugin?.skills.includes(c.name))
+        .filter((c) => !builtin.has(c.name) && plugin?.skills.includes(c.name))
         .map((c) => c.name);
-      if (
-        plugin &&
-        (!init.agents.length ||
-          !["forge", "approve-plan", "ship-plan"].every((name) =>
-            commands.includes(`workflow:${name}`),
-          ))
-      )
-        throw new SessionError(workflowUnavailable);
+      if (plugin) {
+        if (
+          init.plugins_applied === false ||
+          !init.agents.some((a) => a.name === "general-purpose")
+        )
+          throw new SessionError(workflowUnavailable);
+        resolveCommands(commands);
+      }
       return { stream, input, dispose, init, commands };
     } catch (error) {
       await dispose();
@@ -328,8 +410,17 @@ export class ClaudeAdapter implements SessionAdapter {
     }
   }
 
+  async preflightWorkflow() {
+    const skillRoots = await resolveSkillRoots(this.skillDirectory);
+    const commands = resolveCommands(await this.workflowCommands(skillRoots));
+    return { skillRoots, commands };
+  }
+
   async workflowCommands(roots: readonly string[]) {
-    const probe = await this.start({ tools: ["Agent", "Skill", "AskUserQuestion"] }, roots);
+    const probe = await this.start(
+      { tools: ["Agent", "Skill", "AskUserQuestion"], verbatimPrompts: false },
+      roots,
+    );
     try {
       return probe.commands;
     } finally {
@@ -413,7 +504,7 @@ export class ClaudeAdapter implements SessionAdapter {
       )
         throw new SessionError(signIn);
       if (spec.role === "worker") context.reference({ backend: "claude", sessionId: id });
-      return conversation(opened.stream, opened.input, context, id, opened.dispose);
+      return conversation(spec, opened.stream, opened.input, context, id, opened.dispose);
     } catch (error) {
       await opened.dispose();
       throw error instanceof SessionError ? error : new SessionError(failed);
