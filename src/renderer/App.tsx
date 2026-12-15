@@ -1,16 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { TaskSummary } from "../shared/contracts";
-import { NewTaskForm } from "./NewTaskForm";
+import { NewTaskForm, type NewTaskDraft } from "./NewTaskForm";
 import { Home } from "./home/Home";
 import { TaskDetail } from "./TaskDetail";
 
 export function App() {
-  const [creating, setCreating] = useState(false);
+  // `creating` is open while set; More options on a proposal card carries its draft.
+  const [creating, setCreating] = useState<{ draft?: NewTaskDraft }>();
   const [selected, setSelected] = useState<string>();
   const [tasks, setTasks] = useState<TaskSummary[]>();
   const [failed, setFailed] = useState(false);
   const task = tasks?.find((t) => t.id === selected);
-  const closeNewTask = () => setCreating(false);
+  const closeNewTask = () => setCreating(undefined);
   const closeDetails = () => setSelected(undefined);
 
   useEffect(() => {
@@ -54,11 +55,11 @@ export function App() {
         tasks={tasks}
         failed={failed}
         onOpen={setSelected}
-        onNewTask={() => setCreating(true)}
+        onNewTask={(draft) => setCreating({ draft })}
       />
       {creating && (
         <Modal title="New task" close={closeNewTask}>
-          <NewTaskForm close={closeNewTask} />
+          <NewTaskForm close={closeNewTask} draft={creating.draft} />
         </Modal>
       )}
       {task && !failed && (

@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 import type { Repository, SessionBackend } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 
 import { workerName as names } from "./TaskDetail";
 
-export function NewTaskForm({ close }: { close(): void }) {
+/** Work Xenon proposed, carried here by More options. */
+export interface NewTaskDraft {
+  repositoryId: string;
+  brief: string;
+  mode: "ordinary" | "forge";
+}
+
+export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDraft }) {
   const [repositories, setRepositories] = useState<Repository[]>([]);
-  const [project, setProject] = useState<string>();
+  const [project, setProject] = useState(draft?.repositoryId);
   const [base, setBase] = useState("HEAD");
-  const [brief, setBrief] = useState("");
+  const [brief, setBrief] = useState(draft?.brief ?? "");
+  // Forge from the draft applies once, to the first load that offers a workflow.
+  const draftForge = useRef(draft?.mode === "forge");
   const [connections, setConnections] = useState<Connection[]>([]);
   const [backend, setBackend] = useState<SessionBackend>();
   const [index, setIndex] = useState(0);
@@ -31,8 +40,11 @@ export function NewTaskForm({ close }: { close(): void }) {
         options: c.options.filter((o) => o.roles.includes("worker")),
       }));
       setConnections(available);
-      setBackend(available.find((c) => c.options.length)?.backend);
+      const first = available.find((c) => c.options.length);
+      setBackend(first?.backend);
       setIndex(0);
+      if (first?.options[0]?.workflow && draftForge.current) setForge(true);
+      draftForge.current = false;
     } catch {
       setError("Could not reach the local worker. Refresh connections or restart Aetheris.");
     } finally {

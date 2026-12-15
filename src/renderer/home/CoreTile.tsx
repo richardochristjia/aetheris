@@ -1,7 +1,17 @@
 export type CoreState = "idle" | "think" | "send";
 
 /** Xenon's tile: the full 120 px drawing scaled to `size`, or a flat tile at 40 px and below. */
-export function CoreTile({ size, state }: { size: number; state: CoreState }) {
+export function CoreTile({
+  size,
+  state,
+  dim = false,
+}: {
+  size: number;
+  state: CoreState;
+  /** Xenon is unavailable: the tile fades and loses its colour. */
+  dim?: boolean;
+}) {
+  const faded = dim ? ({ opacity: 0.35, filter: "grayscale(1)" } as const) : undefined;
   if (size <= 40) {
     return (
       <span
@@ -9,6 +19,7 @@ export function CoreTile({ size, state }: { size: number; state: CoreState }) {
         role="img"
         aria-label="Xenon, the First Mate"
         style={{
+          ...faded,
           width: size,
           height: size,
           borderRadius: Math.round(size * 0.24),
@@ -37,7 +48,7 @@ export function CoreTile({ size, state }: { size: number; state: CoreState }) {
       className={`hm-core hm-core-${state}`}
       role="img"
       aria-label="Xenon, the First Mate"
-      style={{ width: size, height: size }}
+      style={{ ...faded, width: size, height: size }}
     >
       <span className="hm-core-scaler" style={{ transform: `scale(${size / 120})` }}>
         <span className="hm-core-ripple" />

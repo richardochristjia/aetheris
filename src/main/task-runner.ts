@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import {
   briefingRequest,
   type BriefingRequest,
+  homeAsk,
   controlRequest,
   type ControlRequest,
   isRunning,
@@ -24,7 +25,7 @@ import {
   type TaskSummary,
 } from "../shared/contracts";
 import type { Connection, SessionEvent, SessionKey } from "../shared/session";
-import { askFirstMate } from "./briefing";
+import { askFirstMate, askHome } from "./briefing";
 import { Conversation } from "./conversation";
 import {
   type SessionAdapter,
@@ -65,6 +66,8 @@ export class TaskRunner {
   private readonly sessions: SessionManager;
   private readonly asking = new Set<string>();
   private readonly cancelQuestions = new AbortController();
+  // One Home ask at a time: a new ask supersedes the old one rather than being refused.
+  private homeAsking?: AbortController;
   private readonly retiring = new Map<string, Promise<void>>();
   private readonly current = new Map<string, SessionKey>();
   private readonly conversations = new Map<string, Conversation>();
@@ -164,6 +167,28 @@ export class TaskRunner {
       return result;
     } finally {
       this.asking.delete(taskId);
+    }
+  }
+
+  async askHome(input: unknown) {
+    const request = homeAsk.parse(input);
+    if (this.closing) throw new SessionError("Aetheris is shutting down.");
+    const repositories = this.store.repositories().map(({ id, name }) => ({ id, name }));
+    this.homeAsking?.abort();
+    const own = new AbortController();
+    this.homeAsking = own;
+    try {
+      const result = await askHome(
+        this.list(),
+        repositories,
+        request,
+        this.adapters,
+        AbortSignal.any([this.cancelQuestions.signal, own.signal]),
+      );
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
+      return result;
+    } finally {
+      if (this.homeAsking === own) this.homeAsking = undefined;
     }
   }
 

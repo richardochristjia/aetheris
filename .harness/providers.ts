@@ -4,13 +4,31 @@ import type { SessionAdapter, SessionContext, SessionSpec } from "../src/main/se
 
 export type Scenario = (spec: SessionSpec, context: SessionContext, brief: string) => Promise<void>;
 
+function taskReply(facts: Record<string, string>) {
+  return { answer: facts.session, citations: ["session"] };
+}
+
+function homeReply(question: string, facts: Record<string, string>) {
+  const names = facts.repositories.split(", ");
+  if (/\badd\b/i.test(question)) {
+    const named = names.find((name) => question.toLowerCase().includes(name.toLowerCase()));
+    const repository = named ?? facts.focus ?? names[0];
+    return {
+      answer: `I can start that in ${repository}.`,
+      citations: [],
+      proposal: { repository, brief: question, mode: "ordinary" },
+    };
+  }
+  const key = Object.keys(facts).find((k) => k !== "repositories" && k !== "focus");
+  return { answer: `Reading ${key ?? "the registry"}.`, citations: [key ?? "repositories"] };
+}
+
 export async function working(spec: SessionSpec, context: SessionContext, text: string) {
   if (spec.role === "first-mate") {
-    const { facts } = JSON.parse(text.slice(text.lastIndexOf("\n") + 1));
-    context.emit({
-      type: "text",
-      text: JSON.stringify({ answer: facts.session, citations: ["session"] }),
-    });
+    const { question, facts } = JSON.parse(text.slice(text.lastIndexOf("\n") + 1));
+    // A Home turn carries the registered repositories; a per-task turn carries `session`.
+    const reply = facts.repositories === undefined ? taskReply(facts) : homeReply(question, facts);
+    context.emit({ type: "text", text: JSON.stringify(reply) });
     return;
   }
   context.emit({ type: "text", text: "Reviewing the fixture." });
@@ -35,7 +53,10 @@ export function offlineAdapter(
             account: "fixture",
             provider: "offline",
             label: `Fixture · ${backend}`,
-            roles: backend === "antigravity" ? ["worker"] : ["worker", "first-mate"],
+            roles:
+              backend === "antigravity" || process.env.AETHERIS_FIXTURE_NO_FIRST_MATE === "1"
+                ? ["worker"]
+                : ["worker", "first-mate"],
             resume: true,
             interventions: backend === "pi" ? ["steer", "follow-up"] : [],
             workflow: backend === "claude",

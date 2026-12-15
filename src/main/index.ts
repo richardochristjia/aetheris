@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
 import {
   briefingRequest,
+  homeAsk,
   controlRequest,
   newTask,
   renamePrefixRequest,
@@ -40,6 +41,7 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   start: 420_000,
   resume: 420_000,
   ask: 65_000,
+  "home-ask": 65_000,
   discover: 45_000,
   "briefing-models": 45_000,
 };
@@ -168,6 +170,12 @@ function start() {
     const input = briefingRequest.safeParse(args[0]);
     if (!input.success) throw new Error("Invalid First Mate question.");
     return worker.request({ type: "ask", input: input.data });
+  });
+  ipcMain.handle("firstmate:ask", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = homeAsk.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid First Mate question.");
+    return worker.request({ type: "home-ask", input: input.data });
   });
   ipcMain.handle("tasks:start", (event, ...args) => {
     validate(event, args.length, 1);

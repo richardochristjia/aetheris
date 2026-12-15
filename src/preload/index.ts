@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("aetheris", {
   setSetting: (input) => ipcRenderer.invoke("settings:set", input),
   briefingModels: () => ipcRenderer.invoke("briefing:models"),
   askFirstMate: (input) => ipcRenderer.invoke("briefing:ask", input),
+  askHome: (input) => ipcRenderer.invoke("firstmate:ask", input),
   discover: () => ipcRenderer.invoke("connections:discover"),
   startTask: (details) => ipcRenderer.invoke("tasks:start", details),
   onTasksChanged(listener) {

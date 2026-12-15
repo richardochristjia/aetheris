@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { gitFixture } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
-import { askFirstMate, factsFor } from "../src/main/briefing";
+import { askFirstMate, askHome, factsFor } from "../src/main/briefing";
 import { TaskRunner } from "../src/main/task-runner";
 import type { SessionContext } from "../src/main/session/manager";
-import { briefingRequest, type BriefingRequest, type TaskSummary } from "../src/shared/contracts";
+import {
+  briefingRequest,
+  homeAsk,
+  type BriefingRequest,
+  type HomeAsk,
+  type TaskSummary,
+} from "../src/shared/contracts";
 
 const selection = {
   backend: "pi",
@@ -242,4 +248,200 @@ test("First Mate masks quoted credentials in both directions", async () => {
     assert.doesNotMatch(text, /private phrase|fixturevalue/);
     assert.match(text, /\[masked\]/);
   }
+});
+
+const alpha = { id: crypto.randomUUID(), name: "alpha" };
+const beta = { id: crypto.randomUUID(), name: "beta" };
+const home: HomeAsk = { selection, question: "What is running?", history: [] };
+const homeTask = (key: string, state: TaskSummary["state"]): TaskSummary => ({
+  ...task,
+  id: crypto.randomUUID(),
+  key,
+  state,
+  repository: "alpha",
+  workflow: undefined,
+  brief: `secret brief ${key}`,
+});
+const proposal = { repository: "alpha", brief: "Add CSV export", mode: "ordinary" };
+const homeAdapter = (reply: unknown, seen?: (prompt: string) => void) =>
+  offlineAdapter("pi", async (_spec, context, prompt) => {
+    seen?.(prompt);
+    context.emit({ type: "text", text: JSON.stringify(reply) });
+  });
+const ask = (
+  reply: unknown,
+  { tasks = [homeTask("ALP-1", "active")], request = home, repos = [alpha, beta] } = {},
+) => askHome(tasks, repos, request, [homeAdapter(reply)], new AbortController().signal);
+
+test("a Home question is bounded, strict and carries no facts or paths", () => {
+  assert.ok(homeAsk.safeParse(home).success);
+  const turn = { ask: "q", answer: "a" };
+  assert.ok(homeAsk.safeParse({ ...home, repositoryId: alpha.id, history: [turn, turn] }).success);
+  for (const field of [
+    { question: " " },
+    { question: "x".repeat(1001) },
+    { repositoryId: "alpha" },
+    { history: [turn, turn, turn] },
+    { history: [{ ask: "q" }] },
+    { history: [{ ...turn, extra: 1 }] },
+    { history: [{ ask: "x".repeat(1001), answer: "a" }] },
+    { history: [{ ask: "q", answer: "x".repeat(1601) }] },
+    { selection: { ...selection, backend: "antigravity" } },
+    { facts: { session: "completed" } },
+    { path: "/secret" },
+  ])
+    assert.ok(!homeAsk.safeParse({ ...home, ...field }).success);
+});
+
+test("Home facts hold names, keys and observations: no path, no brief, at most 12 tasks", async () => {
+  const running = homeTask("ALP-9", "active");
+  const finished = ["ALP-8", "ALP-7", "ALP-6", "ALP-5", "ALP-4"].map((key) =>
+    homeTask(key, "completed"),
+  );
+  let prompt = "";
+  const result = await askHome(
+    [...finished.slice(0, 2), running, ...finished.slice(2)],
+    [alpha, beta],
+    { ...home, repositoryId: beta.id },
+    [homeAdapter({ answer: "One is running.", citations: ["ALP-9"] }, (text) => (prompt = text))],
+    new AbortController().signal,
+  );
+  assert.deepEqual(result, {
+    answer: "One is running.",
+    citations: [
+      {
+        id: "ALP-9",
+        fact: "Worker: claude. State: active. Phase: forge. Repository: alpha. Crewmate: Helium.",
+      },
+    ],
+  });
+  const { facts } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  assert.deepEqual(Object.keys(facts).sort(), [
+    "ALP-5",
+    "ALP-6",
+    "ALP-7",
+    "ALP-8",
+    "ALP-9",
+    "focus",
+    "repositories",
+  ]);
+  assert.equal(facts.repositories, "alpha, beta");
+  assert.equal(facts.focus, "beta");
+  assert.doesNotMatch(prompt, /secret brief|confidential|\/Users|\/tmp|\/var/);
+  const many = Array.from({ length: 20 }, (_, i) => homeTask(`ALP-${i + 20}`, "active"));
+  const wide = await askHome(
+    many,
+    [alpha],
+    home,
+    [homeAdapter({ answer: "Many.", citations: [] }, (text) => (prompt = text))],
+    new AbortController().signal,
+  ).catch(() => undefined);
+  assert.equal(wide, undefined); // running tasks need a citation
+  const keys = Object.keys(JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1)).facts);
+  assert.equal(keys.length, 12 + 1);
+});
+
+test("Home replies cite real facts and may propose only registered work", async () => {
+  const good = { answer: "Added.", citations: [], proposal };
+  assert.deepEqual(await ask(good), {
+    answer: "Added.",
+    citations: [],
+    proposal: { ...proposal, repositoryId: alpha.id },
+  });
+  // Zero citations are fine with no task keys, never with tasks and no proposal.
+  assert.deepEqual(await ask({ answer: "Nothing yet.", citations: [] }, { tasks: [] }), {
+    answer: "Nothing yet.",
+    citations: [],
+  });
+  assert.deepEqual(
+    (await ask({ answer: "Two repos.", citations: ["repositories"] })).citations.map((c) => c.id),
+    ["repositories"],
+  );
+  for (const bad of [
+    { answer: "x", citations: [] },
+    { answer: "x", citations: ["ALP-2"] },
+    { answer: "x", citations: ["__proto__"] },
+    { answer: "x", citations: ["ALP-1", "repositories", "ALP-2", "a", "b"] },
+    { ...good, proposal: { ...proposal, repository: "gamma" } },
+    { ...good, proposal: { ...proposal, repository: "/Users/hidden/alpha" } },
+    { ...good, proposal: { ...proposal, brief: "  " } },
+    { ...good, proposal: { ...proposal, brief: "x".repeat(2001) } },
+    { ...good, proposal: { ...proposal, brief: "<b>open</b>" } },
+    { ...good, proposal: { ...proposal, mode: "ship" } },
+    { ...good, proposal: { ...proposal, repositoryId: alpha.id } },
+    { ...good, url: "file:///secret" },
+  ])
+    await assert.rejects(ask(bad), /could not verify/);
+  // The chip pins the proposal to its repository; a stale chip is refused.
+  await assert.rejects(
+    ask(good, { request: { ...home, repositoryId: beta.id } }),
+    /could not verify/,
+  );
+  assert.ok((await ask(good, { request: { ...home, repositoryId: alpha.id } })).proposal);
+  await assert.rejects(
+    ask(good, { request: { ...home, repositoryId: crypto.randomUUID() } }),
+    /Select the repository again/,
+  );
+});
+
+test("Home masks the proposed brief and the history it sends back", async () => {
+  let prompt = "";
+  const result = await askHome(
+    [homeTask("ALP-1", "active")],
+    [alpha],
+    {
+      ...home,
+      history: [
+        {
+          ask: "token=sensitive in /Users/hidden",
+          answer: "ghp_sensitive user@test.test sk-abc",
+        },
+      ],
+    },
+    [
+      homeAdapter(
+        {
+          answer: "Drafted.",
+          citations: [],
+          proposal: { ...proposal, brief: "  Add export\nuse sk-abc and /Users/hidden/key  " },
+        },
+        (text) => (prompt = text),
+      ),
+    ],
+    new AbortController().signal,
+  );
+  assert.doesNotMatch(prompt, /sensitive|ghp_|user@test|sk-abc|\/Users|hidden/);
+  assert.match(prompt, /\[masked\]/);
+  assert.match(result.proposal?.brief ?? "", /^Add export\nuse \[masked\] and\s*\[masked\]$/);
+  assert.doesNotMatch(result.proposal?.brief ?? "", /sk-abc|Users/);
+});
+
+test("a new Home ask supersedes the old one and shutdown cancels it", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const adapter = offlineAdapter("pi", async (spec, context, prompt) => {
+    if (spec.role !== "first-mate") return;
+    if (/first question|hang/.test(prompt)) {
+      await new Promise((resolve) => context.signal.addEventListener("abort", resolve));
+      return;
+    }
+    context.emit({ type: "text", text: JSON.stringify({ answer: "Fine.", citations: [] }) });
+  });
+  const runner = new TaskRunner(profile, [adapter]);
+  const repository = await runner.registerRepository(project);
+  const first = runner.askHome({ ...home, question: "first question" });
+  const firstRejected = assert.rejects(first, /could not verify/);
+  await assert.rejects(
+    runner.askHome({ ...home, repositoryId: crypto.randomUUID() }),
+    /Select the repository again/,
+  );
+  // The failed ask above must not have taken the first one's place.
+  const second = await runner.askHome({ ...home, question: "second", repositoryId: repository.id });
+  await firstRejected;
+  assert.equal(second.answer, "Fine.");
+  await assert.rejects(runner.askHome({ ...home, question: "" }));
+  const hanging = runner.askHome({ ...home, question: "hang" });
+  const cancelled = assert.rejects(hanging, /could not verify/);
+  await runner.shutdown();
+  await cancelled;
+  await assert.rejects(runner.askHome(home), /shutting down/);
 });

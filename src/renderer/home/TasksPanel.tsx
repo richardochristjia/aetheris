@@ -1,31 +1,57 @@
 import type { TaskSummary } from "../../shared/contracts";
 import { Avatar } from "./Avatar";
-import { briefTitle, groupOf, rowName, type TaskGroup } from "./model";
+import { briefTitle, groupOf, type ProposedRow, rowName, type TaskGroup } from "./model";
 
 export function TasksPanel({
   groups,
+  proposed,
   onOpen,
 }: {
   groups: readonly TaskGroup[];
+  /** Drafts Xenon proposed that nobody has started yet. */
+  proposed: readonly ProposedRow[];
   onOpen: (taskId: string) => void;
 }) {
+  const group = (g: TaskGroup) => (
+    <section key={g.id} className="hm-group" aria-label={g.label}>
+      <div className="hm-group-title" aria-hidden="true">
+        {g.label} · {g.tasks.length}
+      </div>
+      <ul>
+        {g.tasks.map((task) => (
+          <li key={task.id}>
+            <TaskRow task={task} onOpen={onOpen} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+  // Proposed sits after Waiting on you and before the rest.
+  const split = groups.findIndex((g) => g.id !== "waiting");
+  const head = split < 0 ? groups : groups.slice(0, split);
+  const tail = split < 0 ? [] : groups.slice(split);
   return (
     <section className="hm-panel" aria-label="Tasks">
       <h2 className="hm-panel-title">Tasks</h2>
-      {groups.map((group) => (
-        <section key={group.id} className="hm-group" aria-label={group.label}>
+      {head.map(group)}
+      {proposed.length > 0 && (
+        <section className="hm-group" aria-label="Proposed">
           <div className="hm-group-title" aria-hidden="true">
-            {group.label} · {group.tasks.length}
+            Proposed · {proposed.length}
           </div>
           <ul>
-            {group.tasks.map((task) => (
-              <li key={task.id}>
-                <TaskRow task={task} onOpen={onOpen} />
+            {proposed.map((row) => (
+              <li key={row.id} className="hm-row hm-row-draft">
+                <span className="hm-mark" aria-hidden="true" />
+                <span className="hm-row-key">{row.key}</span>
+                <span className="hm-row-title">{row.title}</span>
+                <Avatar agent={row.crew} size={16} />
               </li>
             ))}
           </ul>
         </section>
-      ))}
+      )}
+      {tail.map(group)}
     </section>
   );
 }

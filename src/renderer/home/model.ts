@@ -1,6 +1,14 @@
 // DOM-free logic behind the Home screen: ring layout, orbit maths, labels, task groups and the
 // activity feed. No React, no CSS, no DOM, so node tests import it directly.
-import { type Crew, isRunning, type TaskSummary } from "../../shared/contracts";
+import {
+  type Crew,
+  crewNames,
+  type HomeBriefing,
+  isRunning,
+  type Repository,
+  type TaskSummary,
+} from "../../shared/contracts";
+import type { Connection, ModelOption } from "../../shared/session";
 import { attention, stateLabel } from "../task-labels";
 
 export const DEG = Math.PI / 180;
@@ -267,14 +275,7 @@ export function crewLabel(input: {
 
 // ---- Tasks -----------------------------------------------------------------------------------
 
-export const CREW_NAMES: Record<Crew | "xe", string> = {
-  he: "Helium",
-  ne: "Neon",
-  ar: "Argon",
-  kr: "Krypton",
-  rn: "Radon",
-  xe: "Xenon",
-};
+export const CREW_NAMES: Record<Crew | "xe", string> = { ...crewNames, xe: "Xenon" };
 
 export function briefTitle(brief: string) {
   return (
@@ -418,4 +419,68 @@ export function activityOpacity(rank: number, count: number) {
 export function clockTime(at: number) {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+// ---- Proposals -------------------------------------------------------------------------------
+
+/** What Xenon drafted. Nothing starts until the user accepts it. */
+export type Proposal = NonNullable<HomeBriefing["proposal"]> & { id: number; question: string };
+
+/** The store hands out crewmates in this order: `COUNT(*) % 5` over every task. */
+const CREW_ORDER = ["he", "ne", "ar", "kr", "rn"] as const satisfies readonly Crew[];
+
+/** The crewmate the next started task gets, given how many tasks exist. */
+export function nextCrew(taskCount: number): Crew {
+  return CREW_ORDER[taskCount % CREW_ORDER.length];
+}
+
+/** The key the repository's next task gets. */
+export function nextKey(repository: Pick<Repository, "prefix" | "tasks">) {
+  return `${repository.prefix}-${repository.tasks + 1}`;
+}
+
+/**
+ * The worker a proposal starts on, chosen like the New task form does: the first worker option,
+ * or for a Forge proposal the first one that supports workflow, else an ordinary session.
+ */
+export function chooseWorker(
+  connections: readonly Connection[],
+  mode: "ordinary" | "forge",
+): { option: ModelOption; mode: "ordinary" | "forge" } | undefined {
+  const options = connections.flatMap((c) => c.options.filter((o) => o.roles.includes("worker")));
+  const option = (mode === "forge" ? options.find((o) => o.workflow) : undefined) ?? options[0];
+  if (!option) return undefined;
+  return { option, mode: mode === "forge" && option.workflow ? "forge" : "ordinary" };
+}
+
+export interface ProposedRow {
+  id: number;
+  key: string;
+  title: string;
+  crew: Crew;
+}
+
+/** Tasks panel rows for pending proposals. A proposal whose repository left the registry is skipped. */
+export function proposedRows(
+  proposals: readonly Proposal[],
+  repositories: readonly Repository[],
+  taskCount: number,
+): ProposedRow[] {
+  return proposals.flatMap((p) => {
+    const repository = repositories.find((r) => r.id === p.repositoryId);
+    return repository
+      ? [
+          {
+            id: p.id,
+            key: nextKey(repository),
+            title: briefTitle(p.brief),
+            crew: nextCrew(taskCount),
+          },
+        ]
+      : [];
+  });
+}
+
+export function draftedLine(key: string, id: number, now: number): ActivityLine {
+  return { id: `${now}:draft:${id}`, key: "Xe", text: `drafted ${key}`, at: now, waiting: false };
 }

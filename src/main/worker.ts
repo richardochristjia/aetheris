@@ -1,6 +1,8 @@
 import type {
   Briefing,
   BriefingRequest,
+  HomeAsk,
+  HomeBriefing,
   BriefingModel,
   ControlRequest,
   ResumeRequest,
@@ -21,6 +23,7 @@ import { PreparationError } from "./worktrees";
 export type Command =
   | { type: "briefing-models" }
   | { type: "ask"; input: BriefingRequest }
+  | { type: "home-ask"; input: HomeAsk }
   | { type: "list" }
   | { type: "resume"; input: ResumeRequest }
   | { type: "control"; input: ControlRequest }
@@ -39,6 +42,7 @@ export type Command =
 export type Results = {
   "briefing-models": BriefingModel[];
   ask: Briefing;
+  "home-ask": HomeBriefing;
   list: TaskSummary[];
   resume: undefined;
   control: undefined;
@@ -67,6 +71,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.briefingModels();
       case "ask":
         return runner.ask(command.input);
+      case "home-ask":
+        return runner.askHome(command.input);
       case "start":
         return runner.startTask(command.details);
       case "repositories":
