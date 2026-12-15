@@ -1,15 +1,17 @@
-import { randomUUID } from "node:crypto";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
 import {
   briefingRequest,
   controlRequest,
   newTask,
+  renamePrefixRequest,
+  repositoryId,
   resumeRequest,
   response,
   reviewRequest,
-  type SelectedProject,
+  settingKey,
+  settingWrite,
 } from "../shared/contracts";
 import type { Command, Reply, Request, Results } from "./worker";
 
@@ -96,7 +98,6 @@ function start() {
   let allowQuit = false;
   let window: BrowserWindow;
 
-  let selected: { token: string; path: string } | undefined;
   function validate(
     event: Electron.IpcMainInvokeEvent,
     count: number,
@@ -115,7 +116,11 @@ function start() {
     }
   }
 
-  ipcMain.handle("repository:pick", async (event, ...args): Promise<SelectedProject | null> => {
+  ipcMain.handle("repositories:list", (event, ...args) => {
+    validate(event, args.length, 0, true);
+    return worker.request({ type: "repositories" });
+  });
+  ipcMain.handle("repositories:register", async (event, ...args) => {
     validate(event, args.length);
     const result = await dialog.showOpenDialog(window, {
       title: "Choose Git repository",
@@ -123,8 +128,32 @@ function start() {
     });
     validate(event, args.length);
     if (result.canceled || !result.filePaths[0]) return null;
-    selected = { token: randomUUID(), path: result.filePaths[0] };
-    return { token: selected.token, name: basename(selected.path) };
+    return worker.request({ type: "register-repository", path: result.filePaths[0] });
+  });
+  ipcMain.handle("repositories:rename-prefix", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = renamePrefixRequest.safeParse(args[0]);
+    if (!input.success)
+      throw new Error("Use three capital letters or digits, starting with a letter.");
+    return worker.request({ type: "rename-prefix", input: input.data });
+  });
+  ipcMain.handle("repositories:remove", (event, ...args) => {
+    validate(event, args.length, 1);
+    const id = repositoryId.safeParse(args[0]);
+    if (!id.success) throw new Error("Invalid repository.");
+    return worker.request({ type: "remove-repository", id: id.data });
+  });
+  ipcMain.handle("settings:get", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const key = settingKey.safeParse(args[0]);
+    if (!key.success) throw new Error("Unknown setting.");
+    return worker.request({ type: "get-setting", key: key.data });
+  });
+  ipcMain.handle("settings:set", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = settingWrite.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid setting.");
+    return worker.request({ type: "set-setting", input: input.data });
   });
   ipcMain.handle("connections:discover", (event, ...args) => {
     validate(event, args.length);
@@ -144,12 +173,7 @@ function start() {
     validate(event, args.length, 1);
     const input = newTask.safeParse(args[0]);
     if (!input.success) throw new Error("Check your base, brief and worker.");
-    const { projectToken, ...details } = input.data;
-    if (!selected || selected.token !== projectToken)
-      throw new Error("Select the repository again.");
-    const project = selected.path;
-    selected = undefined;
-    return worker.request({ type: "start", details: { ...details, project } });
+    return worker.request({ type: "start", details: input.data });
   });
   ipcMain.handle("tasks:list", (event, ...args) => {
     validate(event, args.length, 0, true);
@@ -188,7 +212,6 @@ function start() {
   function activate() {
     if (quitting) return;
     if (window.isDestroyed()) {
-      selected = undefined;
       window = openWindow();
     } else window.focus();
   }

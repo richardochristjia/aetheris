@@ -118,7 +118,7 @@ export function App() {
                         <span className="summary">
                           <strong>{task.brief}</strong>
                           <span className="metadata">
-                            {task.projectName} · {workerName[task.backend]} ·{" "}
+                            {task.key} · {task.projectName} · {workerName[task.backend]} ·{" "}
                             {stateLabel[task.state]}
                             {progress(task)}
                           </span>

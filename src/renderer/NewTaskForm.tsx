@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type SubmitEvent } from "react";
-import type { SelectedProject, SessionBackend } from "../shared/contracts";
+import type { Repository, SessionBackend } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 
 import { workerName as names } from "./TaskDetail";
 
 export function NewTaskForm({ close }: { close(): void }) {
-  const [project, setProject] = useState<SelectedProject>();
+  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [project, setProject] = useState<string>();
   const [base, setBase] = useState("HEAD");
   const [brief, setBrief] = useState("");
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -43,13 +44,30 @@ export function NewTaskForm({ close }: { close(): void }) {
     void refresh();
   }, [refresh]);
 
+  const reload = useCallback(async (select?: string) => {
+    try {
+      const list = await window.aetheris.listRepositories();
+      setRepositories(list);
+      setProject(
+        select ?? ((current) => (list.some((r) => r.id === current) ? current : undefined)),
+      );
+    } catch {
+      setError("Could not read the repository list. Try again.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
   async function pick() {
     setError(undefined);
     try {
-      const selected = await window.aetheris.pickRepository();
-      if (selected) setProject(selected);
-    } catch {
-      setError("Could not open the repository picker. Try again.");
+      const added = await window.aetheris.registerRepository();
+      if (added) await reload(added.id);
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
+      setError(detail || "Could not register the repository. Try again.");
     }
   }
 
@@ -61,7 +79,7 @@ export function NewTaskForm({ close }: { close(): void }) {
     try {
       const { backend, provider, model, account } = selectedModel;
       await window.aetheris.startTask({
-        projectToken: project.token,
+        repositoryId: project,
         mode: forge ? "forge" : "ordinary",
         base,
         brief,
@@ -72,7 +90,7 @@ export function NewTaskForm({ close }: { close(): void }) {
       });
       close();
     } catch (reason) {
-      setProject(undefined);
+      void reload();
       const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
       setError(detail || "Could not start task. Select the repository and try again.");
     } finally {
@@ -86,10 +104,24 @@ export function NewTaskForm({ close }: { close(): void }) {
         <legend>New task</legend>
         <div className="fields">
           <div className="picker">
+            <label>
+              Repository
+              <select
+                required
+                value={project ?? ""}
+                onChange={(event) => setProject(event.target.value || undefined)}
+              >
+                <option value="">Choose repository</option>
+                {repositories.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </label>{" "}
             <button type="button" onClick={pick}>
-              Choose repository
-            </button>{" "}
-            {project && <span>{project.name}</span>}
+              Register…
+            </button>
           </div>
           <label>
             Base branch, tag or commit

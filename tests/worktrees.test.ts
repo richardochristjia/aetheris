@@ -60,10 +60,10 @@ test("invalid roots, refs, source-contained profiles and symlinked worktree fold
   assert.equal(git(project, "worktree", "list").split("\n").length, 1);
 });
 
-test("a request contains only a selected repository token, allowed worker, base and brief", () => {
+test("a request contains only a registered repository id, allowed worker, base and brief", () => {
   const input = {
     ...model,
-    projectToken: crypto.randomUUID(),
+    repositoryId: crypto.randomUUID(),
     backend: "pi",
     base: "HEAD",
     brief: "Check",
