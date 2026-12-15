@@ -34,6 +34,14 @@ function openWindow() {
   return window;
 }
 
+const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
+  start: 420_000,
+  resume: 420_000,
+  ask: 65_000,
+  discover: 45_000,
+  "briefing-models": 45_000,
+};
+
 function startWorker(onChanged: () => void) {
   const child = utilityProcess.fork(
     join(import.meta.dirname, "worker.js"),
@@ -59,19 +67,10 @@ function startWorker(onChanged: () => void) {
     return new Promise((resolve, reject) => {
       if (exited) throw new Error("Restart Aetheris to reconnect to the local worker.");
       const id = ++nextId;
-      const timer = setTimeout(
-        () => {
-          pending.delete(id);
-          reject(new Error("Local worker did not respond."));
-        },
-        command.type === "start" || command.type === "resume"
-          ? 420000
-          : command.type === "ask"
-            ? 65000
-            : command.type === "discover" || command.type === "briefing-models"
-              ? 45000
-              : 10000,
-      );
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("Local worker did not respond."));
+      }, requestTimeoutMs[command.type] ?? 10_000);
       pending.set(id, (reply) => {
         pending.delete(id);
         clearTimeout(timer);

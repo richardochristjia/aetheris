@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useState, type SubmitEvent } from "react";
-import type { SelectedProject, SessionBackend, TaskSummary } from "../shared/contracts";
+import type { SelectedProject, SessionBackend } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 
 import { workerName as names } from "./TaskDetail";
 
-interface Props {
-  onCreated(tasks: TaskSummary[]): void;
-  onCancel(): void;
-}
-
-export function NewTaskForm({ onCreated, onCancel }: Props) {
+export function NewTaskForm({ close }: { close(): void }) {
   const [project, setProject] = useState<SelectedProject>();
   const [base, setBase] = useState("HEAD");
   const [brief, setBrief] = useState("");
@@ -65,18 +60,17 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
     setError(undefined);
     try {
       const { backend, provider, model, account } = selectedModel;
-      onCreated(
-        await window.aetheris.startTask({
-          projectToken: project.token,
-          mode: forge ? "forge" : "ordinary",
-          base,
-          brief,
-          backend,
-          provider,
-          model,
-          account,
-        }),
-      );
+      await window.aetheris.startTask({
+        projectToken: project.token,
+        mode: forge ? "forge" : "ordinary",
+        base,
+        brief,
+        backend,
+        provider,
+        model,
+        account,
+      });
+      close();
     } catch (reason) {
       setProject(undefined);
       const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
@@ -197,7 +191,7 @@ export function NewTaskForm({ onCreated, onCancel }: Props) {
                 : `Start ${forge ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
         </p>
         <div className="actions">
-          <button type="button" onClick={onCancel}>
+          <button type="button" onClick={close}>
             Cancel
           </button>
           <button

@@ -9,6 +9,8 @@ export function App() {
   const [tasks, setTasks] = useState<TaskSummary[]>();
   const [failed, setFailed] = useState(false);
   const task = tasks?.find((t) => t.id === selected);
+  const closeNewTask = () => setCreating(false);
+  const closeDetails = () => setSelected(undefined);
 
   useEffect(() => {
     // Coalesce streaming updates. Never let a slow earlier snapshot replace a newer decision.
@@ -134,13 +136,13 @@ export function App() {
         )
       )}
       {creating && (
-        <Modal title="New task" close={() => setCreating(false)}>
-          <NewTaskForm onCreated={() => setCreating(false)} onCancel={() => setCreating(false)} />
+        <Modal title="New task" close={closeNewTask}>
+          <NewTaskForm close={closeNewTask} />
         </Modal>
       )}
       {task && !failed && (
-        <Modal title="Task details" close={() => setSelected(undefined)}>
-          <TaskDetail task={task} close={() => setSelected(undefined)} />
+        <Modal title="Task details" close={closeDetails}>
+          <TaskDetail task={task} close={closeDetails} />
         </Modal>
       )}
     </main>
