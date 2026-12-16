@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Repository, TaskSummary } from "../../shared/contracts";
+import type { SettingsSection } from "../Settings";
 import type { NewTaskDraft } from "../NewTaskForm";
 import { ActivityPanel } from "./ActivityPanel";
 import { Backdrop } from "./Backdrop";
@@ -11,8 +12,12 @@ import { CrewOrbit } from "./CrewOrbit";
 import {
   type ActivityLine,
   activityFrom,
+  countTasks,
+  focusFirst,
+  isDimmed,
   appendActivity,
   type Card,
+  type LabelMode,
   cardsFrom,
   draftedLine,
   groupOf,
@@ -25,7 +30,7 @@ import {
   type ThreadEntry,
   type Turn,
 } from "./model";
-import { type PanelsSetting, parsePanels } from "./panels";
+import { type PanelId, type PanelsSetting, parseFocus, railPanels } from "./panels";
 import { ProposalCard } from "./ProposalCard";
 import { TasksPanel } from "./TasksPanel";
 import { TopBar } from "./TopBar";
@@ -34,31 +39,33 @@ import { TopBar } from "./TopBar";
 const SENT_MS = 2000;
 const add = (set: ReadonlySet<string>, ...ids: string[]) => new Set([...set, ...ids]);
 
-function countTasks(tasks: readonly TaskSummary[]) {
-  const counts = { waiting: 0, working: 0, idle: 0 };
-  for (const task of tasks) {
-    const group = groupOf(task);
-    counts[group === "done" ? "idle" : group] += 1;
-  }
-  return counts;
-}
-
 /** The Home screen. `tasks` is undefined while the first snapshot loads. */
 export function Home({
   tasks,
   failed,
   onOpen,
   onNewTask,
+  labels,
+  panels,
+  onPanels,
+  rev,
+  onSettings,
 }: {
   /** Newest first, as the store lists them. */
   tasks: TaskSummary[] | undefined;
   failed: boolean;
   onOpen: (taskId: string) => void;
   onNewTask: (draft?: NewTaskDraft) => void;
+  labels: LabelMode;
+  panels: PanelsSetting;
+  onPanels: (panels: PanelsSetting) => void;
+  /** Changes when Settings closes: the registry and model may have changed. */
+  rev: number;
+  onSettings: (section?: SettingsSection) => void;
 }) {
   const chatInput = useRef<HTMLInputElement>(null);
-  const [panels, setPanels] = useState(() => parsePanels(null));
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -90,15 +97,21 @@ export function Home({
   useEffect(() => {
     let disposed = false;
     window.aetheris
-      .getSetting("panels")
-      .then((stored) => !disposed && setPanels(parsePanels(stored)))
+      .getSetting("focus")
+      .then((stored) => !disposed && setFocusId(parseFocus(stored)))
       .catch(() => {});
     return () => {
       disposed = true;
     };
   }, []);
 
+  const changeFocus = useCallback((id: string | null) => {
+    setFocusId(id);
+    window.aetheris.setSetting({ key: "focus", value: id }).catch(() => {});
+  }, []);
+
   // A started task can add a registry entry or change its counts: reload on every change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `rev` only forces a re-read
   useEffect(() => {
     let disposed = false;
     const load = () =>
@@ -112,7 +125,7 @@ export function Home({
       disposed = true;
       off();
     };
-  }, []);
+  }, [rev]);
 
   // The first snapshot is a baseline: later ones add a line per change.
   useEffect(() => {
@@ -123,10 +136,8 @@ export function Home({
   }, [tasks]);
 
   const toggleRails = useCallback(() => {
-    const next: PanelsSetting = { ...panels, railsHidden: !panels.railsHidden };
-    setPanels(next);
-    window.aetheris.setSetting({ key: "panels", value: next }).catch(() => {});
-  }, [panels]);
+    onPanels({ ...panels, railsHidden: !panels.railsHidden });
+  }, [panels, onPanels]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -153,7 +164,7 @@ export function Home({
         setRepositories(list);
         const repository = list.find((r) => r.id === found.repositoryId);
         if (repository) {
-          const line = draftedLine(nextKey(repository), id, Date.now());
+          const line = draftedLine(nextKey(repository), repository.name, id, Date.now());
           setLines((all) => appendActivity(all, [line]));
         }
       } catch {}
@@ -162,8 +173,40 @@ export function Home({
   );
 
   const live = tasks && !failed ? tasks : undefined;
-  const groups = useMemo(() => groupTasks(live ?? []), [live]);
+  // A focus id that left the registry means no focus.
+  const focusRepo = repositories.find((r) => r.id === focusId);
+  const focus = focusRepo?.name ?? null;
+  const perRepository = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof countTasks>>();
+    for (const repository of repositories) {
+      map.set(
+        repository.name,
+        countTasks((live ?? []).filter((t) => t.repository === repository.name)),
+      );
+    }
+    return map;
+  }, [repositories, live]);
+  const elsewhere =
+    focus === null
+      ? 0
+      : (live ?? []).filter((t) => t.repository !== focus && groupOf(t) === "waiting").length;
+  const groups = useMemo(
+    () =>
+      groupTasks(live ?? []).map((g) => ({
+        ...g,
+        tasks: focusFirst(g.tasks, focus, (t) => t.repository),
+      })),
+    [live, focus],
+  );
   const showRails = !panels.railsHidden;
+  // A panel's scope is a repository id; one that left the registry means all repositories.
+  const scoped = <T,>(id: PanelId, items: readonly T[], repository: (item: T) => string) => {
+    const name = repositories.find((r) => r.id === panels.scope[id])?.name;
+    return name === undefined ? [...items] : items.filter((item) => repository(item) === name);
+  };
+  const scopedGroups = groups
+    .map((g) => ({ ...g, tasks: scoped("tasks", g.tasks, (t) => t.repository) }))
+    .filter((g) => g.tasks.length > 0);
   const proposed = proposedRows(proposals, repositories, tasks?.length ?? 0);
   const drop = (id: number) => setProposals((all) => all.filter((p) => p.id !== id));
   // A proposal whose repository left the registry has nowhere to start.
@@ -176,13 +219,47 @@ export function Home({
     () => cardsFrom(live ?? [], drafts, dismissed, seen.current),
     [live, drafts, dismissed],
   );
-  const visible = all.filter((card) => !aside.has(card.id));
+  const cardRepository = (card: Card) =>
+    card.kind === "proposal"
+      ? repositories.find((r) => r.id === card.proposal.repositoryId)?.name
+      : card.task.repository;
+  const visible = focusFirst(
+    all.filter((card) => !aside.has(card.id)),
+    focus,
+    cardRepository,
+  );
   // An answered card stays in place as "Sent" even after its snapshot stopped listing it.
   for (const { card, index } of sent.values()) {
     if (!visible.some((c) => c.id === card.id))
       visible.splice(Math.min(index, visible.length), 0, card);
   }
   const shown = visible.length > 0;
+  const nodes: Record<PanelId, ReactNode> = {
+    activity: lines.length > 0 && (
+      <ActivityPanel
+        key="activity"
+        lines={focusFirst(
+          scoped("activity", lines, (l) => l.repository),
+          focus,
+          (l) => l.repository,
+        )}
+        focus={focus}
+      />
+    ),
+    tasks: (scopedGroups.length > 0 || proposed.length > 0) && (
+      <TasksPanel
+        key="tasks"
+        groups={scopedGroups}
+        proposed={proposed}
+        onOpen={onOpen}
+        focus={focus}
+      />
+    ),
+  };
+  const side = (rail: "left" | "right") => railPanels(panels, rail).filter((id) => nodes[id]);
+  const left = side("left");
+  const right = side("right");
+  const dimmed = new Set(all.filter((c) => isDimmed(focus, cardRepository(c))).map((c) => c.id));
   const asideCount = all.filter((card) => aside.has(card.id)).length;
 
   useEffect(() => {
@@ -278,13 +355,19 @@ export function Home({
       <h1 className="hm-sr">Home</h1>
       <TopBar
         counts={countTasks(live ?? [])}
+        repositories={repositories}
+        perRepository={perRepository}
+        focus={focusRepo?.id ?? null}
+        elsewhere={elsewhere}
+        onFocus={changeFocus}
+        onSettings={() => onSettings()}
         onNewTask={live ? () => onNewTask() : undefined}
         onFocusChat={() => chatInput.current?.focus()}
       />
       <div className="hm-body">
-        {showRails && lines.length > 0 && (
+        {showRails && left.length > 0 && (
           <aside className="hm-rail hm-rail-left" aria-label="Left rail">
-            <ActivityPanel lines={lines} />
+            {left.map((id) => nodes[id])}
           </aside>
         )}
         <div className="hm-center">
@@ -305,7 +388,8 @@ export function Home({
               >
                 <CrewOrbit
                   tasks={tasks}
-                  labels="model"
+                  labels={labels}
+                  focus={focus}
                   coreState={coreState}
                   dim={unavailable}
                   onOpen={openCrew}
@@ -335,6 +419,7 @@ export function Home({
                   now={Date.now()}
                   asideCount={asideCount}
                   renderCard={renderCard}
+                  dimmed={dimmed}
                   onCurrent={setCurrent}
                   onView={setView}
                   onAside={(id) => setAside((ids) => add(ids, id))}
@@ -348,18 +433,30 @@ export function Home({
             <ChatBar
               tasks={live}
               repositories={repositories}
+              repositoryId={focusRepo?.id}
               turns={turns}
               onTurns={setTurns}
               inputRef={chatInput}
               onThinking={setThinking}
               onUnavailable={setUnavailable}
               onProposal={addProposal}
+              onChooseModel={() => onSettings("repositories")}
+              rev={rev}
             />
           )}
         </div>
-        {showRails && (groups.length > 0 || proposed.length > 0) && (
+        {showRails && right.length > 0 && (
           <aside className="hm-rail hm-rail-right" aria-label="Right rail">
-            <TasksPanel groups={groups} proposed={proposed} onOpen={onOpen} />
+            {right.map((id) => nodes[id])}
+            {repositories.length > 0 && (
+              <button
+                type="button"
+                className="hm-rail-link"
+                onClick={() => onSettings("repositories")}
+              >
+                Repositories · {repositories.length}
+              </button>
+            )}
           </aside>
         )}
       </div>

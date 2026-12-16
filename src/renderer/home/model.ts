@@ -357,6 +357,8 @@ export interface ActivityLine {
   at: number;
   /** Amber: the line needs the user. */
   waiting: boolean;
+  /** Repository name, for focus dimming. */
+  repository: string;
 }
 
 const offerText = {
@@ -385,6 +387,7 @@ export function activityFrom(
       text: `${CREW_NAMES[task.crew]} ${text}`,
       at: now,
       waiting,
+      repository: task.repository,
     });
   for (const task of next) {
     const old = before.get(task.id);
@@ -482,9 +485,52 @@ export function proposedRows(
   });
 }
 
-export function draftedLine(key: string, id: number, now: number): ActivityLine {
-  return { id: `${now}:draft:${id}`, key: "Xe", text: `drafted ${key}`, at: now, waiting: false };
+export function draftedLine(
+  key: string,
+  repository: string,
+  id: number,
+  now: number,
+): ActivityLine {
+  return {
+    id: `${now}:draft:${id}`,
+    key: "Xe",
+    text: `drafted ${key}`,
+    at: now,
+    waiting: false,
+    repository,
+  };
 }
+
+export interface Counts {
+  waiting: number;
+  working: number;
+  idle: number;
+}
+
+export function countTasks(tasks: readonly TaskSummary[]): Counts {
+  const counts = { waiting: 0, working: 0, idle: 0 };
+  for (const task of tasks) {
+    const group = groupOf(task);
+    counts[group === "done" ? "idle" : group] += 1;
+  }
+  return counts;
+}
+
+/** Stable partition for project focus: the focused repository's items first, the rest after. */
+export function focusFirst<T>(
+  items: readonly T[],
+  focus: string | null,
+  repositoryOf: (item: T) => string | undefined,
+): T[] {
+  if (focus === null) return [...items];
+  const mine = items.filter((item) => repositoryOf(item) === focus);
+  return [...mine, ...items.filter((item) => repositoryOf(item) !== focus)];
+}
+
+/** Opacity of anything that belongs to a repository other than the focused one. */
+export const FOCUS_DIM = 0.35;
+export const isDimmed = (focus: string | null, repository: string | undefined) =>
+  focus !== null && repository !== focus;
 
 // ---- Home turns ------------------------------------------------------------------------------
 

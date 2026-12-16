@@ -1,16 +1,27 @@
 import type { TaskSummary } from "../../shared/contracts";
 import { Avatar } from "./Avatar";
-import { briefTitle, groupOf, type ProposedRow, rowName, type TaskGroup } from "./model";
+import {
+  briefTitle,
+  FOCUS_DIM,
+  groupOf,
+  isDimmed,
+  type ProposedRow,
+  rowName,
+  type TaskGroup,
+} from "./model";
 
 export function TasksPanel({
   groups,
   proposed,
   onOpen,
+  focus = null,
 }: {
   groups: readonly TaskGroup[];
   /** Drafts Xenon proposed that nobody has started yet. */
   proposed: readonly ProposedRow[];
   onOpen: (taskId: string) => void;
+  /** Repository name kept lit; the others' rows dim. */
+  focus?: string | null;
 }) {
   const group = (g: TaskGroup) => (
     <section key={g.id} className="hm-group" aria-label={g.label}>
@@ -20,7 +31,7 @@ export function TasksPanel({
       <ul>
         {g.tasks.map((task) => (
           <li key={task.id}>
-            <TaskRow task={task} onOpen={onOpen} />
+            <TaskRow task={task} onOpen={onOpen} dim={isDimmed(focus, task.repository)} />
           </li>
         ))}
       </ul>
@@ -56,13 +67,22 @@ export function TasksPanel({
   );
 }
 
-function TaskRow({ task, onOpen }: { task: TaskSummary; onOpen: (taskId: string) => void }) {
+function TaskRow({
+  task,
+  onOpen,
+  dim,
+}: {
+  task: TaskSummary;
+  onOpen: (taskId: string) => void;
+  dim: boolean;
+}) {
   const group = groupOf(task);
   return (
     <button
       type="button"
       className={`hm-row hm-row-${group}`}
       aria-label={rowName(task)}
+      style={dim ? { opacity: FOCUS_DIM } : undefined}
       onClick={() => onOpen(task.id)}
     >
       <span className="hm-mark" aria-hidden="true" />
