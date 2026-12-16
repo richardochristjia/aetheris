@@ -714,6 +714,7 @@ test("desktop: result cards read the delivery and offer the matching action", as
     const result = page.getByRole("article").filter({ hasText: words });
     await result.waitFor();
     await result.getByRole("button", { name: action }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /merge/i }).count(), 0);
     await app.close();
   }
 });
