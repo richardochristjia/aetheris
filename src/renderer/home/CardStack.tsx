@@ -195,7 +195,11 @@ export function CardStack({
               type="button"
               className="hm-iconbtn hm-aside"
               aria-label={entry ? "Hide" : "Put aside"}
-              onClick={() => onAside(card.id)}
+              onClick={() => {
+                // Like Escape, hiding waits while a request is in flight.
+                if (entryRef.current?.querySelector("fieldset:disabled")) return;
+                onAside(card.id);
+              }}
             >
               –
             </button>
