@@ -103,6 +103,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
                 <button
                   key={tab.id}
                   type="button"
+                  className="hm-ptab"
                   id={`${replyId}-${tab.id}`}
                   {...{
                     role: "tab",

@@ -2240,7 +2240,7 @@ pre.hm-card-text {
   gap: 18px;
   border-bottom: 1px solid var(--hairline);
 }
-.hm-home .hm-plan-tabs [role="tab"] {
+.hm-plan-tabs .hm-ptab {
   height: 30px;
   margin: 0 0 -1px;
   padding: 0 2px;
@@ -2252,11 +2252,11 @@ pre.hm-card-text {
   color: var(--text-2);
   font-size: 12.5px;
 }
-.hm-home .hm-plan-tabs [role="tab"]:enabled:hover {
+.hm-plan-tabs .hm-ptab:enabled:hover {
   background: none;
   color: var(--text);
 }
-.hm-home .hm-plan-tabs [aria-selected="true"] {
+.hm-plan-tabs .hm-ptab[aria-selected="true"] {
   color: var(--text);
   border-bottom-color: var(--accent);
 }
