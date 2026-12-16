@@ -28,7 +28,6 @@ import {
   type SessionResume,
   type SessionSpec,
 } from "./manager";
-
 import { checkGlob, grepGlob, worktreeScope } from "./worktree-scope";
 
 const signIn = "Sign in to Claude Code with /login, then refresh connections.";

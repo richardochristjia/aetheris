@@ -555,44 +555,31 @@ const connection = (...options: ModelOption[]): Connection => ({
 
 test("questions prefer the exact selected worker then fall back only to eligible workers", () => {
   const proposal = { repositoryId: crypto.randomUUID(), brief: "Explain" };
-  const selection = {
-    backend: "claude",
-    provider: "offline",
-    model: "demo",
-    account: "personal",
-  } as const;
-  const pi = option("pi");
+  const selection = { backend: "claude", provider: "p", model: "m", account: "a" } as const;
+  const choose = (...models: ModelOption[]) =>
+    questionTask(
+      models.map((m) => connection(m)),
+      selection,
+      proposal,
+    );
   const selected = option("claude", selection);
-  const others = [
-    connection(option("antigravity")),
-    connection(option("claude", { roles: ["first-mate"] })),
-  ];
-  assert.throws(() => questionTask(others, selection, proposal), /Connect a Pi or Claude/);
-  assert.throws(() => questionTask([], selection, proposal), /Connect/);
+  const others = [option("antigravity"), option("claude", { roles: ["first-mate"] })];
+  assert.throws(() => choose(...others), /Connect a Pi or Claude/);
+  assert.throws(() => choose(), /Connect/);
   const workers = [
     ...others,
-    connection(pi),
-    connection(
-      option("claude"),
-      option("claude", { ...selection, provider: "other" }),
-      option("claude", { ...selection, model: "other" }),
-    ),
+    option("pi"),
+    { ...selected, account: "other" },
+    { ...selected, provider: "other" },
+    { ...selected, model: "other" },
   ];
-  assert.deepEqual(questionTask([...workers, connection(selected)], selection, proposal), {
-    ...proposal,
-    ...selection,
-    base: "HEAD",
-    readOnly: true,
-  });
-  assert.equal(questionTask(workers, selection, proposal).backend, "pi");
-  assert.equal(
-    questionStatus(summary({ crew: "ar", key: "APP-14", repository: "beta" })),
-    "Argon is reading beta (APP-14)",
-  );
-  assert.throws(
-    () => questionStatus(summary({ state: "failed", issue: "Sign in again." })),
-    /Sign in again/,
-  );
+  const expected = { ...proposal, ...selection, base: "HEAD", readOnly: true };
+  assert.deepEqual(choose(...workers, selected), expected);
+  assert.equal(choose(...workers).backend, "pi");
+  const task = summary({ crew: "ar", key: "APP-14", repository: "beta" });
+  assert.equal(questionStatus(task), "Argon is reading beta (APP-14)");
+  const failed = summary({ state: "failed", issue: "Sign in again." });
+  assert.throws(() => questionStatus(failed), /Sign in again/);
 });
 
 test("the worker is the first worker option; Forge takes the first that supports workflow", () => {
