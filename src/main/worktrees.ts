@@ -31,7 +31,10 @@ export async function verifyLocalBranch(worktree: string, name: string, base: st
 }
 
 // Working tree against the pinned base: workers edit a detached checkout, often without committing.
-export async function diffSummary(worktree: string, base: string): Promise<TaskDiff> {
+export async function diffSummary(
+  worktree: string,
+  base: string,
+): Promise<TaskDiff & { paths: string[] }> {
   const [tracked, untracked] = await Promise.all([
     git(worktree, "diff", "--numstat", "-z", "--no-renames", base, "--"),
     git(worktree, "ls-files", "-o", "--exclude-standard", "-z"),
@@ -62,7 +65,11 @@ export async function diffSummary(worktree: string, base: string): Promise<TaskD
       removed: 0,
     });
   }
-  return { files: shown, more: files.length + fresh.length - shown.length };
+  return {
+    files: shown,
+    more: files.length + fresh.length - shown.length,
+    paths: [...new Set([...files.map((file) => file.path), ...fresh])],
+  };
 }
 
 export type Preparation = Omit<NewTask, "repositoryId"> & { project: string };

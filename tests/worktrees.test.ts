@@ -177,7 +177,7 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
     backend: "pi",
     brief: "Diff",
   });
-  assert.deepEqual(await diffSummary(worktree, base), { files: [], more: 0 });
+  assert.deepEqual(await diffSummary(worktree, base), { files: [], more: 0, paths: [] });
   writeFileSync(join(worktree, "committed.txt"), "a\nb\n");
   git(worktree, "add", "committed.txt");
   git(worktree, "commit", "-qm", "Add");
@@ -191,12 +191,20 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
       { path: "notes.txt", added: 3, removed: 1 },
     ],
     more: 0,
+    paths: ["committed.txt", "image.bin", "notes.txt"],
   });
   writeFileSync(join(worktree, "fresh.txt"), "x\ny\n");
   writeFileSync(join(worktree, "fresh2.txt"), "z");
   const summary = await diffSummary(worktree, base);
   assert.equal(summary.files.length, 3);
   assert.equal(summary.more, 2);
+  assert.deepEqual(summary.paths, [
+    "committed.txt",
+    "image.bin",
+    "notes.txt",
+    "fresh.txt",
+    "fresh2.txt",
+  ]);
   const other = await prepareTask(profile, {
     ...model,
     project,
@@ -208,6 +216,7 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
   assert.deepEqual(await diffSummary(other.worktree, other.base), {
     files: [{ path: "fresh.txt", added: 2, removed: 0 }],
     more: 0,
+    paths: ["fresh.txt"],
   });
 });
 
@@ -236,6 +245,7 @@ test("the diff summary never follows untracked symlinks or reads special and ove
         { path: "pipe", added: 0, removed: 0 },
       ],
       more: 0,
+      paths: ["large.txt", "pipe"],
     });
   } finally {
     clearTimeout(timer);

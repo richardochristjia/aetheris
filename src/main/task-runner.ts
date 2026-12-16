@@ -34,6 +34,7 @@ import {
   type SessionSpec,
 } from "./session/manager";
 import { evidenceBaseline } from "./evidence";
+import { overlapsFor } from "./overlap";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, TaskStore } from "./storage";
 import {
@@ -85,6 +86,9 @@ export class TaskRunner {
   private closing = false;
   // Git is too slow for list(), which runs on every streamed event.
   private readonly diffs = new Map<string, TaskDiff>();
+  private readonly paths = new Map<string, readonly string[]>();
+  private readonly refreshing = new Set<string>();
+  private tick: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly profile: string,
@@ -155,6 +159,7 @@ export class TaskRunner {
         });
         this.retiring.set(taskId, cleanup);
       }
+      this.syncTick();
       if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
@@ -164,13 +169,32 @@ export class TaskRunner {
 
   private async refreshDiff(taskId: string) {
     const task = this.store.get(taskId);
-    if (!task) return;
+    if (!task || this.refreshing.has(taskId)) return;
+    this.refreshing.add(taskId);
     try {
-      this.diffs.set(taskId, await diffSummary(task.worktree, task.base));
+      const { paths, ...diff } = await diffSummary(task.worktree, task.base);
+      this.diffs.set(taskId, diff);
+      this.paths.set(taskId, paths);
     } catch {
       return;
+    } finally {
+      this.refreshing.delete(taskId);
     }
     if (!this.closing) this.changed();
+  }
+
+  // A Forge run is often one long turn, so overlaps can't wait for its end.
+  private syncTick() {
+    const editing = () => this.store.list().filter((t) => !t.readOnly && isRunning(t.state));
+    if (!this.closing && editing().length) {
+      this.tick ??= setInterval(() => {
+        for (const task of editing()) void this.refreshDiff(task.id);
+      }, 60000);
+      this.tick.unref?.();
+    } else {
+      clearInterval(this.tick);
+      this.tick = undefined;
+    }
   }
 
   briefingModels() {
@@ -222,7 +246,17 @@ export class TaskRunner {
   }
 
   list(): TaskSummary[] {
-    return this.store.list().map((task) => {
+    const rows = this.store.list();
+    const overlaps = overlapsFor(
+      rows.flatMap((task) => {
+        const project = this.paths.has(task.id) ? this.store.get(task.id)?.project : undefined;
+        return project ? [{ ...task, project }] : [];
+      }),
+      this.paths,
+    );
+    return rows.map((task) => {
+      const shared = overlaps.get(task.id);
+      if (shared) task.overlaps = shared;
       const issue = this.issues.get(task.id);
       if (issue) task.issue = issue;
       const diff = this.diffs.get(task.id);
@@ -456,6 +490,7 @@ export class TaskRunner {
 
   async shutdown() {
     this.closing = true;
+    this.syncTick();
     this.cancelQuestions.abort();
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));

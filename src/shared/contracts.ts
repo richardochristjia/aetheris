@@ -145,6 +145,12 @@ export interface TaskDiff {
   more: number;
 }
 
+export interface TaskOverlap {
+  key: string;
+  files: string[];
+  more: number;
+}
+
 export interface TaskSummary {
   readOnly: boolean;
   projectName: string;
@@ -155,6 +161,7 @@ export interface TaskSummary {
   workflow?: WorkflowView;
   conversation?: ConversationView;
   diff?: TaskDiff;
+  overlaps?: TaskOverlap[];
   recovery?: "try-resume" | "missing-reference";
   mode: z.infer<typeof taskMode>;
   id: string;

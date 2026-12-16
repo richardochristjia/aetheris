@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { git, gitFixture } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
 import { SessionError, type SessionContext } from "../src/main/session/manager";
+import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
 import { TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
 
@@ -430,5 +431,80 @@ test("a change summary appears once a turn ends and is absent before", async (t)
     files: [{ path: "added.txt", added: 2, removed: 0 }],
     more: 0,
   });
+  await runner.shutdown();
+});
+
+const candidate = (id: string, over: Partial<OverlapCandidate> = {}): OverlapCandidate => ({
+  id,
+  key: id.toUpperCase(),
+  project: "/repo",
+  readOnly: false,
+  state: "active",
+  ...over,
+});
+
+test("overlaps need one running editing task and a shared file in the same repository", () => {
+  const paths = new Map([
+    ["a", ["x.ts", "y.ts"]],
+    ["b", ["y.ts"]],
+    ["c", ["y.ts"]],
+  ]);
+  const flagged = (a: OverlapCandidate, b: OverlapCandidate) =>
+    [...overlapsFor([a, b], paths).keys()].sort();
+  const run = candidate("a");
+  assert.deepEqual(flagged(run, candidate("b")), ["a", "b"]);
+  assert.deepEqual(flagged(run, candidate("b", { state: "completed" })), ["a", "b"]);
+  assert.deepEqual(flagged(run, candidate("b", { project: "/other" })), []);
+  assert.deepEqual(flagged(run, candidate("b", { readOnly: true })), []);
+  for (const state of ["failed", "stopped", "interrupted"] as const)
+    assert.deepEqual(flagged(run, candidate("b", { state })), []);
+  assert.deepEqual(
+    flagged(candidate("a", { state: "completed" }), candidate("b", { state: "completed" })),
+    [],
+  );
+  const both = overlapsFor([run, candidate("b"), candidate("c")], paths);
+  assert.deepEqual(both.get("a"), [
+    { key: "B", files: ["y.ts"], more: 0 },
+    { key: "C", files: ["y.ts"], more: 0 },
+  ]);
+});
+
+test("overlaps list three shared files and count the rest", () => {
+  const many = ["1", "2", "3", "4", "5"].map((n) => `f${n}.ts`);
+  const result = overlapsFor(
+    [candidate("a"), candidate("b")],
+    new Map([
+      ["a", many],
+      ["b", many],
+    ]),
+  );
+  assert.deepEqual(result.get("a"), [{ key: "B", files: ["f1.ts", "f2.ts", "f3.ts"], more: 2 }]);
+});
+
+test("a file created in two worktrees mid-turn is flagged by the 60 s tick, and shutdown clears it", async (t) => {
+  const { project, profile } = gitFixture(t);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("pi", async (spec) => {
+      assert.ok(spec.worktree);
+      writeFileSync(join(spec.worktree, "shared.txt"), "same\n");
+      await gate;
+    }),
+  ]);
+  mock.timers.enable({ apis: ["setInterval"] });
+  t.after(() => mock.timers.reset());
+  await runner.discover();
+  await runner.start({ project, base: "main", ...selection, brief: "One" });
+  await runner.start({ project, base: "main", ...selection, brief: "Two" });
+  assert.equal(runner.list()[0].overlaps, undefined);
+  for (let i = 0; i < 100 && !runner.list()[0].overlaps; i++) {
+    mock.timers.tick(60000);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const [first, second] = runner.list();
+  assert.deepEqual(first.overlaps, [{ key: second.key, files: ["shared.txt"], more: 0 }]);
+  assert.deepEqual(second.overlaps, [{ key: first.key, files: ["shared.txt"], more: 0 }]);
+  release();
   await runner.shutdown();
 });
