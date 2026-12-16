@@ -3,20 +3,23 @@ import type { Repository, SessionBackend } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 
 import { FormIcon } from "./FormIcon";
+import type { NewTaskDraft } from "./home/model";
 import { workerName as names } from "./TaskDetail";
 import { errorText } from "./task-labels";
 
-/** Work Xenon proposed, carried here by More options. */
-export interface NewTaskDraft {
-  repositoryId: string;
-  brief: string;
-  mode: "ordinary" | "forge";
-}
-
-export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDraft }) {
+export function NewTaskForm({
+  close,
+  draft,
+  onChange,
+}: {
+  close(): void;
+  draft?: NewTaskDraft;
+  /** Reports the draft as it changes, so a hidden entry keeps it. */
+  onChange?(draft: NewTaskDraft): void;
+}) {
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [project, setProject] = useState(draft?.repositoryId);
-  const [base, setBase] = useState("HEAD");
+  const [base, setBase] = useState(draft?.base ?? "HEAD");
   const [brief, setBrief] = useState(draft?.brief ?? "");
   // Forge from the draft applies once, to the first load that offers a workflow.
   const draftForge = useRef(draft?.mode === "forge");
@@ -30,6 +33,12 @@ export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDr
   const connection = connections.find((c) => c.backend === backend);
   const options = connection?.options ?? [];
   const selectedModel = options[index];
+
+  const report = useRef(onChange);
+  report.current = onChange;
+  useEffect(() => {
+    report.current?.({ repositoryId: project, brief, mode: forge ? "forge" : "ordinary", base });
+  }, [project, brief, forge, base]);
 
   const refresh = useCallback(async () => {
     setError(undefined);
@@ -113,145 +122,122 @@ export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDr
   return (
     <form className="new-task fx" aria-label="New task" onSubmit={start}>
       <fieldset disabled={busy}>
-        <header className="sheet-header">
-          <h2>
-            <FormIcon name="task" />
-            New task
-          </h2>
-          <button type="button" className="quiet" aria-label="Close" onClick={close}>
-            esc <FormIcon name="close" />
-          </button>
-        </header>
-        <div className="task-setup">
-          <section>
-            <div className="section-heading">
-              <h3>Workspace</h3>
-              <button type="button" className="quiet" onClick={pick}>
-                <FormIcon name="plus" />
-                Register…
-              </button>
-            </div>
+        <h2>New task</h2>
+        <div className="fields">
+          <label>
+            Repository
+            <select
+              required
+              value={project ?? ""}
+              onChange={(event) => setProject(event.target.value || undefined)}
+            >
+              <option value="">Choose repository</option>
+              {repositories.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Base branch, tag or commit
+            <input
+              required
+              maxLength={512}
+              value={base}
+              onChange={(event) => setBase(event.target.value)}
+            />
+          </label>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm register" onClick={pick}>
+          <FormIcon name="plus" />
+          Register…
+        </button>
+        <label className="brief">
+          Brief
+          <textarea
+            required
+            rows={5}
+            placeholder="What should the worker do?"
+            maxLength={8000}
+            value={brief}
+            onChange={(event) => setBrief(event.target.value)}
+          />
+        </label>
+        {backend && !loading && (
+          <>
             <div className="fields">
               <label>
-                Repository
+                Worker
                 <select
-                  required
-                  value={project ?? ""}
-                  onChange={(event) => setProject(event.target.value || undefined)}
+                  value={backend}
+                  onChange={(event) => {
+                    setBackend(event.target.value as SessionBackend);
+                    setForge(false);
+                    setIndex(0);
+                  }}
                 >
-                  <option value="">Choose repository</option>
-                  {repositories.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
+                  {connections
+                    .filter((c) => c.options.length)
+                    .map((c) => (
+                      <option key={c.backend} value={c.backend}>
+                        {names[c.backend]}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Account and model
+                <select
+                  value={index}
+                  onChange={(event) => {
+                    setIndex(Number(event.target.value));
+                    setForge(false);
+                  }}
+                >
+                  {options.map((o, i) => (
+                    <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
+                      {o.label}
                     </option>
                   ))}
                 </select>
               </label>
-              <label>
-                Base branch, tag or commit
-                <input
-                  required
-                  maxLength={512}
-                  value={base}
-                  onChange={(event) => setBase(event.target.value)}
-                />
-              </label>
             </div>
-            <label className="brief">
-              Brief
-              <textarea
-                required
-                rows={3}
-                placeholder="What should the worker do?"
-                maxLength={8000}
-                value={brief}
-                onChange={(event) => setBrief(event.target.value)}
-              />
-            </label>
-          </section>
-          <aside>
-            <div className="section-heading">
-              <h3>Run settings</h3>
-              <button type="button" className="quiet" onClick={refresh} disabled={loading}>
-                <FormIcon name="refresh" />
-                Refresh connections
-              </button>
-            </div>
-            {backend && !loading && (
-              <>
-                <label>
-                  Worker
-                  <select
-                    value={backend}
-                    onChange={(event) => {
-                      setBackend(event.target.value as SessionBackend);
-                      setForge(false);
-                      setIndex(0);
-                    }}
-                  >
-                    {connections
-                      .filter((c) => c.options.length)
-                      .map((c) => (
-                        <option key={c.backend} value={c.backend}>
-                          {names[c.backend]}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label>
-                  Account and model
-                  <select
-                    value={index}
-                    onChange={(event) => {
-                      setIndex(Number(event.target.value));
-                      setForge(false);
-                    }}
-                  >
-                    {options.map((o, i) => (
-                      <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {selectedModel?.workflow ? (
-                  <fieldset className="workflow">
-                    <legend>Workflow</legend>
-                    {[
-                      { name: "Ordinary", hint: "Start work right away", plan: false },
-                      { name: "Forge", hint: "Review a plan before coding", plan: true },
-                    ].map(({ name, hint, plan }) => (
-                      <label key={name}>
-                        <input
-                          type="radio"
-                          name="workflow"
-                          checked={forge === plan}
-                          onChange={() => setForge(plan)}
-                        />
-                        <span>
-                          {name}
-                          <small>{hint}</small>
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
-                ) : (
-                  <p className="muted">
-                    {connection?.workflowIssue ?? "This worker supports ordinary sessions only."}
-                  </p>
-                )}
-              </>
+            {selectedModel?.workflow ? (
+              <fieldset className="workflow">
+                <legend>Workflow</legend>
+                <div className="seg">
+                  {[
+                    { name: "Ordinary", hint: "Start work right away", plan: false },
+                    { name: "Forge", hint: "Review a plan before coding", plan: true },
+                  ].map(({ name, hint, plan }) => (
+                    <label key={name} title={hint}>
+                      <input
+                        type="radio"
+                        name="workflow"
+                        checked={forge === plan}
+                        onChange={() => setForge(plan)}
+                      />
+                      {name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : (
+              <p className="muted">
+                {connection?.workflowIssue ?? "This worker supports ordinary sessions only."}
+              </p>
             )}
-            {connections.map(
-              (c) =>
-                c.issue && (
-                  <p className="muted" key={c.backend}>
-                    {names[c.backend]} · {c.issue}
-                  </p>
-                ),
-            )}
-          </aside>
-        </div>
+          </>
+        )}
+        {connections.map(
+          (c) =>
+            c.issue && (
+              <p className="muted" key={c.backend}>
+                {names[c.backend]} · {c.issue}
+              </p>
+            ),
+        )}
         {error && (
           <p className="task-error" role="alert">
             {error}
@@ -268,11 +254,14 @@ export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDr
                   : `Start ${forge ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
           </p>
           <div className="actions">
-            <button type="button" onClick={close}>
-              Cancel
+            <button type="button" className="btn btn-ghost" onClick={refresh} disabled={loading}>
+              Refresh connections
+            </button>
+            <button type="button" className="btn btn-well" onClick={close}>
+              Discard
             </button>
             <button
-              className="primary"
+              className="btn btn-primary"
               type="submit"
               disabled={loading || !selectedModel || !project || !base.trim() || !brief.trim()}
             >

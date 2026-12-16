@@ -59,7 +59,12 @@ export function FirstMate({ task }: { task: TaskSummary }) {
           <fieldset>
             <div className="section-heading">
               <h3>First Mate</h3>
-              <button type="button" className="quiet" onClick={refresh} disabled={pending}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={refresh}
+                disabled={pending}
+              >
                 <FormIcon name="refresh" />
                 Refresh connections
               </button>
@@ -103,7 +108,11 @@ export function FirstMate({ task }: { task: TaskSummary }) {
               your question. Usage may incur charges. First Mate can’t run tools or approve work.
             </p>
             <div className="actions">
-              <button type="submit" className="primary" disabled={pending || !question.trim()}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={pending || !question.trim()}
+              >
                 Ask First Mate
               </button>
             </div>
@@ -114,7 +123,7 @@ export function FirstMate({ task }: { task: TaskSummary }) {
           <p role="status">
             Connect Pi or Claude to ask a question. You can still inspect this task.
           </p>
-          <button type="button" onClick={refresh}>
+          <button type="button" className="btn btn-well" onClick={refresh}>
             Refresh connections
           </button>
         </>

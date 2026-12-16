@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useState } from "react";
 import type { Repository } from "../../shared/contracts";
-import type { NewTaskDraft } from "../NewTaskForm";
+import type { NewTaskDraft } from "./model";
 import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { briefTitle, CREW_NAMES, chooseWorker, nextCrew, nextKey, type Proposal } from "./model";

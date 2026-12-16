@@ -40,7 +40,7 @@ export function Session({ task }: { task: TaskSummary }) {
             </p>
             <button
               type="button"
-              className="primary"
+              className="btn btn-primary"
               disabled={busy}
               onClick={() =>
                 send(() => window.aetheris.resume({ taskId: task.id, generation: task.generation }))
@@ -59,7 +59,7 @@ export function Session({ task }: { task: TaskSummary }) {
       {review && (
         <button
           type="button"
-          className="primary"
+          className="btn btn-primary"
           disabled={busy}
           onClick={() => send(() => window.aetheris.openReview({ session, review }))}
         >
@@ -112,6 +112,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
           <div className="actions">
             <button
               type="button"
+              className="btn btn-well"
               disabled={busy}
               onClick={() => respond({ id, revision, kind: "permission", allow: false })}
             >
@@ -119,6 +120,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
             </button>
             <button
               type="button"
+              className="btn btn-well"
               disabled={busy}
               onClick={() => respond({ id, revision, kind: "permission", allow: true })}
             >
@@ -133,6 +135,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
           <div className="actions">
             <button
               type="button"
+              className="btn btn-well"
               disabled={busy}
               onClick={() => respond({ id, revision, kind: "plan", approve: false })}
             >
@@ -140,7 +143,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
             </button>
             <button
               type="button"
-              className="primary"
+              className="btn btn-amber"
               disabled={busy}
               onClick={() => respond({ id, revision, kind: "plan", approve: true })}
             >
@@ -159,7 +162,13 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
           {offer.choices?.length ? (
             <div className="actions">
               {offer.choices.map((choice) => (
-                <button type="button" key={choice} disabled={busy} onClick={() => setText(choice)}>
+                <button
+                  type="button"
+                  className="btn btn-well"
+                  key={choice}
+                  disabled={busy}
+                  onClick={() => setText(choice)}
+                >
                   {choice}
                 </button>
               ))}
@@ -177,7 +186,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
             />
           </label>
           <div className="actions">
-            <button type="submit" className="primary" disabled={busy || !text.trim()}>
+            <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
               {offer.text ? "Send answer" : "Send reply"}
             </button>
           </div>
@@ -224,6 +233,7 @@ function Controls({
             {interventions.map((action) => (
               <button
                 type="button"
+                className="btn btn-well"
                 key={action}
                 disabled={busy || !text.trim()}
                 onClick={() => intervene(action)}
@@ -239,13 +249,18 @@ function Controls({
         <>
           <p>Stop this task? Its worktree and changes will be kept.</p>
           <div className="actions">
-            <button type="button" disabled={busy} onClick={() => setConfirm(false)}>
+            <button
+              type="button"
+              className="btn btn-well"
+              disabled={busy}
+              onClick={() => setConfirm(false)}
+            >
               Keep running
             </button>
             <button
               type="button"
               disabled={busy}
-              className="danger"
+              className="btn btn-danger"
               onClick={() => send(() => window.aetheris.control({ session, action: "stop" }))}
             >
               Confirm stop
@@ -253,7 +268,12 @@ function Controls({
           </div>
         </>
       ) : (
-        <button type="button" disabled={busy} className="danger" onClick={() => setConfirm(true)}>
+        <button
+          type="button"
+          disabled={busy}
+          className="btn btn-danger"
+          onClick={() => setConfirm(true)}
+        >
           Stop task
         </button>
       )}

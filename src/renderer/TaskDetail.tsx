@@ -19,22 +19,20 @@ const deliveryMode = {
 };
 
 const views = ["Workflow", "Graph", "Session", "First Mate"] as const;
-export function TaskDetail({ task, close }: { task: TaskSummary; close(): void }) {
+export function TaskDetail({ task }: { task: TaskSummary }) {
   const [view, setView] = useState<(typeof views)[number]>(
     attention(task) || task.mode === "ordinary" ? "Session" : "Workflow",
   );
   return (
-    <>
-      <header className="detail-header">
-        <div>
-          <span className="metadata">
-            {task.projectName} · {workerName[task.backend]} · {stateLabel[task.state]}
+    <section className="record fx" aria-label="Task details">
+      <header className="record-head">
+        <span className="metadata record-meta">
+          <span className={attention(task) ? "pill pill-attn" : "pill"}>
+            {stateLabel[task.state]}
           </span>
-          <h2>{task.brief}</h2>
-        </div>
-        <button type="button" onClick={close}>
-          Done
-        </button>
+          {task.key} · {task.projectName} · {workerName[task.backend]}
+        </span>
+        <h2>{task.brief.split("\n", 1)[0]}</h2>
       </header>
       <fieldset aria-label="Task views" className="switcher">
         {views.map((name) => (
@@ -47,25 +45,27 @@ export function TaskDetail({ task, close }: { task: TaskSummary; close(): void }
             {name}
           </button>
         ))}
+        {view !== "Session" && attention(task) && (
+          <button type="button" className="attention" onClick={() => setView("Session")}>
+            {attention(task)}
+          </button>
+        )}
       </fieldset>
-      {task.workflow?.saved && (
-        <p className="muted">
-          Saved progress from the previous session. Checkpoints and delivery have not been
-          rechecked.
-        </p>
-      )}
-      {task.issue && <p role="alert">{task.issue}</p>}
-      {task.workflow?.issue && <p role="status">{task.workflow.issue}</p>}
-      {view !== "Session" && attention(task) && (
-        <button type="button" className="primary" onClick={() => setView("Session")}>
-          {attention(task)}
-        </button>
-      )}
-      {view === "Workflow" && <Workflow task={task} />}
-      {view === "Graph" && <Graph task={task} />}
-      {view === "First Mate" && <FirstMate key={task.generation} task={task} />}
-      {view === "Session" && <Session key={task.generation} task={task} />}
-    </>
+      <div className="detail-body">
+        {task.workflow?.saved && (
+          <p className="muted">
+            Saved progress from the previous session. Checkpoints and delivery have not been
+            rechecked.
+          </p>
+        )}
+        {task.issue && <p role="alert">{task.issue}</p>}
+        {task.workflow?.issue && <p role="status">{task.workflow.issue}</p>}
+        {view === "Workflow" && <Workflow task={task} />}
+        {view === "Graph" && <Graph task={task} />}
+        {view === "First Mate" && <FirstMate key={task.generation} task={task} />}
+        {view === "Session" && <Session key={task.generation} task={task} />}
+      </div>
+    </section>
   );
 }
 
@@ -122,7 +122,8 @@ function Graph({ task }: { task: TaskSummary }) {
               </strong>{" "}
               · {h.state}
               <span className="metadata">
-                From {h.parentId ? parentName(helpers, h.parentId) : workerName[task.backend]}
+                {task.key} · From{" "}
+                {h.parentId ? parentName(helpers, h.parentId) : workerName[task.backend]}
               </span>
             </li>
           ))}

@@ -138,23 +138,28 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     await page.getByRole("button", { name: "New task" }).click();
     await page.getByRole("button", { name: "Register…" }).click();
     await page
-      .getByRole("dialog")
+      .getByRole("form", { name: "New task" })
       .locator("option:checked", { hasText: "Sample project" })
       .waitFor({ state: "attached" });
     await page.getByLabel("Base branch, tag or commit").fill(base);
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
-    const workflow = page.getByRole("combobox", { name: "Workflow", exact: true });
+    const workflow = page.getByRole("group", { name: "Workflow", exact: true });
     if (backend === "claude") {
-      assert.equal(await workflow.inputValue(), "ordinary");
-      await workflow.selectOption("forge");
+      assert.ok(await workflow.getByRole("radio", { name: /Ordinary/ }).isChecked());
+      await workflow.getByRole("radio", { name: /Forge/ }).check();
       await page.getByText(/Start Forge with/).waitFor();
       assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
     } else assert.equal(await workflow.count(), 0);
     await page.getByRole("button", { name: "Start task" }).click();
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
     await page.getByText(brief, { exact: false }).waitFor();
   }
+  // The waiting worker publishes its Git diff asynchronously. Capture the full
+  // snapshot before checking that First Mate leaves both tasks unchanged.
+  await page.waitForFunction(async () =>
+    (await window.aetheris.listTasks()).some((task) => task.brief === "Update notes" && task.diff),
+  );
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
   for (const task of tasks) assert.match(task.key, /^[A-Z][A-Z0-9]{2}-\d+$/);
   assert.match(await page.locator("main").innerText(), new RegExp(tasks[0].key));
@@ -191,7 +196,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
     );
     assert.deepEqual(await page.evaluate(() => window.aetheris.listTasks()), tasks);
   }
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
   await page.close();
   const opened = app.waitForEvent("window", { timeout: 5000 });
   // A second launch must reopen the owner's window without starting a second worker.
@@ -249,7 +254,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     await page.getByLabel("Brief").fill(brief);
     await page.getByLabel("Worker").selectOption(backend);
     await button("Start task").click();
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
   }
   await button(/Check session/).waitFor();
   assert.doesNotMatch(await page.locator("main").innerText(), /paused here|Reviewing the fixture/);
@@ -295,7 +300,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   await button("Stop task").click();
   await button("Confirm stop").click();
   await page.getByText("Live session text is unavailable.").waitFor();
-  await button(/^Done$/).click();
+  await button(/^Hide$/).click();
   await button(/Check the repository.*Stopped/).waitFor();
   await assert.rejects(
     page.evaluate((session) => window.aetheris.control({ session, action: "stop" }), session),
@@ -331,11 +336,14 @@ async function approveNotes(t: TestContext, project: string, profile: string) {
   await button("Register…").click();
   await page.getByLabel("Brief").fill("Prepare changes");
   await page.getByLabel("Worker").selectOption("claude");
-  await page.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("forge");
+  await page
+    .getByRole("group", { name: "Workflow", exact: true })
+    .getByRole("radio", { name: /Forge/ })
+    .check();
   await button("Start task").click();
   await button(/Answer question/).click();
-  // Home's cards carry the same words as TaskDetail's controls: act inside the dialog.
-  const detail = page.getByRole("dialog", { name: "Task details" });
+  // Home's cards carry the same words as TaskDetail's controls: act inside the record.
+  const detail = page.getByRole("region", { name: "Task details" });
   await detail.getByLabel("Your answer").fill("Keep the dates");
   await detail.getByRole("button", { name: "Send answer" }).click();
   await detail.getByRole("button", { name: "Approve plan" }).click();
@@ -365,7 +373,7 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   );
   assert.equal(git(project, "show", `notes-${saved.id}:notes.txt`), "Updated notes");
   assert.equal(git(project, "status", "--porcelain"), before);
-  await button(/^Done$/).click();
+  await button(/^Hide$/).click();
   await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").waitFor();
 });
 
@@ -373,7 +381,7 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   const { profile, project } = gitFixture(t);
   const { app, page } = await approveNotes(t, project, profile);
   await page
-    .getByRole("dialog", { name: "Task details" })
+    .getByRole("region", { name: "Task details" })
     .getByRole("button", { name: "Deny" })
     .click();
   await page.getByText(/fixture could not edit/).waitFor();
@@ -404,7 +412,7 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   await restarted.page.getByLabel("Reply to worker").fill("What is left?");
   await restarted.button("Send reply").click();
   await restarted.page
-    .getByRole("dialog", { name: "Task details" })
+    .getByRole("region", { name: "Task details" })
     .getByText("New reply received: What is left?")
     .waitFor();
   assert.equal(git(project, "worktree", "list").split("\n").length, 2);
@@ -783,7 +791,10 @@ test("desktop: focus, labels Off and panel order survive an app restart", async 
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("button", { name: "Task key", exact: true }).click();
+  assert.match(await settings.locator(".st-preview").innerText(), /PAY-3/);
   await settings.getByRole("button", { name: "Off", exact: true }).click();
+  assert.equal(await settings.locator(".st-preview").innerText(), "Xe");
   await settings.getByRole("button", { name: "Panels" }).click();
   await settings.getByRole("button", { name: "Move Tasks to the left rail" }).click();
   await settings.getByRole("button", { name: "Back" }).click();
@@ -816,10 +827,13 @@ async function startFrom(
   await page.getByLabel("Brief").fill(brief);
   await page.getByLabel("Worker").selectOption(backend);
   if (workflow) {
-    await page.getByRole("combobox", { name: "Workflow", exact: true }).selectOption(workflow);
+    await page
+      .getByRole("group", { name: "Workflow", exact: true })
+      .getByRole("radio", { name: workflow === "forge" ? /Forge/ : /Ordinary/ })
+      .check();
   }
   await button("Start task").click();
-  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
 }
 
 const reply = (page: Page) => page.getByRole("article").getByLabel(/^Reply to /);
