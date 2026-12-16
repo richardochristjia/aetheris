@@ -70,3 +70,6 @@ Entries are added or amended **only with human approval**.
 - (delivery) Claude and Pi editing workers are told to merge the branch they target and rerun tests before they push or open a pull request.
 - (home) Agent questions and plans show on Home's cards, not on Lavish pages.
 - (sessions) Claude and Pi editing workers are told to ask questions and present plans through Aetheris, keeping Lavish for visual mocks.
+- (home) A new waiting or finished card reopens a closed card stack and comes to the front unless the user is typing inside the stack.
+- (home) Home's chat bar and stage stay centred whichever rails show.
+- (settings) The card stack size persists to the task store.
