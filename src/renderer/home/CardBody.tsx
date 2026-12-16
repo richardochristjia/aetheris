@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { errorText } from "../task-labels";
@@ -24,6 +24,7 @@ export interface CardApi {
 const PR_MODES = ["pr", "draft-pr"];
 
 export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
+  const replyId = useId();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -59,6 +60,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
 
   const field = (placeholder?: string, onEnter?: () => void) => (
     <input
+      id={replyId}
       aria-label={`Reply to ${name}`}
       placeholder={placeholder}
       maxLength={card.kind === "permission" ? 2000 : 8000}
@@ -179,6 +181,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
         <>
           {card.task.readOnly && conversation?.text && <AnswerMarkdown text={conversation.text} />}
           <form className="hm-card-reply" onSubmit={sendReply}>
+            {card.task.readOnly && <label htmlFor={replyId}>Reply</label>}
             {field()}
             {send}
           </form>
