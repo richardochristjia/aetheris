@@ -160,6 +160,20 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
           }}
         >
           {offer.text && <div className="message">{offer.text}</div>}
+          {offer.options?.some((o) => o.description) && (
+            <ul className="muted">
+              {offer.options.map(
+                (o, i) =>
+                  o.description && (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
+                    <li key={i}>
+                      {o.label} — {o.description}
+                    </li>
+                  ),
+              )}
+            </ul>
+          )}
+          {offer.multiSelect && <p className="muted">Separate multiple answers with commas.</p>}
           {offer.options?.length ? (
             <div className="actions">
               {offer.options.map(({ label: choice }) => (
