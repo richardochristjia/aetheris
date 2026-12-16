@@ -795,7 +795,7 @@ test("desktop: focus, labels Off and panel order survive an app restart", async 
   assert.match(await settings.locator(".st-preview").innerText(), /PAY-3/);
   await settings.getByRole("button", { name: "Off", exact: true }).click();
   assert.equal(await settings.locator(".st-preview").innerText(), "Xe");
-  await settings.getByRole("button", { name: "Panels" }).click();
+  await settings.getByRole("tab", { name: "Panels" }).click();
   await settings.getByRole("button", { name: "Move Tasks to the left rail" }).click();
   await settings.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: /^All projects:/ }).click();
@@ -810,7 +810,7 @@ test("desktop: focus, labels Off and panel order survive an app restart", async 
   await left.getByRole("region", { name: "Tasks" }).waitFor();
   assert.equal(await again.locator(".hm-crew-lbl").count(), 0);
   await again.getByRole("button", { name: "Settings", exact: true }).click();
-  await again.getByRole("button", { name: "Panels" }).click();
+  await again.getByRole("tab", { name: "Panels" }).click();
   await again.getByRole("button", { name: "Move Tasks to the right rail" }).waitFor();
 });
 

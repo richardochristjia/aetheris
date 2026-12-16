@@ -80,7 +80,11 @@ export function App() {
 
   return (
     <>
-      <div inert={settings !== undefined} aria-hidden={settings !== undefined || undefined}>
+      <div
+        className={settings ? "under-settings" : undefined}
+        inert={settings !== undefined}
+        aria-hidden={settings !== undefined || undefined}
+      >
         <Home
           tasks={tasks}
           failed={failed}
