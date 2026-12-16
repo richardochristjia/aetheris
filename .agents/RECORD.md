@@ -66,3 +66,5 @@ Entries are added or amended **only with human approval**.
 - (home) A task's record opens as an entry on Home's card stack, and hiding it shows the entry behind.
 - (settings) Settings stands in front of Home with the card stack hidden.
 - (design) Form fields share one glass-well style, and every dropdown uses the customizable select's glass menu.
+- (tasks) Aetheris flags two editing tasks in the same repository that change the same file while at least one of them is running.
+- (delivery) Claude and Pi editing workers are told to merge the branch they target and rerun tests before they push or open a pull request.
