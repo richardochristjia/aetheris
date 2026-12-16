@@ -639,6 +639,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
     ),
   );
   const draft = reply(page);
+  await article.getByText("Reply", { exact: true }).waitFor();
   await draft.fill("**Keep** this draft");
   const node = await draft.elementHandle();
   await viewer.evaluate((el) => {
