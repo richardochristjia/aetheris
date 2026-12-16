@@ -19,6 +19,7 @@ import {
   SessionError,
   type SessionResume,
   type SessionSpec,
+  PI_WORKER_CARD_RULE,
   WORKER_DELIVERY_RULE,
 } from "./manager";
 import { piReadTools } from "./pi-read-tools";
@@ -104,7 +105,7 @@ async function resources(spec: SessionSpec): Promise<ResourceLoader> {
         : undefined,
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () =>
-      spec.role === "worker" && !spec.readOnly ? [WORKER_DELIVERY_RULE] : [],
+      spec.role === "worker" && !spec.readOnly ? [WORKER_DELIVERY_RULE, PI_WORKER_CARD_RULE] : [],
     getAppendSystemPromptSources: () => [],
     extendResources() {},
     async reload() {},

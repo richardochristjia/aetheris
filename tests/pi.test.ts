@@ -24,6 +24,7 @@ import {
   SessionManager,
   type SessionResume,
   type SessionSpec,
+  PI_WORKER_CARD_RULE,
   WORKER_DELIVERY_RULE,
 } from "../src/main/session/manager";
 import { PiAdapter } from "../src/main/session/pi";
@@ -386,7 +387,7 @@ test("First Mate classifies Pi failures without displaying provider details", as
   }
 });
 
-test("Pi gives the delivery rule to editing workers only", async (t) => {
+test("Pi gives the delivery and card rules to editing workers only", async (t) => {
   const { manager, client, spec } = await fixture(t);
   const sent = async (open: Parameters<typeof manager.open>[0]) => {
     let input = "";
@@ -399,12 +400,14 @@ test("Pi gives the delivery rule to editing workers only", async (t) => {
     const key = await manager.open(open);
     await manager.prompt(key, "go");
     await manager.close(key);
-    return input.includes(JSON.stringify(WORKER_DELIVERY_RULE).slice(1, -1));
+    return [WORKER_DELIVERY_RULE, PI_WORKER_CARD_RULE].map((rule) =>
+      input.includes(JSON.stringify(rule).slice(1, -1)),
+    );
   };
-  assert.equal(await sent(spec), true);
-  assert.equal(await sent({ ...spec, taskId: "ro", readOnly: true }), false);
-  assert.equal(
+  assert.deepEqual(await sent(spec), [true, true]);
+  assert.deepEqual(await sent({ ...spec, taskId: "ro", readOnly: true }), [false, false]);
+  assert.deepEqual(
     await sent({ role: "first-mate", taskId: "mate", generation: 1, selection: spec.selection }),
-    false,
+    [false, false],
   );
 });

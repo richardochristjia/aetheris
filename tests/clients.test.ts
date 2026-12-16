@@ -23,6 +23,7 @@ import {
   SessionError,
   SessionManager,
   type SessionResume,
+  WORKER_CARD_RULE,
   WORKER_DELIVERY_RULE,
 } from "../src/main/session/manager";
 import { resolveCommands, workflowResources } from "../src/main/skills";
@@ -501,7 +502,7 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   assert.deepEqual(options?.systemPrompt, {
     type: "preset",
     preset: "claude_code",
-    append: WORKER_DELIVERY_RULE,
+    append: `${WORKER_DELIVERY_RULE}\n\n${WORKER_CARD_RULE}`,
   });
   await manager.prompt(key, "question");
   assert.deepEqual(f.decisions, ["allow"]);
