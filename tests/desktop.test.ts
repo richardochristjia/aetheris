@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -526,11 +526,81 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await app.close();
 });
 
+const homeSizes = [
+  { width: 1440, height: 900 },
+  { width: 1100, height: 760 },
+  { width: 900, height: 450 },
+];
+
+async function checkComposer(page: Page) {
+  const column = await page.locator(".hm-center").boundingBox();
+  const pill = await page.locator(".hm-pill").boundingBox();
+  assert.ok(column && pill);
+  assert.ok(Math.abs(column.x + column.width / 2 - pill.x - pill.width / 2) <= 1);
+  assert.equal(pill.width, Math.min(600, column.width));
+  assert.equal(pill.height, 46);
+  assert.ok(pill.y >= 0 && pill.y + pill.height <= (await page.evaluate(() => innerHeight)));
+  const input = await page.getByLabel("Message Xenon").boundingBox();
+  assert.ok(input && input.width > 60 && input.y + input.height / 2 === pill.y + 23);
+}
+
+test("desktop: Home centers chat with both rails visible or hidden", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Check placement", "pi");
+  await page.locator(".hm-rail-left").waitFor();
+  await page.locator(".hm-rail-right").waitFor();
+  for (const size of homeSizes) {
+    await page.setViewportSize(size);
+    await checkComposer(page);
+    await page.keyboard.press("Control+.");
+    await page.locator(".hm-rail").first().waitFor({ state: "hidden" });
+    await checkComposer(page);
+    await page.keyboard.press("Control+.");
+    await page.locator(".hm-rail-right").waitFor();
+  }
+});
+
 test("desktop: first run shows the register step and registering leaves it", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page } = await launchWorkflow(t, project, profile);
   await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
+  const model = "claude-sonnet-4-20250514";
+  await app.evaluate(({ ipcMain }, model) => {
+    ipcMain.removeHandler("briefing:models");
+    ipcMain.handle("briefing:models", () => [
+      { model, account: "fixture", provider: "offline", backend: "claude", label: model },
+    ]);
+  }, model);
+  await page.reload();
+  await page.locator(`.hm-pill-model[title="${model}"]`).waitFor();
+  await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
   assert.equal(await page.getByRole("complementary").count(), 0);
+  assert.equal(await page.getByRole("button", { name: /^All projects/ }).count(), 0);
+  const send = page.getByRole("button", { name: "Send" });
+  await page.locator(".hm-input:enabled").waitFor();
+  assert.ok(await send.isDisabled());
+  assert.equal(await send.evaluate((el) => getComputedStyle(el).opacity), "1");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (const size of homeSizes) {
+    await page.setViewportSize(size);
+    await checkComposer(page);
+    const children = await page
+      .locator(".hm-firstrun > *, .hm-pill")
+      .evaluateAll((elements) => elements.map((el) => el.getBoundingClientRect().toJSON()));
+    assert.equal(children.length, 5);
+    for (const [i, rect] of children.entries()) {
+      if (i) assert.ok(rect.top >= children[i - 1].bottom);
+    }
+    assert.ok(
+      await page.locator("input.hm-input").evaluate((input: HTMLInputElement) => {
+        const context = document.createElement("canvas").getContext("2d");
+        if (!context) return false;
+        context.font = getComputedStyle(input).font;
+        return context.measureText(input.placeholder).width <= input.clientWidth - 12;
+      }),
+    );
+  }
   assert.equal(
     await page.getByLabel("Message Xenon").getAttribute("placeholder"),
     "Ask Xenon anything, or register a repository to start work",
@@ -543,6 +613,88 @@ test("desktop: first run shows the register step and registering leaves it", asy
   await app.close();
 });
 
+test("desktop: project picker supports keyboard, pointer, dismissal and long names", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const name = "long-repository-name-".repeat(5);
+  const long = join(dirname(projects[0]), name);
+  renameSync(projects[1], long);
+  const { app, page, button } = await launchWorkflow(t, projects[0], profile);
+  await button(/^Register a repository/).click();
+  await button(/^All projects:/).waitFor();
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, long);
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.reload();
+  await page.setViewportSize(homeSizes[2]);
+  await button(/^All projects:/).click();
+  await button(/^alpha:/).click();
+  const picker = page.getByRole("combobox", { name: "Project" });
+  await page.locator('.hm-chip[title="alpha"]').waitFor();
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("Unsent message");
+  await picker.press("Space");
+  await page.locator(".hm-chip:open").waitFor();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  assert.equal(await picker.inputValue(), "");
+  await picker.click();
+  const option = page.getByRole("option", { name });
+  await option.waitFor();
+  await option.click();
+  assert.equal(await picker.inputValue(), repository.id);
+  assert.equal(await picker.getAttribute("title"), name);
+  assert.ok(await picker.evaluate((el) => el.clientWidth <= 150));
+  await checkComposer(page);
+  await picker.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Escape");
+  await page.locator(".hm-chip:open").waitFor({ state: "hidden" });
+  assert.equal(await picker.inputValue(), repository.id);
+  await picker.click();
+  await input.click();
+  await page.locator(".hm-chip:open").waitFor({ state: "hidden" });
+  assert.equal(await input.inputValue(), "Unsent message");
+  assert.equal(await page.locator(".hm-turn").count(), 0);
+});
+
+test("desktop: Xenon can stop, then show a long answer above a reachable composer", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.locator(".hm-input:enabled").waitFor();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("firstmate:ask");
+    ipcMain.handle("firstmate:ask", (_, { question }) => {
+      if (question === "wait") return new Promise(() => {});
+      return { answer: "A long answer. ".repeat(200) + question, citations: [] };
+    });
+  });
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("wait");
+  await input.press("Enter");
+  await button("Stop Xenon").waitFor();
+  await button("Stop Xenon").click();
+  assert.equal(await page.locator(".hm-turn").count(), 0);
+  for (const size of homeSizes) {
+    await page.setViewportSize(size);
+    await input.fill(String(size.width));
+    await input.press("Enter");
+    await page.locator(".hm-reply", { hasText: String(size.width) }).waitFor();
+    await checkComposer(page);
+    const history = page.locator(".hm-turns");
+    assert.ok(
+      await history.evaluate(
+        (el) => el.scrollTop > 0 && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1,
+      ),
+    );
+    await history.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    assert.equal(await history.evaluate((el) => el.scrollTop), 0);
+  }
+});
+
 test("desktop: without a First Mate model the chat bar is disabled and offers Choose a model", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page } = await launchWorkflow(t, project, profile, {
@@ -550,6 +702,12 @@ test("desktop: without a First Mate model the chat bar is disabled and offers Ch
   });
   await page.getByText(/no First Mate model is signed in/).waitFor();
   assert.equal(await page.getByLabel("Message Xenon").isDisabled(), true);
+  assert.ok(await page.getByRole("combobox", { name: "Project" }).isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Send" }).isDisabled());
+  for (const size of homeSizes) {
+    await page.setViewportSize(size);
+    await checkComposer(page);
+  }
   // No registry and no task: the first-run screen shows even without a model.
   await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
   await page.getByRole("button", { name: "Choose a model" }).click();

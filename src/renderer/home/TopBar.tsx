@@ -4,6 +4,7 @@ import { CoreTile } from "./CoreTile";
 import type { Counts } from "./model";
 
 export function TopBar({
+  firstRun,
   counts,
   repositories,
   perRepository,
@@ -14,6 +15,7 @@ export function TopBar({
   onNewTask,
   onFocusChat,
 }: {
+  firstRun: boolean;
   counts: Counts;
   repositories: readonly Repository[];
   /** Counts by repository name. */
@@ -35,7 +37,7 @@ export function TopBar({
         <CoreTile size={20} state="idle" />
         Aetheris
       </span>
-      {open || focus !== null ? (
+      {firstRun ? null : open || focus !== null ? (
         <fieldset aria-label="Focus on a project" className="hm-focus">
           <button
             type="button"
@@ -59,7 +61,9 @@ export function TopBar({
                 className="hm-pill-radio"
                 onClick={() => onFocus(repository.id)}
               >
-                <span aria-hidden="true">{repository.name}</span>
+                <span aria-hidden="true" title={repository.name}>
+                  {repository.name}
+                </span>
                 {mine && (mine.waiting > 0 || mine.working > 0) && (
                   <span className="hm-mono hm-pill-counts" aria-hidden="true">
                     {mine.waiting > 0 && <span className="hm-amber">○{mine.waiting}</span>}

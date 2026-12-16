@@ -4,6 +4,7 @@ import {
   type SetStateAction,
   type SubmitEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -56,6 +57,7 @@ export function ChatBar({
   const [stored, setStored] = useState<unknown>();
   const [chosen, setChosen] = useState<string>();
   const [question, setQuestion] = useState("");
+  const historyRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
   // The ask whose result may still land; Stop and a newer ask make an older result stale.
   const live = useRef(0);
@@ -87,6 +89,12 @@ export function ChatBar({
   useEffect(() => setChosen(undefined), [repositoryId]);
 
   useEffect(() => onThinking(pending), [pending, onThinking]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when a turn changes
+  useLayoutEffect(() => {
+    const history = historyRef.current;
+    if (history) history.scrollTop = history.scrollHeight;
+  }, [turns]);
 
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,7 +135,7 @@ export function ChatBar({
   return (
     <div className="hm-chat">
       {turns.length > 0 && (
-        <div className="hm-turns" aria-live="polite">
+        <div className="hm-turns" ref={historyRef} aria-live="polite">
           {turns.slice(-SHOWN_TURNS).map((turn) => (
             <div key={turn.id} className="hm-turn">
               <span className="hm-ask">{turn.ask}</span>
@@ -140,6 +148,7 @@ export function ChatBar({
                     <span className="hm-shimmer">
                       Reading{reading.length ? ` ${reading.join(" and ")}` : ""}
                     </span>
+                    <span className="hm-mono hm-muted">…</span>
                   </>
                 ) : (
                   <>
@@ -154,7 +163,9 @@ export function ChatBar({
       )}
       {models && !model && (
         <p className="hm-notice" role="status">
-          Xenon can’t answer: no First Mate model is signed in. Running work carries on.
+          <span>
+            Xenon can’t answer: no First Mate model is signed in. Running work carries on.
+          </span>
           <button type="button" className="hm-link" onClick={onChooseModel}>
             Choose a model
           </button>
@@ -164,10 +175,29 @@ export function ChatBar({
         <select
           className="hm-chip"
           aria-label="Project"
+          title={chip?.name ?? "Any"}
           value={chip?.id ?? ""}
           disabled={!model}
           onChange={(event) => setChosen(event.target.value)}
         >
+          <button type="button" className="hm-chip-label">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <circle cx="6" cy="6" r="2.5" />
+              <circle cx="6" cy="18" r="2.5" />
+              <circle cx="18" cy="8" r="2.5" />
+              <path d="M6 8.5v7M18 10.5c0 4-6 3-11 6" />
+            </svg>
+            <span>{chip?.name ?? "Any"}</span>
+          </button>
           <option value="">Any</option>
           {repositories.map((r) => (
             <option key={r.id} value={r.id}>
@@ -193,7 +223,9 @@ export function ChatBar({
           disabled={!model}
           onChange={(event) => setQuestion(event.target.value)}
         />
-        <span className="hm-pill-model">{model ? model.model : "no model"}</span>
+        <span className="hm-pill-model" title={model?.model}>
+          {model ? model.model.replace(/^claude-/, "").replace(/-\d{8}$/, "") : "no model"}
+        </span>
         {pending ? (
           <button type="button" className="hm-stop" aria-label="Stop Xenon" onClick={stop}>
             <span />
