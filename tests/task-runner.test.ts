@@ -36,12 +36,18 @@ test("concurrent workers receive one prompt each and persist separate task and s
   await assert.rejects(runner.start({ ...details, account: "stale" }), /available worker/);
   await assert.rejects(runner.start({ ...details, model: "unknown" }), /available worker/);
   assert.equal(git(project, "worktree", "list").split("\n").length, 1);
+  const { id: repositoryId } = await runner.registerRepository(project);
+  const request = { ...selection, repositoryId, base: "main", brief: "First" };
   const starts = [
-    runner.start(details),
-    runner.start({ ...details, backend: "claude", brief: "Second" }),
+    runner.startTask(request),
+    runner.startTask({ ...request, backend: "claude", brief: "Second" }),
   ];
   assert.ok(runner.busy());
-  await Promise.all(starts);
+  const [first, second] = await Promise.all(starts);
+  assert.equal(first.brief, "First");
+  assert.equal(second.brief, "Second");
+  assert.notEqual(first.key, second.key);
+  assert.notEqual(first.crew, second.crew);
   assert.deepEqual(prompts.sort(), ["First", "Second"]);
   const tasks = runner.list();
   assert.equal(tasks.length, 2);
@@ -93,6 +99,54 @@ test("concurrent workers receive one prompt each and persist separate task and s
   }
 });
 
+test("read-only prevents incompatible checkouts and survives restart, resume and replies", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const prompts: string[] = [];
+  const adapter = offlineAdapter("pi", async (spec, context, text) => {
+    assert.equal(spec.readOnly, true);
+    prompts.push(text);
+    context.emit({ type: "text", text: "Notes" });
+  });
+  const first = new TaskRunner(profile, [
+    adapter,
+    offlineAdapter("antigravity"),
+    offlineAdapter("claude"),
+  ]);
+  await first.discover();
+  const details = { ...selection, project, readOnly: true, base: "HEAD", brief: "Explain" };
+  await assert.rejects(first.start({ ...details, backend: "antigravity" }), /Read-only/);
+  await assert.rejects(first.start({ ...details, backend: "claude", mode: "forge" }), /Read-only/);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 1);
+  await first.start(details);
+  await nextTurn();
+  function reply(runner: TaskRunner, text: string) {
+    const [task] = runner.list();
+    assert.equal(task.readOnly, true);
+    const conversation = task.conversation;
+    assert.ok(conversation?.reply);
+    runner.respond({
+      session: conversation.session,
+      answer: { ...conversation.reply, kind: "question", text },
+    });
+  }
+  reply(first, "More");
+  await nextTurn();
+  await first.shutdown();
+  const restarted = new TaskRunner(profile, [adapter]);
+  const [task] = restarted.list();
+  assert.equal(task.readOnly, true);
+  await restarted.resume({ taskId: task.id, generation: 1 });
+  assert.equal(prompts.length, 2);
+  reply(restarted, "Change this");
+  await nextTurn();
+  assert.deepEqual(
+    prompts.map((p) => p.split("\n").at(-1)),
+    ["Explain", "More", "Change this"],
+  );
+  for (const prompt of prompts) assert.match(prompt, /read-only.*Never change files.*Xenon/);
+  await restarted.shutdown();
+});
+
 test("provider failure leaves a recoverable task and exposes only a display-safe message", async (t) => {
   const { project, profile } = gitFixture(t);
   const adapter = offlineAdapter("pi", async () => {
@@ -109,9 +163,9 @@ test("provider failure leaves a recoverable task and exposes only a display-safe
   adapter.open = async () => {
     throw new SessionError("Sign in again.");
   };
-  const tasks = await runner.start(input);
-  assert.equal(tasks[0].issue, "Sign in again.");
-  assert.equal(tasks[0].state, "failed");
+  const failed = await runner.start({ ...input, readOnly: true });
+  assert.equal(failed.issue, "Sign in again.");
+  assert.equal(failed.state, "failed");
   assert.equal(runner.busy(), false);
 });
 
@@ -125,7 +179,7 @@ test("relaunch interrupts stale helpers and resumes the original worker once, wi
   });
   const first = new TaskRunner(profile, [adapter]);
   await first.discover();
-  const [task] = await first.start({
+  const task = await first.start({
     ...selection,
     backend: "claude",
     mode: "forge",
@@ -209,7 +263,7 @@ test("recovery rejects wrong references, missing history and a substituted workt
   const adapter = offlineAdapter("pi");
   const runner = new TaskRunner(profile, [adapter]);
   await runner.discover();
-  const [task] = await runner.start({
+  const task = await runner.start({
     ...selection,
     project,
     base: "main",
@@ -272,7 +326,7 @@ test("same-task resume and shutdown wait for the previous adapter to close", asy
   };
   const runner = new TaskRunner(profile, [adapter]);
   await runner.discover();
-  const [task] = await runner.start({
+  const task = await runner.start({
     ...selection,
     project,
     base: "main",

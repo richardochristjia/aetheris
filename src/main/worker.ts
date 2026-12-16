@@ -50,7 +50,7 @@ export type Results = {
   review: string;
   busy: boolean;
   discover: Connection[];
-  start: TaskSummary[];
+  start: TaskSummary;
   repositories: Repository[];
   "register-repository": Repository;
   "rename-prefix": undefined;

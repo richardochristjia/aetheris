@@ -207,7 +207,7 @@ export interface DesktopBridge {
   briefingModels(): Promise<BriefingModel[]>;
   askFirstMate(input: BriefingRequest): Promise<Briefing>;
   askHome(input: HomeAsk): Promise<HomeBriefing>;
-  startTask(details: NewTask): Promise<TaskSummary[]>;
+  startTask(details: NewTask): Promise<TaskSummary>;
   onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
   resume(input: ResumeRequest): Promise<void>;

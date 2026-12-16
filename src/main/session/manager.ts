@@ -83,6 +83,11 @@ type Run = {
   pending: Map<string, Pending>;
 };
 
+function workerPrompt(spec: SessionSpec, text: string) {
+  if (!spec.readOnly) return text;
+  return `This task is read-only. Answer by reading files inside this worktree. Never change files. If asked to make changes, decline and suggest asking Xenon to start a work task. Explain when evidence is unavailable.\n\n${text}`;
+}
+
 export class SessionManager {
   private readonly runs = new Map<string, Run>();
   private readonly generations = new Map<string, number>();
@@ -343,7 +348,7 @@ export class SessionManager {
     run.awaitingFreshPrompt = false;
     run.busy = true;
     try {
-      await run.session.prompt(text);
+      await run.session.prompt(workerPrompt(run.spec, text));
       if (!run.ended) this.send(run, { type: "turn-end" });
     } catch (error) {
       this.end(run, "failed");
@@ -383,7 +388,7 @@ export class SessionManager {
       !run.session?.intervene
     )
       throw new SessionError("This intervention is unavailable for the current turn.");
-    await run.session.intervene(action, text);
+    await run.session.intervene(action, workerPrompt(run.spec, text));
   }
 
   async stop(key: SessionKey) {
