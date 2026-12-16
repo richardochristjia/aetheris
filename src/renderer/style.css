@@ -1575,6 +1575,10 @@ main.hm-home {
   flex-direction: column;
   gap: 12px;
   padding: 18px 20px;
+}
+.hm-card,
+.hm-list,
+.hm-thread {
   border: 1px solid var(--glass-line);
   border-radius: 14px;
   background: var(--glass);
@@ -1843,14 +1847,7 @@ button.hm-resize-se {
 }
 .hm-list {
   gap: 0;
-  border: 1px solid var(--glass-line);
-  border-radius: 14px;
-  background: var(--glass);
-  backdrop-filter: blur(24px) saturate(140%);
   overflow: hidden;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 60px -20px rgba(0, 0, 0, 0.75);
 }
 .hm-list .hm-stack-bar {
   min-height: 40px;
@@ -2219,13 +2216,6 @@ pre.hm-card-text {
   max-height: 420px;
   overflow: auto;
   padding: 18px 20px;
-  border: 1px solid var(--glass-line);
-  border-radius: 14px;
-  background: var(--glass);
-  backdrop-filter: blur(24px) saturate(140%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 60px -20px rgba(0, 0, 0, 0.75);
 }
 .hm-stack[data-sized] .hm-stack-card {
   flex: 1;
