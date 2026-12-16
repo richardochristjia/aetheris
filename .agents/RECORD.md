@@ -43,6 +43,8 @@ Entries are added or amended **only with human approval**.
 
 - (desktop) Closing the desktop window leaves active local work running.
 - (tasks) Each coding task runs in a dedicated Git worktree.
+- (tasks) A read-only task's worker can only read files inside its own worktree.
+- (tasks) Antigravity workers never run read-only tasks.
 - (sessions) Each worker conversation is bound to its originating harness.
 - (providers) Pi and Claude support First Mate and worker roles.
 - (providers) Antigravity supports only the worker role.
@@ -51,7 +53,8 @@ Entries are added or amended **only with human approval**.
 - (workflow) Plan approval stays in the task’s original workflow.
 - (workflow) Approve Plan owns the handoff to Ship Plan.
 - (briefing) First Mate answers Home questions from task facts and registered repository names without execution tools.
-- (briefing) A First Mate task proposal starts work only after the user confirms it.
+- (briefing) A First Mate work proposal starts only after the user confirms it.
+- (briefing) A First Mate question that needs repository code starts a read-only task without confirmation.
 - (repositories) Repositories are registered once and persisted to the task store.
 - (repositories) First Mate receives registered repository names, never their paths.
 - (tasks) Each task carries a key made of its repository's prefix and a per-repository number.
