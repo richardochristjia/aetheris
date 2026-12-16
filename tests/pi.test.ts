@@ -20,7 +20,12 @@ import {
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { SessionManager, type SessionResume, type SessionSpec } from "../src/main/session/manager";
+import {
+  SessionManager,
+  type SessionResume,
+  type SessionSpec,
+  WORKER_DELIVERY_RULE,
+} from "../src/main/session/manager";
 import { PiAdapter } from "../src/main/session/pi";
 import type { Offer, SessionEvent } from "../src/shared/session";
 
@@ -379,4 +384,27 @@ test("First Mate classifies Pi failures without displaying provider details", as
     });
     await manager.close(key);
   }
+});
+
+test("Pi gives the delivery rule to editing workers only", async (t) => {
+  const { manager, client, spec } = await fixture(t);
+  const sent = async (open: Parameters<typeof manager.open>[0]) => {
+    let input = "";
+    client.setResponses([
+      (context) => {
+        input = JSON.stringify(context);
+        return assistant("ok");
+      },
+    ]);
+    const key = await manager.open(open);
+    await manager.prompt(key, "go");
+    await manager.close(key);
+    return input.includes(JSON.stringify(WORKER_DELIVERY_RULE).slice(1, -1));
+  };
+  assert.equal(await sent(spec), true);
+  assert.equal(await sent({ ...spec, taskId: "ro", readOnly: true }), false);
+  assert.equal(
+    await sent({ role: "first-mate", taskId: "mate", generation: 1, selection: spec.selection }),
+    false,
+  );
 });

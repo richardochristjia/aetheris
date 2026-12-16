@@ -27,6 +27,7 @@ import {
   SessionError,
   type SessionResume,
   type SessionSpec,
+  WORKER_DELIVERY_RULE,
 } from "./manager";
 import { checkGlob, grepGlob, worktreeScope } from "./worktree-scope";
 
@@ -626,7 +627,7 @@ export class ClaudeAdapter implements SessionAdapter {
             cwd: spec.worktree,
             persistSession: true,
             verbatimPrompts: false,
-            systemPrompt: { type: "preset", preset: "claude_code" },
+            systemPrompt: { type: "preset", preset: "claude_code", append: WORKER_DELIVERY_RULE },
             tools: spec.workflow ? [...tools, "Skill"] : tools,
             permissionMode: "default",
             canUseTool: permissions(context),

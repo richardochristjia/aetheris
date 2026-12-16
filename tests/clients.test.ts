@@ -23,6 +23,7 @@ import {
   SessionError,
   SessionManager,
   type SessionResume,
+  WORKER_DELIVERY_RULE,
 } from "../src/main/session/manager";
 import { resolveCommands, workflowResources } from "../src/main/skills";
 import type { SessionEvent } from "../src/shared/session";
@@ -338,6 +339,7 @@ test("Claude questions authorize only scoped reads, without permission offers", 
   const key = await manager.open(worker);
   const options = f.calls.at(-1);
   assert.deepEqual(options?.tools, ["Read", "Glob", "Grep"]);
+  assert.equal(options?.systemPrompt, undefined);
   assert.deepEqual(options?.settings, { permissions: { ask: options?.tools } });
   assert.equal(options?.verbatimPrompts, true);
   assert.deepEqual(options?.skills, []);
@@ -496,6 +498,11 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   assert.equal(options?.permissionMode, "default");
   assert.equal(options?.allowedTools, undefined);
   assert.deepEqual(options?.settingSources, []);
+  assert.deepEqual(options?.systemPrompt, {
+    type: "preset",
+    preset: "claude_code",
+    append: WORKER_DELIVERY_RULE,
+  });
   await manager.prompt(key, "question");
   assert.deepEqual(f.decisions, ["allow"]);
   assert.deepEqual(
@@ -513,6 +520,7 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   });
   const isolated = f.calls.at(-1);
   assert.deepEqual(isolated?.tools, []);
+  assert.doesNotMatch(JSON.stringify(isolated?.systemPrompt), /pull request/);
   assert.deepEqual(isolated?.plugins, []);
   assert.equal(isolated?.strictMcpConfig, true);
   assert.equal(isolated?.persistSession, false);
