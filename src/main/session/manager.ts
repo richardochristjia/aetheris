@@ -52,6 +52,10 @@ export interface SessionContext {
   request(offer: Offer): Promise<Answer | undefined>;
   withdraw(id: string, revision: number): void;
 }
+// Appended to editing workers' system prompts so a delivery catches up with its target branch.
+export const WORKER_DELIVERY_RULE =
+  "Before you push or open a pull request, fetch the branch it targets, merge it into your work, rerun the project's tests and resolve any conflicts. Merge; never rebase or force-push a branch that is already pushed. If a conflict is not yours to settle, stop and name the files.";
+
 export interface ModelSession {
   prompt(text: string): Promise<void>;
   intervene?(action: Intervention, text: string): Promise<void>;
