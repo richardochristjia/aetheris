@@ -97,5 +97,20 @@ export function useStackMotion(display: StackDisplay) {
     };
   }, [display]);
 
+  // Closed -> compact has no FLIP source, so it gets its own entrance.
+  const shown = useRef(display);
+  useLayoutEffect(() => {
+    const reopened = shown.current === "closed" && display === "compact";
+    shown.current = display;
+    if (!reopened || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    stack.current?.animate(
+      [
+        { opacity: 0, transform: "translateY(8px) scale(.98)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" },
+    );
+  }, [display]);
+
   return { stack, capture };
 }

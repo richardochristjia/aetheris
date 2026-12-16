@@ -44,6 +44,7 @@ export function CardStack({
   display,
   turns,
   seen,
+  autoOpened,
   now,
   asideCount,
   renderCard,
@@ -62,6 +63,8 @@ export function CardStack({
   display: StackDisplay;
   turns: readonly Turn[];
   seen: ReadonlyMap<string, number>;
+  /** True when an arrival reopened the stack; the reopen then leaves focus alone. */
+  autoOpened: { current: boolean };
   now: number;
   asideCount: number;
   renderCard: (card: StackItem, chat: boolean) => ReactNode;
@@ -123,7 +126,9 @@ export function CardStack({
     const reopening = wasClosed.current && !closed;
     wasClosed.current = closed;
     if (closed) return;
-    if (reopening) {
+    if (reopening && autoOpened.current) {
+      autoOpened.current = false;
+    } else if (reopening) {
       const target = lastFocus.current?.isConnected
         ? lastFocus.current
         : stack.current?.querySelector<HTMLElement>('[aria-selected="true"]');

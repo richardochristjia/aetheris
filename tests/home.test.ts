@@ -26,6 +26,7 @@ import {
   cardsFrom,
   deliveryWords,
   markSeen,
+  pickArrival,
   snapshotText,
   type TaskCard,
   CREW_NAMES,
@@ -1071,4 +1072,15 @@ test("planTabs keeps fenced lines and deeper headings inside their section", () 
       ["tests", "## Test cases\nT"],
     ],
   );
+});
+
+test("pickArrival reopens on a fresh id and fronts the first fresh card unless typing", () => {
+  const before = new Map([["a", 1]]);
+  const cards = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.deepEqual(pickArrival({ before, cards: [{ id: "a" }], typing: false }), { reopen: false });
+  assert.deepEqual(pickArrival({ before, cards, typing: false }), { reopen: true, front: "b" });
+  assert.deepEqual(pickArrival({ before, cards, typing: true }), {
+    reopen: true,
+    front: undefined,
+  });
 });
