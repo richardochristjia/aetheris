@@ -1023,6 +1023,34 @@ test("desktop: Esc does nothing while Start task is in flight", async (t) => {
   await draftForm(page).waitFor({ state: "hidden" });
 });
 
+test("desktop: Hide does nothing while Start task is in flight", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  // shortcut: reaches Electron's private handler table; only delays one call.
+  await app.evaluate(({ ipcMain }) =>
+    new Function(
+      "ipcMain",
+      `const handlers = ipcMain._invokeHandlers;
+      const original = handlers.get("tasks:start");
+      if (!original) throw new Error("tasks:start has no handler");
+      globalThis.startCalls = 0;
+      const gate = new Promise((resolve) => { globalThis.releaseStart = resolve; });
+      handlers.set("tasks:start", async (...args) => { globalThis.startCalls++; await gate; return original(...args); });`,
+    )(ipcMain),
+  );
+  await button("New task").click();
+  await button("Register…").click();
+  await page.getByLabel("Brief").fill("Slow start");
+  await button("Start task").click();
+  await draftForm(page).locator("fieldset:disabled").first().waitFor();
+  await button(/^Hide$/).click();
+  await page.waitForTimeout(300);
+  assert.equal(await draftForm(page).count(), 1);
+  await app.evaluate("globalThis.releaseStart()");
+  await draftForm(page).waitFor({ state: "hidden" });
+  assert.equal(await app.evaluate("globalThis.startCalls"), 1);
+});
+
 test("desktop: a task record opens on top of an empty stack, hit-tests as the top layer and Esc hides it", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
