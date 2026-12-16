@@ -326,7 +326,10 @@ test("Claude questions authorize only scoped reads, without permission offers", 
   const outside = join(root, "checkout-other");
   await mkdir(join(worktree, "src"), { recursive: true });
   await writeFile(outside, "fixture");
-  await writeFile(join(worktree, ".git"), "gitdir: ../metadata");
+  const metadata = join(root, "source", ".git");
+  await mkdir(metadata, { recursive: true });
+  await writeFile(join(metadata, "config"), "fixture");
+  await writeFile(join(worktree, ".git"), `gitdir: ${metadata}`);
   const file = join(worktree, "src", "notes");
   await writeFile(file, "notes");
   const f = mockClaude(root);
@@ -361,7 +364,17 @@ test("Claude questions authorize only scoped reads, without permission offers", 
     assert.ok(result.behavior === "allow");
     assert.equal(result.updatedInput?.path, worktree);
   }
-  for (const bad of [outside, "../notes", "src/../*", "~/*", ".git", 7]) {
+  for (const bad of [
+    outside,
+    ` ${outside}`,
+    " ",
+    "*.git *.ts",
+    "../notes",
+    "src/../*",
+    "~/*",
+    ".git",
+    7,
+  ]) {
     assert.equal((await ask("Glob", { pattern: bad, path: "src" })).behavior, "deny");
     assert.equal((await ask("Grep", { pattern: "notes", glob: bad })).behavior, "deny");
   }
@@ -371,6 +384,7 @@ test("Claude questions authorize only scoped reads, without permission offers", 
   for (const file_path of [
     outside,
     "../checkout-other",
+    join(metadata, "config"),
     "~/fixture",
     "src/escape",
     "other/checkout-other",

@@ -8,7 +8,7 @@ function refuse(): never {
 // Keep path patterns relative and unambiguous across native glob dialects.
 export function checkGlob(pattern: string) {
   if (
-    !/^[\w*?./ -]+$/.test(pattern) ||
+    !/^[\w*?./-]+$/.test(pattern) ||
     /^[/-]/.test(pattern) ||
     pattern.includes("..") ||
     /(^|\/)\.git(\/|$)/i.test(pattern)
