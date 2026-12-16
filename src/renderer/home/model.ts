@@ -739,6 +739,13 @@ function firstLine(text: string, fallback: string) {
   return line ?? fallback;
 }
 
+// A forge plan opens with a "Problem" heading: its first line names the plan better than the heading.
+function planSummary(text: string) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^\s*(?:#{1,6}\s*|\*\*)?problem[*:\s]*$/i.test(l));
+  return at < 0 ? text : lines.slice(at + 1).join("\n");
+}
+
 function offerCard(task: TaskSummary, offer: Offer): TaskCard {
   const base = { task, key: task.key };
   const stamp = `${offer.id}:${offer.revision}`;
@@ -753,7 +760,7 @@ function offerCard(task: TaskSummary, offer: Offer): TaskCard {
         stamp,
         kind: "plan",
         word: "decision",
-        title: `Plan: ${firstLine(offer.text, "ready for review")}`,
+        title: `Plan: ${firstLine(planSummary(offer.text), "ready for review")}`,
         offer,
       };
     case "question":

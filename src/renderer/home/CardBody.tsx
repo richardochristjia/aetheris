@@ -175,11 +175,15 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
         event.preventDefault();
         if (chosen) void respond({ ...key(card.offer), kind: "question", text: chosen }, chosen);
       };
+      // The card title already shows the first line.
+      const more = question.trim().split("\n").slice(1).join("\n").trim();
       body = (
         <>
-          <div className="hm-card-md">
-            <AnswerMarkdown text={question} />
-          </div>
+          {more && (
+            <div className="hm-card-md">
+              <AnswerMarkdown text={more} />
+            </div>
+          )}
           {options?.length ? (
             <div
               className="hm-options"
@@ -199,7 +203,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
                     >
                       <span>
                         <b>{option.label || `Option ${index + 1}`}</b>
-                        {option.recommended && <span className="hm-tag">Recommended</span>}
+                        {option.recommended && <span className="hm-rec">Recommended</span>}
                       </span>
                       {option.description && (
                         <span className="hm-option-desc">{option.description}</span>

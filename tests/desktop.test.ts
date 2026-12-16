@@ -1167,7 +1167,20 @@ test("desktop: an ask forge task walks option and plan cards", async (t) => {
   await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
   const first = page.getByRole("article").filter({ hasText: "Question 1 of 2" });
   await first.waitFor();
-  await first.getByText("Recommended", { exact: true }).waitFor();
+  const keep = first.getByRole("radio", { name: /Keep/ });
+  const [row, tag] = await Promise.all([
+    keep.boundingBox(),
+    keep.getByText("Recommended", { exact: true }).boundingBox(),
+  ]);
+  assert.ok(row && tag, "Keep row and its Recommended tag render");
+  assert.ok(
+    tag.x >= row.x &&
+      tag.y >= row.y &&
+      tag.x + tag.width <= row.x + row.width &&
+      tag.y + tag.height <= row.y + row.height,
+    "the Recommended tag sits inside its option row",
+  );
+  assert.equal(await first.getByText("Keep the dates?", { exact: true }).count(), 1);
   assert.equal(await first.locator('[aria-checked="true"]').count(), 0);
   await first.getByRole("radio", { name: /Keep/ }).click();
   await first.getByText("2026-12-16 → 2026-12-16").waitFor();
@@ -1179,6 +1192,7 @@ test("desktop: an ask forge task walks option and plan cards", async (t) => {
   await second.getByRole("button", { name: "Answer", exact: true }).click();
   const plan = page.getByRole("article").filter({ has: page.getByRole("tab", { name: "Tests" }) });
   await plan.waitFor();
+  await plan.getByRole("heading", { name: "Plan: Unclear notes" }).waitFor();
   for (const name of ["Plan", "Phases", "Criteria", "Tests"]) {
     await plan.getByRole("tab", { name }).waitFor();
   }
