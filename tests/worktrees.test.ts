@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdirSync, renameSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { git, gitFixture } from "../.harness/fixture";
@@ -193,4 +200,22 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
     files: [{ path: "fresh.txt", added: 2, removed: 0 }],
     more: 0,
   });
+});
+
+test("the diff summary ignores a core.fsmonitor hook from the repository config", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { worktree, base } = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi",
+    brief: "Diff",
+  });
+  const marker = join(profile, "fsmonitor-ran");
+  const hook = join(profile, "fsmonitor.sh");
+  writeFileSync(hook, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+  git(project, "config", "core.fsmonitor", hook);
+  writeFileSync(join(worktree, "notes.txt"), "changed");
+  await diffSummary(worktree, base);
+  assert.equal(existsSync(marker), false);
 });
