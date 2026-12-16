@@ -362,21 +362,34 @@ test("Home replies cite real facts and may propose only registered work", async 
     { answer: "x", citations: ["ALP-2"] },
     { answer: "x", citations: ["__proto__"] },
     { answer: "x", citations: ["ALP-1", "repositories", "ALP-2", "a", "b"] },
-    { ...good, proposal: { ...proposal, repository: "gamma" } },
-    { ...good, proposal: { ...proposal, repository: "/Users/hidden/alpha" } },
-    { ...good, proposal: { ...proposal, brief: "  " } },
-    { ...good, proposal: { ...proposal, brief: "x".repeat(2001) } },
-    { ...good, proposal: { ...proposal, brief: "<b>open</b>" } },
-    { ...good, proposal: { ...proposal, mode: "ship" } },
-    { ...good, proposal: { ...proposal, repositoryId: alpha.id } },
     { ...good, url: "file:///secret" },
   ])
     await assert.rejects(ask(bad), /could not verify/);
-  // The chip pins the proposal to its repository; a stale chip is refused.
+  // An invalid proposal is dropped; the cited answer still arrives.
+  const cited = { answer: "Running.", citations: ["ALP-1"] };
+  for (const invalid of [
+    { ...proposal, brief: "Fail when rows > 1000" },
+    { ...proposal, repository: "gamma" },
+    { ...proposal, repository: "/Users/hidden/alpha" },
+    { ...proposal, brief: "  " },
+    { ...proposal, brief: "x".repeat(2001) },
+    { ...proposal, brief: "<b>open</b>" },
+    { ...proposal, mode: "ship" },
+    { ...proposal, repositoryId: alpha.id },
+  ]) {
+    const result = await ask({ ...cited, proposal: invalid });
+    assert.equal(result.answer, "Running.");
+    assert.equal(result.proposal, undefined);
+  }
+  // Shortcut: a dropped proposal leaves an uncited reply with no evidence while tasks run.
   await assert.rejects(
-    ask(good, { request: { ...home, repositoryId: beta.id } }),
+    ask({ ...good, proposal: { ...proposal, brief: "Fail when rows > 1000" } }),
     /could not verify/,
   );
+  // The chip pins the proposal to its repository; one for another repository is dropped.
+  const stale = await ask({ ...cited, proposal }, { request: { ...home, repositoryId: beta.id } });
+  assert.equal(stale.answer, "Running.");
+  assert.equal(stale.proposal, undefined);
   assert.ok((await ask(good, { request: { ...home, repositoryId: alpha.id } })).proposal);
   await assert.rejects(
     ask(good, { request: { ...home, repositoryId: crypto.randomUUID() } }),

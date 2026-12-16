@@ -171,7 +171,9 @@ const homeReply = z.strictObject({
         .regex(/^[^<>]+$/),
       mode: z.enum(["ordinary", "forge"]),
     })
-    .optional(),
+    .optional()
+    // A bad proposal is dropped, not repaired, so the answer still reaches the user.
+    .catch(undefined),
 });
 
 const HOME_TASKS = 12;
@@ -220,19 +222,19 @@ export async function askHome(
   function read(text: string): HomeBriefing {
     const parsed = homeReply.parse(JSON.parse(text));
     const citations = cite(parsed.citations, facts);
-    // A proposal-only reply may cite nothing; so may any reply with no tasks to cite.
-    if (!citations.length && !parsed.proposal && shown.length) throw new Error("No evidence");
-    const result: HomeBriefing = { answer: mask(parsed.answer), citations };
     const { proposal } = parsed;
-    if (proposal) {
-      const repository = repositories.find((r) => r.name === proposal.repository);
-      if (!repository || (focus && repository.id !== focus.id))
-        throw new Error("Unknown repository");
+    const repository = proposal && repositories.find((r) => r.name === proposal.repository);
+    // A proposal for another repository than the focus is dropped like an invalid one.
+    const kept = repository && (!focus || repository.id === focus.id) ? proposal : undefined;
+    // A proposal-only reply may cite nothing; so may any reply with no tasks to cite.
+    if (!citations.length && !kept && shown.length) throw new Error("No evidence");
+    const result: HomeBriefing = { answer: mask(parsed.answer), citations };
+    if (kept && repository) {
       result.proposal = {
         repositoryId: repository.id,
         repository: repository.name,
-        brief: mask(proposal.brief),
-        mode: proposal.mode,
+        brief: mask(kept.brief),
+        mode: kept.mode,
       };
     }
     return result;
