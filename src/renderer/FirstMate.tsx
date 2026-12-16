@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 import type { Briefing, BriefingModel, TaskSummary } from "../shared/contracts";
+import { errorText } from "./task-labels";
 
 export function FirstMate({ task }: { task: TaskSummary }) {
   const [models, setModels] = useState<BriefingModel[]>();
@@ -42,8 +43,8 @@ export function FirstMate({ task }: { task: TaskSummary }) {
           question,
         }),
       );
-    } catch {
-      setError("First Mate couldn’t return a cited answer. Check the connection and try again.");
+    } catch (reason) {
+      setError(errorText(reason, "First Mate couldn’t answer. Try again."));
     } finally {
       setPending(false);
     }

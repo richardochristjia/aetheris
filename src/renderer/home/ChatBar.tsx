@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import type { BriefingModel, HomeBriefing, Repository, TaskSummary } from "../../shared/contracts";
-import { attention } from "../task-labels";
+import { attention, errorText } from "../task-labels";
 import { CoreTile } from "./CoreTile";
 import type { Turn } from "./model";
 import { pickModel } from "./panels";
@@ -121,9 +121,9 @@ export function ChatBar({
       if (live.current !== id) return;
       patch({ reply: result.answer });
       if (result.proposal) onProposal(result.proposal, text);
-    } catch {
+    } catch (error) {
       if (live.current !== id) return;
-      patch({ reply: "Xenon couldn’t answer. Check the connection and try again.", failed: true });
+      patch({ reply: errorText(error, "Xenon couldn’t answer. Try again."), failed: true });
     }
   }
 

@@ -108,6 +108,24 @@ async function resources(spec: SessionSpec): Promise<ResourceLoader> {
   };
 }
 
+// Pi exposes provider failures as free text. Match known signals locally
+// and return only messages owned by the app.
+function piFailure(detail: string) {
+  if (/\b429\b|rate.limit|too many requests|usage limit/i.test(detail))
+    return "The Pi provider’s usage limit was reached. Try again later or switch providers.";
+  if (/\b401\b|unauthorized|invalid api key|authentication failed/i.test(detail)) return signIn;
+  if (/\b403\b|forbidden/i.test(detail))
+    return "Access denied. Check your Pi account’s model permissions.";
+  if (/\b402\b|insufficient_quota|billing/i.test(detail))
+    return "Check your Pi provider’s billing and credits.";
+  if (/\b(502|503|529)\b|overloaded/i.test(detail))
+    return "The Pi provider is temporarily unavailable. Try again later.";
+  if (/fetch failed|ECONNRESET|ENOTFOUND|ECONNREFUSED|network error/i.test(detail))
+    return "Pi couldn’t reach the provider. Check your connection and try again.";
+  if (/timed? ?out|ETIMEDOUT/i.test(detail)) return "The Pi provider timed out. Try again.";
+  return "Pi could not finish the turn. Check the model, connection and sign-in.";
+}
+
 function connect(session: AgentSession, context: SessionContext, worker: boolean): ModelSession {
   const before = session.agent.beforeToolCall;
   session.agent.beforeToolCall = async (call, signal) => {
@@ -152,12 +170,10 @@ function connect(session: AgentSession, context: SessionContext, worker: boolean
           last?.role === "assistant" &&
           (last.stopReason === "error" || last.stopReason === "aborted")
         )
-          throw new Error();
-      } catch {
+          throw new Error(last.errorMessage);
+      } catch (error) {
         if (!context.signal.aborted)
-          throw new SessionError(
-            "Pi could not finish the turn. Check the model, connection and sign-in.",
-          );
+          throw new SessionError(piFailure(!worker && error instanceof Error ? error.message : ""));
       }
     },
     async intervene(action, text) {

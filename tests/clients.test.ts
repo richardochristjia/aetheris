@@ -6,6 +6,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { AgentApp, type ClientConnection, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { askHome } from "../src/main/briefing";
 import { AntigravityAdapter } from "../src/main/session/antigravity";
 import { ClaudeAdapter } from "../src/main/session/claude";
 import {
@@ -57,7 +58,7 @@ function mockClaude(profile = "/fixture") {
               prompts.push(text);
               if (text === "disconnect") throw new Error("private error");
               if (text === "hold") continue;
-              if (text === "events") {
+              if (text === "events" || text.startsWith("You are Xenon")) {
                 for (const frame of frames)
                   yield {
                     session_id,
@@ -68,7 +69,7 @@ function mockClaude(profile = "/fixture") {
                   type: "result",
                   session_id,
                   subtype: "success",
-                  is_error: false,
+                  is_error: text !== "events",
                 } as SDKMessage;
                 continue;
               }
@@ -632,4 +633,53 @@ test("Claude binds approval and the runner to parent tool calls, and excludes no
     ],
   );
   await manager.close(key);
+});
+
+test("Xenon reports Claude errors even for success results marked is_error, without provider prose", async () => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const [error, expected, structured] of [
+    ["rate_limit", /usage limit.*2 PM/, false],
+    ["rate_limit", /weekly usage limit.*after/, true],
+    ["authentication_failed", /Sign in/],
+    ["billing_error", /billing/],
+    ["overloaded", /temporarily unavailable/],
+    ["model_not_found", /choose another model/],
+    ["unknown", /couldn’t finish/],
+  ] as const) {
+    const f = mockClaude();
+    const { spec } = await setup(f.adapter);
+    f.frames.push({
+      type: "assistant",
+      error,
+      message: { content: [{ type: "text", text: `private-credential · resets 2pm (${zone})` }] },
+    });
+    if (structured)
+      f.frames.push({
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "rejected",
+          rateLimitType: "seven_day",
+          resetsAt: Math.floor(Date.now() / 1000) + 3600,
+        },
+      });
+    await assert.rejects(
+      askHome(
+        [],
+        [],
+        {
+          question: "what is this app",
+          history: [],
+          selection: { ...spec.selection, backend: "claude" },
+        },
+        [f.adapter],
+        new AbortController().signal,
+      ),
+      (reason) => {
+        assert.ok(reason instanceof SessionError);
+        assert.match(reason.message, expected);
+        assert.doesNotMatch(reason.message, /private-credential/);
+        return true;
+      },
+    );
+  }
 });

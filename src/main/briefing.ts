@@ -98,9 +98,11 @@ async function oneTurn<T>(input: {
   const manager = new SessionManager(adapters, (event) => {
     const { data } = event;
     if (data.type === "state" && data.state === "starting") key = event;
-    if (data.type === "end" && data.state !== "completed") invalid.abort();
+    if (data.type === "end" && data.state !== "completed")
+      invalid.abort(new SessionError("The model session ended before it could answer. Try again."));
     if (data.type !== "text") return;
-    if (text.length + data.text.length > 4096) invalid.abort();
+    if (text.length + data.text.length > 4096)
+      invalid.abort(new SessionError("The reply was too long. Try a narrower question."));
     else text += data.text;
   });
   async function run() {
@@ -108,21 +110,30 @@ async function oneTurn<T>(input: {
     signal.throwIfAborted();
     await manager.prompt(session, prompt);
     signal.throwIfAborted();
-    return read(text);
+    try {
+      return read(text);
+    } catch {
+      throw new SessionError(
+        "First Mate could not verify the reply or its citations. Rephrase the question or try another model.",
+      );
+    }
   }
 
   let timer: NodeJS.Timeout | undefined;
   try {
     signal.throwIfAborted();
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(reject, timeout);
-      signal.addEventListener("abort", () => reject(), { once: true });
+      timer = setTimeout(
+        () => reject(new SessionError("First Mate timed out. Try again or choose another model.")),
+        timeout,
+      );
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
     return await Promise.race([run(), deadline]);
-  } catch {
-    throw new SessionError(
-      "First Mate could not verify an answer. Check the connection or try again.",
-    );
+  } catch (error) {
+    if (cancellation.aborted) throw new SessionError("The question was cancelled.");
+    if (error instanceof SessionError) throw error;
+    throw new SessionError("First Mate couldn’t get a reply. Try again or choose another model.");
   } finally {
     clearTimeout(timer);
     invalid.abort();

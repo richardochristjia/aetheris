@@ -9,6 +9,8 @@ import {
   getSessionInfo,
   type Options,
   query,
+  type SDKAssistantMessageError,
+  type SDKRateLimitInfo,
   type SDKControlInitializeResponse,
   type SDKMessage,
   type SDKUserMessage,
@@ -202,6 +204,67 @@ function shipPlanSlug(spec: SessionSpec, prompt: unknown) {
   return /^([\w-]{1,120})(?=\s|["'\x60)]|$)/.exec(argument.slice(marker.length))?.[1];
 }
 
+// Never forward provider prose. Older clients only include the reset clock in
+// the error text, so accept just a clock in the machine's own time zone.
+function limitMessage(info: SDKRateLimitInfo | undefined, detail: string) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const reset = (info?.resetsAt ?? 0) * 1000;
+  let when: string | undefined;
+  if (reset > Date.now() && reset <= Date.now() + 8 * 86400000) {
+    when = new Date(reset).toLocaleString(undefined, {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+  } else {
+    const match = /resets (1[0-2]|[1-9])(:[0-5]\d)?(am|pm) \(([^)]+)\)$/i.exec(detail.trim());
+    if (match && match[4] === zone)
+      when = `${match[1]}${match[2] ?? ""} ${match[3].toUpperCase()} (${zone})`;
+  }
+  const period =
+    info?.rateLimitType === "five_hour" || (!info && /\b5-hour limit\b/i.test(detail))
+      ? "5-hour "
+      : info?.rateLimitType?.startsWith("seven_day")
+        ? "weekly "
+        : "";
+  return `Claude’s ${period}usage limit was reached. ${when ? `Try again after ${when}` : "Try again later"} or switch providers.`;
+}
+
+function claudeFailure(
+  code: SDKAssistantMessageError | undefined,
+  limit: SDKRateLimitInfo | undefined,
+  detail: string,
+) {
+  switch (code) {
+    case "rate_limit":
+      return limitMessage(limit, detail);
+    case "authentication_failed":
+      return signIn;
+    case "cloud_credential_error":
+      return "Claude couldn’t authenticate. Check your cloud provider credentials.";
+    case "oauth_org_not_allowed":
+    case "account_on_hold":
+    case "verification_required":
+      return "Claude blocked access. Check your account and organization permissions.";
+    case "billing_error":
+      return "Claude reported a billing issue. Check your plan or credits.";
+    case "overloaded":
+    case "server_error":
+      return "Claude is temporarily unavailable. Try again later or switch providers.";
+    case "model_not_found":
+      return "This Claude model is unavailable. Refresh connections and choose another model.";
+    case "invalid_request":
+      return "Claude rejected the request. Try a shorter question or another model.";
+    case "max_output_tokens":
+      return "Claude’s reply was cut short. Try a narrower question.";
+    default:
+      return limit
+        ? limitMessage(limit, "")
+        : "Claude couldn’t finish the request. Try again or choose another model.";
+  }
+}
+
 function conversation(
   spec: SessionSpec,
   stream: ClaudeQuery,
@@ -211,6 +274,9 @@ function conversation(
   dispose: () => Promise<void>,
 ): ModelSession {
   let turn: { resolve: () => void; reject: (reason: Error) => void } | undefined;
+  let limit: SDKRateLimitInfo | undefined;
+  let failure: SDKAssistantMessageError | undefined;
+  let detail = "";
   const reviews = new Set<string>();
   const agents = new Map<string, string | undefined>();
   const approvals = new Set<string>();
@@ -221,7 +287,15 @@ function conversation(
       for await (const frame of stream) {
         if (context.signal.aborted) break;
         if (frame.session_id && frame.session_id !== id) throw new SessionError(missing);
+        if (spec.role === "first-mate" && frame.type === "rate_limit_event") {
+          limit = frame.rate_limit_info.status === "rejected" ? frame.rate_limit_info : undefined;
+        }
         if (frame.type === "assistant" && !frame.parent_tool_use_id) {
+          if (spec.role === "first-mate" && frame.error) {
+            failure = frame.error;
+            detail = frame.message.content.find((part) => part.type === "text")?.text ?? "";
+            continue;
+          }
           for (const [i, part] of frame.message.content.entries()) {
             if (part.type === "text")
               context.emit({ type: "text", text: part.text }, `${frame.uuid}-${i}`);
@@ -303,8 +377,11 @@ function conversation(
             frame.uuid,
           );
         if (frame.type === "result" && turn) {
-          if (frame.subtype !== "success" || frame.is_error) turn.reject(new SessionError(failed));
-          else turn.resolve();
+          if (frame.subtype !== "success" || frame.is_error) {
+            const message =
+              spec.role === "first-mate" ? claudeFailure(failure, limit, detail) : failed;
+            turn.reject(new SessionError(message));
+          } else turn.resolve();
           turn = undefined;
         }
       }

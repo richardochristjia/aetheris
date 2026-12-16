@@ -123,7 +123,7 @@ test("malformed, stale, oversized and fabricated citations never reach the rende
     });
     await assert.rejects(
       askFirstMate(task, request, [adapter], new AbortController().signal),
-      /could not verify/,
+      text.length > 4096 ? /too long/ : /could not verify/,
     );
   }
 });
@@ -141,7 +141,7 @@ test("First Mate times out during either launch or prompt and closes the private
     };
     await assert.rejects(
       askFirstMate(task, request, [adapter], new AbortController().signal, 25),
-      /could not verify/,
+      /timed out/,
     );
     assert.ok(context?.signal.aborted);
     context.emit({ type: "text", text: response });
@@ -188,7 +188,7 @@ test("Pi and Claude answer without changing pending approvals, session state or 
   await assert.rejects(runner.ask({ ...input, generation: generation + 1 }), /no longer current/);
   await assert.rejects(
     runner.ask({ ...input, selection: { ...selection, account: "invalid" } }),
-    /could not verify/,
+    /unavailable/,
   );
   const models = await runner.briefingModels();
   assert.deepEqual(
@@ -223,7 +223,7 @@ test("offline failure, duplicate requests and shutdown leave task cards usable",
   };
   assert.deepEqual(await runner.briefingModels(), []);
   assert.deepEqual(runner.list(), before);
-  const cancelled = assert.rejects(answer, /could not verify/);
+  const cancelled = assert.rejects(answer, /cancelled/);
   await runner.shutdown();
   await cancelled;
 });
@@ -442,7 +442,7 @@ test("a new Home ask supersedes the old one and shutdown cancels it", async (t) 
   const runner = new TaskRunner(profile, [adapter]);
   const repository = await runner.registerRepository(project);
   const first = runner.askHome({ ...home, question: "first question" });
-  const firstRejected = assert.rejects(first, /could not verify/);
+  const firstRejected = assert.rejects(first, /cancelled/);
   await assert.rejects(
     runner.askHome({ ...home, repositoryId: crypto.randomUUID() }),
     /Select the repository again/,
@@ -453,7 +453,7 @@ test("a new Home ask supersedes the old one and shutdown cancels it", async (t) 
   assert.equal(second.answer, "Fine.");
   await assert.rejects(runner.askHome({ ...home, question: "" }));
   const hanging = runner.askHome({ ...home, question: "hang" });
-  const cancelled = assert.rejects(hanging, /could not verify/);
+  const cancelled = assert.rejects(hanging, /cancelled/);
   await runner.shutdown();
   await cancelled;
   await assert.rejects(runner.askHome(home), /shutting down/);

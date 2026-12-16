@@ -659,6 +659,27 @@ test("desktop: project picker supports keyboard, pointer, dismissal and long nam
   assert.equal(await page.locator(".hm-turn").count(), 0);
 });
 
+test("desktop: Xenon shows the provider message without Electron error prefixes", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile);
+  await page.locator(".hm-input:enabled").waitFor();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("firstmate:ask");
+    ipcMain.handle("firstmate:ask", () => {
+      throw new Error("Claude’s usage limit was reached. Try again later.");
+    });
+  });
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("what is this app");
+  await input.press("Enter");
+  const alert = page.locator(".hm-reply[role=alert]");
+  await alert.waitFor({ timeout: 5000 });
+  assert.equal(
+    (await alert.innerText()).replace(/^Xe\s*/, "").trim(),
+    "Claude’s usage limit was reached. Try again later.",
+  );
+});
+
 test("desktop: Xenon can stop, then show a long answer above a reachable composer", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);

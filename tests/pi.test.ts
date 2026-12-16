@@ -267,3 +267,29 @@ test("Pi routes steer and follow-up through the live worker turn", {
   assert.match(input, /next message/);
   await manager.close(key);
 });
+
+test("First Mate classifies Pi failures without displaying provider details", async (t) => {
+  const { manager, spec, client } = await fixture(t);
+  for (const [detail, expected] of [
+    ["401 unauthorized", /Sign in/],
+    ["fetch failed", /connection/],
+    ["unknown", /Check the model/],
+  ] as const) {
+    const key = await manager.open({
+      role: "first-mate",
+      taskId: detail,
+      generation: 1,
+      selection: spec.selection,
+    });
+    client.setResponses([
+      assistant("", { stopReason: "error", errorMessage: `${detail} private-credential` }),
+    ]);
+    await assert.rejects(manager.prompt(key, "try"), (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /private-credential/);
+      return true;
+    });
+    await manager.close(key);
+  }
+});
