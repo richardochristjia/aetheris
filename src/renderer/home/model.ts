@@ -871,6 +871,23 @@ export function markSeen(seen: Map<string, number>, cards: readonly Card[], now:
   return seen;
 }
 
+/**
+ * Cards in `cards` (aside already excluded) whose ids `before` has not seen. Any arrival reopens a
+ * closed stack; the first in `cards` order comes to the front unless the user is typing in the stack.
+ */
+export function pickArrival({
+  before,
+  cards,
+  typing,
+}: {
+  before: ReadonlyMap<string, number>;
+  cards: readonly { id: string }[];
+  typing: boolean;
+}): { reopen: boolean; front?: string } {
+  const fresh = cards.find((c) => !before.has(c.id));
+  return fresh ? { reopen: true, front: typing ? undefined : fresh.id } : { reopen: false };
+}
+
 /** "now", "5m", "3h", "2d": computed at render, never from a timer. */
 export function ageLabel(ms: number) {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);

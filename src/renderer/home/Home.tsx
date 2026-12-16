@@ -32,6 +32,7 @@ import {
   groupOf,
   groupTasks,
   markSeen,
+  pickArrival,
   nextKey,
   type Proposal,
   proposedRows,
@@ -92,6 +93,10 @@ export function Home({
   const closed = display === "closed";
   const expanded = display === "expanded";
   const reopen = useRef<HTMLButtonElement>(null);
+  // Set when an arrival reopened the stack, so CardStack leaves focus where it is. Cleared there.
+  const autoOpened = useRef(false);
+  const primed = useRef(false);
+  const latest = useRef({ visible: [] as readonly { id: string }[], closed: false, loaded: false });
   const [thread, setThread] = useState<Readonly<Record<string, ThreadEntry[]>>>({});
   // When each card id first appeared, the first content stamp it carried, and the stamps already
   // copied into `thread`. Refs: they change only in the effect below and never drive a render.
@@ -263,6 +268,7 @@ export function Home({
     if (!visible.some((c) => c.id === card.id))
       visible.splice(Math.min(index, visible.length), 0, card);
   }
+  latest.current = { visible, closed, loaded: !!live };
   const items = stackItems(entries, visible, live);
   const hasItems = items.length > 0;
   const shown = hasItems && !closed;
@@ -325,6 +331,24 @@ export function Home({
 
   useEffect(() => {
     const now = Date.now();
+    // The first snapshot is not an arrival: the stack is already open and in order.
+    if (latest.current.loaded && primed.current) {
+      const active = document.activeElement;
+      const typing =
+        active instanceof HTMLElement &&
+        !!active.closest(".hm-card-slot") &&
+        active.matches("input, textarea, select, [contenteditable]");
+      const arrival = pickArrival({ before: seen.current, cards: latest.current.visible, typing });
+      if (arrival.reopen) {
+        if (latest.current.closed) {
+          autoOpened.current = true;
+          setDisplay("compact");
+          setView("stack");
+        }
+        if (arrival.front) setCurrent(arrival.front);
+      }
+    }
+    if (latest.current.loaded) primed.current = true;
     markSeen(seen.current, all, now);
     const added: Record<string, ThreadEntry[]> = {};
     for (const card of all) {
@@ -539,6 +563,7 @@ export function Home({
                   view={view}
                   turns={turns}
                   seen={seen.current}
+                  autoOpened={autoOpened}
                   now={Date.now()}
                   asideCount={asideCount}
                   renderCard={renderCard}

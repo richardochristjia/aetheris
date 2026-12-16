@@ -332,6 +332,12 @@ async function launchWorkflow(
   return { app, page, button };
 }
 
+const showRecord = (page: Page) =>
+  page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Prepare changes/ })
+    .click();
+
 async function approveNotes(t: TestContext, project: string, profile: string) {
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await button("New task").click();
@@ -348,7 +354,10 @@ async function approveNotes(t: TestContext, project: string, profile: string) {
   const detail = page.getByRole("region", { name: "Task details" });
   await detail.getByLabel("Your answer").fill("Keep the dates");
   await detail.getByRole("button", { name: "Send answer" }).click();
+  // Each new card comes to the front of the stack, so bring the record back before using it.
+  await showRecord(page);
   await detail.getByRole("button", { name: "Approve plan" }).click();
+  await showRecord(page);
   await detail.getByText("Allow Edit?").waitFor();
   await button(/^Workflow$/).click();
   await page.getByText("skipped", { exact: true }).waitFor();
@@ -363,6 +372,7 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   const before = git(project, "status", "--porcelain");
   const { page, button } = await approveNotes(t, project, profile);
   await button("Allow once").click();
+  await showRecord(page);
   await button(/^Workflow$/).click();
   await page.getByText("Local branch · verified").waitFor();
   await page.getByText("skipped", { exact: true }).waitFor();
@@ -383,6 +393,7 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   const { profile, project } = gitFixture(t);
   const { page, button } = await approveNotes(t, project, profile);
   await button("Allow once").click();
+  await showRecord(page);
   await button(/^Workflow$/).click();
   await page.getByText("Local branch · verified").waitFor();
   await button(/^Hide$/).click();
@@ -418,6 +429,10 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   );
   const second = tasks.find((task) => task.state !== "completed");
   assert.ok(second);
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Second edit/ })
+    .click();
   await detail.getByText(`Also changed in`).waitFor();
   await button(/^Hide$/).click();
   await page
@@ -453,15 +468,22 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
     /Invalid resume/,
   );
   await restarted.button("Resume session").click();
-  await restarted.page.getByLabel("Reply to worker").waitFor();
+  // The resumed worker's card comes to the front of the record; bring the record back.
+  const field = restarted.page.getByLabel("Reply to worker");
+  for (let i = 0; i < 10 && !(await field.isVisible()); i++) {
+    await showRecord(restarted.page);
+    await restarted.page.waitForTimeout(300);
+  }
+  await field.waitFor();
   const [resumed] = await restarted.page.evaluate(() => window.aetheris.listTasks());
   assert.equal(resumed.generation, 2);
   assert.equal(resumed.conversation?.text, "");
   assert.equal(resumed.workflow?.helpers.length, 1);
   assert.equal(resumed.workflow?.phase, "ship-plan");
   assert.deepEqual(resumed.conversation?.offers, []);
-  await restarted.page.getByLabel("Reply to worker").fill("What is left?");
+  await field.fill("What is left?");
   await restarted.button("Send reply").click();
+  await showRecord(restarted.page);
   await restarted.page
     .getByRole("region", { name: "Task details" })
     .getByText("New reply received: What is left?")
@@ -1194,6 +1216,14 @@ const textLike =
 
 // Every filled control is 26 or 30 px tall (the chat bar's send and stop are 32) and every card is glass.
 async function auditControls(page: Page) {
+  // Entrance animations scale the card, which would skew every measured height.
+  await page.evaluate(() =>
+    Promise.all(
+      (document.querySelector(".hm-stack")?.getAnimations({ subtree: true }) ?? []).map(
+        (a) => a.finished,
+      ),
+    ),
+  );
   const found = {
     heights: await page.locator("button").evaluateAll(
       (els, skip) =>
@@ -1277,6 +1307,57 @@ test("desktop: an ask forge task walks option and plan cards", async (t) => {
   await auditControls(page);
   await plan.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();
+  await app.close();
+});
+
+async function answerFirstQuestion(page: Page) {
+  await page.evaluate(async () => {
+    const task = (await window.aetheris.listTasks()).find((t) => t.conversation?.offers.length);
+    const conversation = task?.conversation;
+    const offer = conversation?.offers[0];
+    if (!conversation || !offer) throw new Error("no offer");
+    await window.aetheris.respond({
+      session: conversation.session,
+      answer: { id: offer.id, revision: offer.revision, kind: "question", text: "Keep" },
+    });
+  });
+}
+
+test("desktop: a new card reopens a closed stack without taking focus, and waits behind typing", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
+  await page.getByRole("article").filter({ hasText: "Question 1 of 2" }).waitFor();
+  await button("Close cards").click();
+  const chat = page.getByLabel("Message Xenon");
+  await chat.focus();
+  await answerFirstQuestion(page);
+  const second = page.getByRole("article").filter({ hasText: "Question 2 of 2" });
+  await second.waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute("aria-label")),
+    "Message Xenon",
+  );
+  // Reduced motion: neither the stack nor its front card animates in.
+  const running = await page.evaluate(
+    () =>
+      (document.querySelector(".hm-stack")?.getAnimations().length ?? 0) +
+      (document.querySelector(".hm-stack-card")?.getAnimations().length ?? 0),
+  );
+  assert.equal(running, 0);
+  await app.close();
+});
+
+test("desktop: an arrival comes to the front of a record", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
+  await page.getByRole("article").filter({ hasText: "Question 1 of 2" }).waitFor();
+  await showRecord(page);
+  await recordOf(page).waitFor();
+  await answerFirstQuestion(page);
+  await page.getByRole("article").filter({ hasText: "Question 2 of 2" }).waitFor();
   await app.close();
 });
 
@@ -1376,7 +1457,7 @@ test("desktop: New task is a stack entry that Esc hides with its brief and Disca
   const { page, button } = await launchWorkflow(t, project, profile);
   await startFrom(page, button, "Prepare changes", "claude", "forge");
   await startFrom(page, button, "Inspect notes", "antigravity");
-  await page.getByText("1 / 2", { exact: true }).waitFor();
+  await page.getByText(/^\d \/ 2$/).waitFor();
   await button("New task").click();
   await draftForm(page).waitFor();
   await page.getByText("1 / 3", { exact: true }).waitFor();
