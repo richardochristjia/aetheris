@@ -93,7 +93,7 @@ export function ChatBar({
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when a turn changes
   useLayoutEffect(() => {
     const history = historyRef.current;
-    if (history) history.scrollTop = history.scrollHeight;
+    if (history) history.scrollTop = 0;
   }, [turns]);
 
   async function send(event: SubmitEvent<HTMLFormElement>) {
@@ -136,29 +136,31 @@ export function ChatBar({
     <div className="hm-chat">
       {turns.length > 0 && (
         <div className="hm-turns" ref={historyRef} aria-live="polite">
-          {turns.slice(-SHOWN_TURNS).map((turn) => (
-            <div key={turn.id} className="hm-turn">
-              <span className="hm-ask">{turn.ask}</span>
-              <span className="hm-reply" role={turn.failed ? "alert" : undefined}>
-                {turn.reply === null ? (
-                  <>
-                    <span className="hm-think">
-                      <CoreTile size={16} state="think" />
-                    </span>
-                    <span className="hm-shimmer">
-                      Reading{reading.length ? ` ${reading.join(" and ")}` : ""}
-                    </span>
-                    <span className="hm-mono hm-muted">…</span>
-                  </>
-                ) : (
-                  <>
-                    <CoreTile size={16} state="idle" />
-                    {turn.reply}
-                  </>
-                )}
-              </span>
-            </div>
-          ))}
+          <div className="hm-transcript">
+            {turns.slice(-SHOWN_TURNS).map((turn) => (
+              <div key={turn.id} className="hm-turn">
+                <span className="hm-ask">{turn.ask}</span>
+                <span className="hm-reply" role={turn.failed ? "alert" : undefined}>
+                  {turn.reply === null ? (
+                    <>
+                      <span className="hm-think">
+                        <CoreTile size={16} state="think" />
+                      </span>
+                      <span className="hm-shimmer">
+                        Reading{reading.length ? ` ${reading.join(" and ")}` : ""}
+                      </span>
+                      <span className="hm-mono hm-muted">…</span>
+                    </>
+                  ) : (
+                    <>
+                      <CoreTile size={16} state="idle" />
+                      {turn.reply}
+                    </>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {models && !model && (
