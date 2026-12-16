@@ -3,9 +3,9 @@ import { basename, dirname } from "node:path";
 const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const alphanumerics = `${letters}0123456789`;
 
-/** A three-character task-key prefix for a repository name, distinct from every prefix in `taken`. */
 export const folderOf = (path: string) => basename(path) || path;
 
+/** A three-character task-key prefix for a repository name, distinct from every prefix in `taken`. */
 export function prefixFor(name: string, taken: ReadonlySet<string>): string {
   const segment = name.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
   const own = segment
