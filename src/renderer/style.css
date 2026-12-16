@@ -2358,7 +2358,9 @@ pre.hm-card-text {
   backdrop-filter: blur(24px) saturate(140%);
   border: 1px solid var(--glass-line);
   border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px -20px rgba(0, 0, 0, 0.75);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px -20px rgba(0, 0, 0, 0.75);
 }
 .fx label:not(.seg > label) {
   font-size: 12px;
@@ -2374,7 +2376,10 @@ pre.hm-card-text {
   background: var(--well);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
   font-size: 13px;
-  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
 }
 .fx :is(input, textarea, select):enabled:hover {
   background: var(--well-hover);
@@ -2382,7 +2387,10 @@ pre.hm-card-text {
 .fx :is(input, textarea, select):focus-visible {
   outline: none;
   border-color: var(--focus-line);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 4px rgba(140, 200, 255, 0.1), 0 0 22px -6px rgba(140, 200, 255, 0.45);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.35),
+    0 0 0 4px rgba(140, 200, 255, 0.1),
+    0 0 22px -6px rgba(140, 200, 255, 0.45);
 }
 .fx :is(input, textarea, select):disabled {
   opacity: 0.45;
@@ -2526,7 +2534,9 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
 }
 .seg > :is([aria-pressed="true"], [aria-checked="true"], :has(:checked)) {
   background: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--text);
 }
 @media (prefers-reduced-transparency: reduce) {
