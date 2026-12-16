@@ -22,7 +22,8 @@ function openWindow() {
   const window = new BrowserWindow({
     width: 1100,
     height: 760,
-    minWidth: 520,
+    // Narrower windows would have to hide the Tasks rail, the only way back to finished tasks.
+    minWidth: 900,
     minHeight: 450,
     webPreferences: {
       contextIsolation: true,

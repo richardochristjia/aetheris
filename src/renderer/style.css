@@ -1214,11 +1214,6 @@ main.hm-home {
   margin: 0;
   color: var(--text-2);
 }
-@media (max-width: 899px) {
-  .hm-rail {
-    display: none;
-  }
-}
 .hm-panel {
   display: flex;
   flex-direction: column;
