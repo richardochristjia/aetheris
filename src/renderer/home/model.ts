@@ -428,7 +428,8 @@ export function clockTime(at: number) {
 // ---- Proposals -------------------------------------------------------------------------------
 
 /** What Xenon drafted. Nothing starts until the user accepts it. */
-export type Proposal = NonNullable<HomeBriefing["proposal"]> & { id: number; question: string };
+export type WorkProposal = NonNullable<HomeBriefing["proposal"]> & { mode: TaskSummary["mode"] };
+export type Proposal = WorkProposal & { id: number; question: string };
 
 /** The store hands out crewmates in this order: `COUNT(*) % 5` over every task. */
 const CREW_ORDER = ["he", "ne", "ar", "kr", "rn"] as const satisfies readonly Crew[];
