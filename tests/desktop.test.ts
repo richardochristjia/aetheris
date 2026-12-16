@@ -1068,6 +1068,93 @@ test("desktop: a task record opens on top of an empty stack, hit-tests as the to
   await page.getByRole("region", { name: "Cards" }).waitFor({ state: "hidden" });
 });
 
+const appearances = (locator: Locator) =>
+  locator.evaluateAll((els) => els.map((el) => getComputedStyle(el).appearance));
+
+test("desktop: a hidden draft is paged back to, a record sits over it, record tabs switch and every select is glass", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("briefing:models");
+    ipcMain.handle("briefing:models", () => [
+      { model: "m", account: "fixture", provider: "offline", backend: "claude", label: "m" },
+    ]);
+  });
+  await startFrom(page, button, "Check the repository", "pi");
+  await startFrom(page, button, "Inspect notes", "antigravity");
+  await page.getByText("1 / 1", { exact: true }).waitFor();
+  await button("New task").click();
+  await page.getByLabel("Brief").fill("Parked brief");
+  const form = draftForm(page);
+  const formSelects = await appearances(form.locator("select"));
+  assert.ok(formSelects.length >= 3);
+  assert.ok(formSelects.every((a) => a === "base-select"), formSelects.join());
+  await page.keyboard.press("Escape");
+  await form.waitFor({ state: "hidden" });
+  // Paging reaches the hidden draft with its brief.
+  await button("Next card").click();
+  await form.waitFor();
+  assert.equal(await page.getByLabel("Brief").inputValue(), "Parked brief");
+  await button("New task").click();
+  // A record opened from the Tasks panel sits over the draft; Esc shows the draft again.
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Check the repository/ })
+    .click();
+  const record = recordOf(page);
+  await record.waitFor();
+  await record.getByRole("heading", { name: "Check the repository" }).click();
+  await page.keyboard.press("Escape");
+  await record.waitFor({ state: "hidden" });
+  await form.waitFor();
+  // The same record again: tabs switch inside it, and the First Mate picker is glass.
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Check the repository/ })
+    .click();
+  await record.waitFor();
+  for (const name of ["Workflow", "Graph", "Session", "First Mate"]) {
+    await record.getByRole("button", { name, exact: true }).click();
+    assert.equal(
+      await record.getByRole("button", { name, exact: true }).getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(await recordOf(page).count(), 1);
+  }
+  const picker = record.getByRole("combobox", { name: /Account and model/ });
+  await picker.waitFor();
+  assert.deepEqual(await appearances(picker), ["base-select"]);
+});
+
+test("desktop: Esc does nothing while a worker message is being sent", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Check the repository", "pi");
+  await app.evaluate(({ ipcMain }) =>
+    new Function(
+      "ipcMain",
+      `const handlers = ipcMain._invokeHandlers;
+      const original = handlers.get("tasks:control");
+      if (!original) throw new Error("tasks:control has no handler");
+      const gate = new Promise((resolve) => { globalThis.releaseControl = resolve; });
+      handlers.set("tasks:control", async (...args) => { await gate; return original(...args); });`,
+    )(ipcMain),
+  );
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Check the repository/ })
+    .click();
+  await button(/^Session$/).click();
+  await page.getByLabel("Message the worker").fill("Keep the notes");
+  await button("Steer now").click();
+  await page.locator("fieldset.controls:disabled").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  assert.equal(await recordOf(page).count(), 1);
+  await app.evaluate("globalThis.releaseControl()");
+  await page.getByText(/steer received: Keep the notes/).waitFor();
+});
+
 test("desktop: Settings sits in front of the orbit, switches tabs, persists the First Mate model and Esc returns", async (t) => {
   const { profile, projects } = threeRepositories(t);
   const { app, page } = await launchWorkflow(t, projects[0], profile);
