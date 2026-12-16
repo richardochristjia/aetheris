@@ -318,7 +318,9 @@ export function Home({
       if (snapped.current.has(id)) continue;
       snapped.current.add(id);
       const text = snapshotText(card);
-      if (text) added[card.task.id] = [...(added[card.task.id] ?? []), { id, who: "worker", text }];
+      const answer = card.kind === "check-in" && !!card.task.readOnly;
+      if (text)
+        added[card.task.id] = [...(added[card.task.id] ?? []), { id, who: "worker", text, answer }];
     }
     if (Object.keys(added).length === 0) return;
     setThread((before) => {

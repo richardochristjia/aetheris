@@ -1,3 +1,4 @@
+import { AnswerMarkdown } from "../AnswerMarkdown";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
 
 /** The opt-in Chat thread beside a card: what the worker said when the card appeared, and the user's replies. */
@@ -18,7 +19,11 @@ export function CardThread({
       {thread.map((entry) => (
         <div key={entry.id} className={`hm-msg hm-msg-${entry.who}`}>
           <span className="hm-msg-who">{entry.who === "me" ? "You" : name}</span>
-          <span className="hm-msg-text">{entry.text}</span>
+          {entry.who === "worker" && entry.answer ? (
+            <AnswerMarkdown text={entry.text} />
+          ) : (
+            <span className="hm-msg-text">{entry.text}</span>
+          )}
         </div>
       ))}
       {revised && <p className="hm-msg-note">card revised</p>}
