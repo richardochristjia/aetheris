@@ -50,3 +50,12 @@ Entries are added or amended **only with human approval**.
 - (home) Home presents decisions, progress and outcomes without terminal output.
 - (workflow) Plan approval stays in the task’s original workflow.
 - (workflow) Approve Plan owns the handoff to Ship Plan.
+- (briefing) First Mate answers Home questions from task facts and registered repository names without execution tools.
+- (briefing) A First Mate task proposal starts work only after the user confirms it.
+- (repositories) Repositories are registered once and persisted to the task store.
+- (repositories) First Mate receives registered repository names, never their paths.
+- (tasks) Each task carries a key made of its repository's prefix and a per-repository number.
+- (crew) Each new task is assigned the next crewmate in a fixed five-crewmate rotation.
+- (home) A card reply is delivered to the waiting or finished task's own worker session.
+- (delivery) Aetheris shows the delivery a task made and never merges branches itself.
+- (settings) Project focus, crew labels and panel layout persist to the task store.
