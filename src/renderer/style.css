@@ -1684,12 +1684,44 @@ main.hm-home {
 }
 
 .hm-stack {
+  position: relative;
   width: 100%;
   max-width: 560px;
   height: fit-content;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.hm-resize {
+  position: absolute;
+  z-index: 3;
+}
+.hm-resize-e {
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+}
+.hm-resize-s {
+  right: 0;
+  bottom: -4px;
+  left: 0;
+  height: 8px;
+  cursor: ns-resize;
+}
+button.hm-resize-se {
+  right: -6px;
+  bottom: -6px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: nwse-resize;
 }
 .hm-stack-bar {
   display: flex;
@@ -2194,6 +2226,26 @@ pre.hm-card-text {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 24px 60px -20px rgba(0, 0, 0, 0.75);
+}
+.hm-stack[data-sized] .hm-stack-card {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.hm-stack[data-sized] .hm-card {
+  max-width: none;
+}
+/* Sized with Chat open: the card takes what the thread leaves, so the cluster sits at the thread's edge. */
+.hm-stack[data-sized] .hm-pair-open .hm-card {
+  flex: 1 1 0;
+}
+.hm-stack[data-sized] .hm-pair-open .hm-thread {
+  flex: 0 0 380px;
+}
+.hm-stack[data-sized] .hm-stack-card[data-chat] .hm-item-tools {
+  right: 406px;
+  left: auto;
+  transform: none;
 }
 .hm-msg {
   display: flex;
