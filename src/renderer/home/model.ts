@@ -876,8 +876,7 @@ export function snapshotText(card: TaskCard) {
   }
 }
 
-export interface ThreadEntry {
-  id: string;
-  who: "worker" | "me";
-  text: string;
-}
+export type ThreadEntry = { id: string; text: string } & (
+  | { who: "worker"; answer: boolean }
+  | { who: "me" }
+);

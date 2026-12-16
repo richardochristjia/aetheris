@@ -1808,6 +1808,63 @@ main.hm-home {
 .hm-stack:has(.hm-entry-record) {
   max-width: 680px;
 }
+.answer-markdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font: 14px / 1.55 var(--sans);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.hm-card > .answer-markdown {
+  max-height: 180px;
+  overflow: auto;
+}
+.answer-markdown :is(p, h1, h2, h3, h4, h5, h6, blockquote) {
+  margin: 0;
+}
+.answer-markdown :is(h1, h2, h3, h4, h5, h6, strong, th) {
+  font-size: inherit;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.answer-markdown :is(ul, ol) {
+  list-style: revert;
+  padding-left: 1.5em;
+}
+.answer-markdown blockquote {
+  border-left: 2px solid var(--hairline-strong);
+  padding-left: 12px;
+  color: var(--text-2);
+}
+.answer-markdown code {
+  font: 13px / 1.55 var(--mono);
+  background: var(--well);
+  border-radius: 4px;
+}
+.answer-markdown pre,
+.answer-table {
+  overflow-x: auto;
+}
+.answer-markdown pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 10px 12px;
+}
+.answer-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+.answer-markdown :is(th, td) {
+  min-width: 8em;
+  padding: 8px 10px;
+  vertical-align: top;
+  border: 1px solid var(--hairline-strong);
+}
 .hm-card-text {
   max-height: 180px;
   margin: 0;
@@ -2304,7 +2361,7 @@ pre.hm-card-text {
   background: rgba(245, 179, 74, 0.16);
   color: var(--amber);
 }
-.record h2 {
+.record-head h2 {
   margin: 8px 0 0;
   max-height: 18vh;
   overflow: auto;

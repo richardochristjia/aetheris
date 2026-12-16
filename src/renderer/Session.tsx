@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ConversationView, TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
+import { AnswerMarkdown } from "./AnswerMarkdown";
 import { errorText } from "./task-labels";
 
 function useRequest() {
@@ -77,7 +78,7 @@ export function Session({ task }: { task: TaskSummary }) {
       {text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
         <>
           <h3>Latest message</h3>
-          <div className="message">{text}</div>
+          <div className="message">{task.readOnly ? <AnswerMarkdown text={text} /> : text}</div>
         </>
       ) : (
         !text &&
