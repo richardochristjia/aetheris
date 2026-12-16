@@ -1663,6 +1663,17 @@ main.hm-home {
   font-size: 12px;
   color: var(--text-3);
 }
+[data-display="compact"] .hm-stack-bar {
+  padding-right: 16px;
+}
+@container (width < 360px) {
+  .hm-stack-bar .hm-tabs {
+    gap: 8px;
+  }
+  .hm-stack-bar .hm-pager {
+    gap: 2px;
+  }
+}
 .hm-tabs {
   display: inline-flex;
   gap: 14px;
@@ -1841,6 +1852,7 @@ main.hm-home {
 }
 .answer-markdown {
   display: grid;
+  grid-auto-rows: max-content;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   font: 14px / 1.55 var(--sans);

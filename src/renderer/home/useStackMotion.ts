@@ -12,11 +12,11 @@ function frame({ x, y, width, height }: DOMRect): Keyframe {
   };
 }
 
-// Anchor the first visible block, not a percentage of a differently wrapped document.
+// Keep the next block boundary in view as lines wrap at a different width.
 function bookmark(element: HTMLElement) {
   const top = element.getBoundingClientRect().top;
   const block = Array.from(element.querySelectorAll(".answer-markdown > *")).find(
-    (child) => child.getBoundingClientRect().bottom > top,
+    (child) => child.getBoundingClientRect().top >= top,
   );
   const offset = () =>
     block ? block.getBoundingClientRect().top - element.getBoundingClientRect().top : 0;
@@ -55,22 +55,23 @@ export function useStackMotion(display: StackDisplay) {
     const settle = () => {
       for (const restore of positions) restore();
     };
-    if (display === "closed" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      settle();
+    settle();
+    if (display === "closed" || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
       return;
-    }
     const animation = el.animate([frame(from), frame(el.getBoundingClientRect())], {
       duration: 240,
       easing: "ease-out",
     });
     const finish = () => animation.finish();
     window.addEventListener("resize", finish, { once: true });
-    animation.onfinish = () => {
-      window.removeEventListener("resize", finish);
-      settle();
-    };
+    animation.finished.then(
+      () => {
+        window.removeEventListener("resize", finish);
+        settle();
+      },
+      () => {},
+    );
     return () => {
-      animation.onfinish = null;
       animation.cancel();
       window.removeEventListener("resize", finish);
     };
