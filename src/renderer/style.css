@@ -1490,6 +1490,22 @@ main.hm-home {
 .hm-stage-dim {
   opacity: 0.12;
 }
+.hm-reopen {
+  position: absolute;
+  inset: 12px 0 auto;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  pointer-events: none;
+}
+.hm-home .hm-reopen :is(.hm-cbtn, .hm-restore) {
+  pointer-events: auto;
+  background: var(--raised);
+}
+.hm-card-slot[inert] {
+  visibility: hidden;
+}
 .hm-card-slot {
   position: absolute;
   inset: 0;
@@ -1614,6 +1630,7 @@ main.hm-home {
 }
 .hm-stack-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1676,7 +1693,7 @@ main.hm-home {
   box-shadow: 0 12px 40px -16px rgba(0, 0, 0, 0.7);
 }
 .hm-list .hm-stack-bar {
-  height: 40px;
+  min-height: 40px;
   padding: 0 10px 0 16px;
   border-bottom: 1px solid var(--hairline);
 }

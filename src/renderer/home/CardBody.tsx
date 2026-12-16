@@ -255,7 +255,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
 
   return (
     <div className={chat ? "hm-pair hm-pair-open" : "hm-pair"}>
-      <article className="hm-card" aria-label={`${card.key} ${card.word}`}>
+      <article className="hm-card" aria-busy={busy} aria-label={`${card.key} ${card.word}`}>
         <div className="hm-card-head">
           <b>{card.key}</b> · {name} · <span className="hm-amber">{head}</span>
           {api.revised && " · revised"}

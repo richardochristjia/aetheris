@@ -87,6 +87,8 @@ export function Home({
   // New-task drafts and task records, in front of the cards.
   const [entries, setEntries] = useState<StackEntry[]>([]);
   const [view, setView] = useState<CardView>("stack");
+  const [closed, setClosed] = useState(false);
+  const reopen = useRef<HTMLButtonElement>(null);
   const [thread, setThread] = useState<Readonly<Record<string, ThreadEntry[]>>>({});
   // When each card id first appeared, the first content stamp it carried, and the stamps already
   // copied into `thread`. Refs: they change only in the effect below and never drive a render.
@@ -258,15 +260,25 @@ export function Home({
       visible.splice(Math.min(index, visible.length), 0, card);
   }
   const items = stackItems(entries, visible, live);
-  const shown = items.length > 0;
+  const hasItems = items.length > 0;
+  const shown = hasItems && !closed;
+  useEffect(() => {
+    if (!hasItems) {
+      setClosed(false);
+      setView("stack");
+      setCurrent(undefined);
+    } else if (closed) reopen.current?.focus();
+  }, [hasItems, closed]);
   function open(taskId: string) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;
+    setClosed(false);
     setEntries(openRecord(entries, task));
     setCurrent(`record:${taskId}`);
     setView("stack");
   }
   function newTask(draft?: NewTaskDraft) {
+    setClosed(false);
     const next = openDraft(entries, draft);
     setEntries(next);
     setCurrent(next[0].id);
@@ -357,6 +369,7 @@ export function Home({
     const mine = all.filter((card) => card.kind !== "proposal" && card.task.id === taskId);
     if (mine.length === 0) return open(taskId);
     setAside((ids) => new Set([...ids].filter((id) => !mine.some((card) => card.id === id))));
+    setClosed(false);
     setCurrent(mine[0].id);
     setView("stack");
   }
@@ -479,21 +492,41 @@ export function Home({
                 />
               </div>
             )}
-            {!shown && asideCount > 0 && (
-              <div className="hm-card-slot">
-                <button
-                  type="button"
-                  className="hm-list-foot hm-restore"
-                  aria-label="Bring back cards put aside"
-                  onClick={() => setAside(new Set())}
-                >
-                  Put aside · {asideCount}
-                </button>
+            {!shown && (hasItems || asideCount > 0) && (
+              <div className="hm-reopen">
+                {hasItems && (
+                  <button
+                    type="button"
+                    className="hm-cbtn"
+                    ref={reopen}
+                    onClick={() => setClosed(false)}
+                  >
+                    Reopen cards · {items.length}
+                  </button>
+                )}
+                {asideCount > 0 && (
+                  <button
+                    type="button"
+                    className="hm-list-foot hm-restore"
+                    aria-label="Bring back cards put aside"
+                    onClick={() => {
+                      setClosed(false);
+                      setAside(new Set());
+                    }}
+                  >
+                    Put aside · {asideCount}
+                  </button>
+                )}
               </div>
             )}
-            {shown && (
-              <div className="hm-card-slot">
+            {hasItems && (
+              <div className="hm-card-slot" inert={closed}>
                 <CardStack
+                  closed={closed}
+                  onClose={(id) => {
+                    setCurrent(id);
+                    setClosed(true);
+                  }}
                   cards={items}
                   current={current}
                   view={view}
