@@ -718,3 +718,16 @@ test("desktop: result cards read the delivery and offer the matching action", as
     await app.close();
   }
 });
+
+test("desktop: the window never gets narrower than the Tasks rail needs", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Narrow window", "pi");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 700));
+  const width = await app.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()[0],
+  );
+  assert.ok(width >= 900, `window width ${width}`);
+  await page.getByRole("region", { name: "Tasks" }).getByText("Narrow window").waitFor();
+  await app.close();
+});
