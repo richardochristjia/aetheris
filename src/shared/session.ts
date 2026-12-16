@@ -43,10 +43,22 @@ export const sessionKey = z.strictObject({
 export type SessionKey = z.infer<typeof sessionKey>;
 
 export const offerKey = z.strictObject({ id: identifier, revision: z.int().positive() });
+export type QuestionOption = {
+  label: string;
+  description?: string;
+  preview?: string;
+  recommended?: boolean;
+};
 export type Offer = z.infer<typeof offerKey> &
   (
     | { kind: "permission"; tool: string; detail: string }
-    | { kind: "question"; text: string; choices?: string[] }
+    | {
+        kind: "question";
+        text: string;
+        options?: QuestionOption[];
+        multiSelect?: boolean;
+        step?: { index: number; total: number };
+      }
     | { kind: "plan"; text: string }
   );
 export const answer = z.discriminatedUnion("kind", [

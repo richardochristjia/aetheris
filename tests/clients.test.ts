@@ -122,20 +122,40 @@ function mockClaude(profile = "/fixture") {
                 continue;
               }
               const asking = text === "question";
+              const many = text === "questions";
               const reply = await options.canUseTool?.(
-                asking ? "AskUserQuestion" : "Bash",
-                asking
+                asking || many ? "AskUserQuestion" : "Bash",
+                many
                   ? {
                       questions: [
-                        { question: "Pick", options: [{ label: "One" }, { label: "Two" }] },
+                        {
+                          question: "Keep?",
+                          options: [
+                            {
+                              label: "Keep (Recommended)",
+                              description: "As is",
+                              preview: "a -> a",
+                            },
+                            { label: "Drop" },
+                          ],
+                        },
+                        { question: "Which?", multiSelect: true, options: [{ label: "A" }] },
                       ],
                     }
-                  : { command: "pwd" },
+                  : asking
+                    ? {
+                        questions: [
+                          { question: "Pick", options: [{ label: "One" }, { label: "Two" }] },
+                        ],
+                      }
+                    : { command: "pwd" },
                 { signal: new AbortController().signal, toolUseID: text, requestId: text },
               );
               if (reply?.behavior === "allow" && asking)
                 assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
-              decisions.push(reply?.behavior ?? "none");
+              if (reply?.behavior === "allow" && many)
+                assert.deepEqual(reply.updatedInput?.answers, { "Keep?": "Two", "Which?": "Two" });
+              if (!many) decisions.push(reply?.behavior ?? "none");
               if (reply?.behavior === "deny") denials.push(reply.message);
               yield {
                 type: "assistant",
@@ -509,6 +529,32 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   assert.deepEqual(
     events.flatMap((e) => (e.data.type === "helper" ? [e.data.state] : [])),
     ["running", "completed"],
+  );
+  await manager.prompt(key, "questions");
+  assert.deepEqual(
+    events.flatMap(({ data }) => (data.type === "offer" ? [data.offer] : [])).slice(1),
+    [
+      {
+        kind: "question",
+        id: "questions-0",
+        revision: 1,
+        text: "Keep?",
+        options: [
+          { label: "Keep", description: "As is", preview: "a -> a", recommended: true },
+          { label: "Drop" },
+        ],
+        step: { index: 1, total: 2 },
+      },
+      {
+        kind: "question",
+        id: "questions-1",
+        revision: 1,
+        text: "Which?",
+        options: [{ label: "A" }],
+        multiSelect: true,
+        step: { index: 2, total: 2 },
+      },
+    ],
   );
   await manager.close(key);
   f.forget();

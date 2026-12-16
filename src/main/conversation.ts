@@ -26,7 +26,16 @@ function display(text: string) {
 function present(offer: Offer): Offer {
   switch (offer.kind) {
     case "question":
-      return { ...offer, text: display(offer.text), choices: offer.choices?.map(display) };
+      return {
+        ...offer,
+        text: display(offer.text),
+        options: offer.options?.map((o) => ({
+          ...o,
+          label: display(o.label),
+          description: o.description && display(o.description),
+          preview: o.preview && display(o.preview),
+        })),
+      };
     case "permission":
       return { ...offer, tool: display(offer.tool), detail: display(offer.detail) };
     case "plan":

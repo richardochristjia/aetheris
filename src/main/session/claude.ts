@@ -50,10 +50,17 @@ const tools = [
   "TaskOutput",
   "TaskStop",
 ];
+const recommendedTag = /\s*\(recommended\)\s*$/i;
 const question = z.object({
   question: z.string().min(1).max(8000),
   options: z
-    .array(z.object({ label: z.string().max(500), description: z.string().max(2000).optional() }))
+    .array(
+      z.object({
+        label: z.string().max(500),
+        description: z.string().max(2000).optional(),
+        preview: z.string().max(4000).optional(),
+      }),
+    )
     .max(4),
   multiSelect: z.boolean().optional(),
 });
@@ -128,19 +135,22 @@ function permissions(context: SessionContext): CanUseTool {
       if (!questions.success) return denied;
       const answers = new Map<string, string>();
       for (const [i, q] of questions.data.entries()) {
-        const text = [
-          q.question,
-          ...q.options.filter((o) => o.description).map((o) => `${o.label} — ${o.description}`),
-          q.multiSelect ? "Separate multiple answers with commas." : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
         const answer = await ask(context, signal, {
           kind: "question",
           id: `${toolUseID}-${i}`,
           revision: 1,
-          text,
-          choices: q.options.map((o) => o.label),
+          text: q.question,
+          options: q.options.map(({ label, description, preview }) => {
+            const clean = label.replace(recommendedTag, "").trim();
+            return {
+              label: clean,
+              ...(description && { description }),
+              ...(preview && { preview }),
+              ...(clean !== label.trim() && { recommended: true }),
+            };
+          }),
+          ...(q.multiSelect && { multiSelect: true }),
+          step: { index: i + 1, total: questions.data.length },
         });
         if (answer?.kind !== "question") return denied;
         answers.set(q.question, answer.text);

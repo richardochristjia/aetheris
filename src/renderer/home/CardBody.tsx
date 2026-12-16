@@ -121,9 +121,9 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
       body = (
         <>
           <div className="hm-card-text">{card.offer.text}</div>
-          {card.offer.choices?.length ? (
+          {card.offer.options?.length ? (
             <div className="hm-card-actions">
-              {card.offer.choices.map((choice) => (
+              {card.offer.options.map(({ label: choice }) => (
                 <button
                   type="button"
                   className="hm-cbtn"
