@@ -1,9 +1,10 @@
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { errorText, overlapFiles } from "../task-labels";
 import { CardThread } from "./CardThread";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
+import { planTabs } from "./plan-tabs";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
 export interface CardApi {
@@ -30,6 +31,9 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
   const [error, setError] = useState<string>();
   const [chat, setChat] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
+  // The tab belongs to one offer stamp: a revised plan opens on Plan again.
+  const [picked, setPicked] = useState({ stamp: "", id: "plan" });
+  const replyRef = useRef<HTMLInputElement>(null);
   const name = CREW_NAMES[card.task.crew];
   const conversation = card.task.conversation;
   const typed = text.trim();
@@ -62,6 +66,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
   const field = (placeholder?: string, onEnter?: () => void) => (
     <input
       id={replyId}
+      ref={replyRef}
       aria-label={`Reply to ${name}`}
       placeholder={placeholder}
       maxLength={card.kind === "permission" ? 2000 : 8000}
@@ -86,13 +91,42 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
   let body: ReactNode;
   let head: ReactNode = card.word;
   switch (card.kind) {
-    case "plan":
+    case "plan": {
+      const tabs = planTabs(card.offer.text);
+      const active = tabs.find((t) => t.id === (picked.stamp === card.stamp ? picked.id : "plan"));
+      const shown = active ?? tabs[0];
       body = (
         <>
-          <div className="hm-card-text">{card.offer.text}</div>
+          {tabs.length > 1 && (
+            <div className="hm-plan-tabs" role="tablist" aria-label="Plan sections">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  id={`${replyId}-${tab.id}`}
+                  {...{
+                    role: "tab",
+                    "aria-selected": tab === shown,
+                    "aria-controls": `${replyId}-panel`,
+                  }}
+                  onClick={() => setPicked({ stamp: card.stamp, id: tab.id })}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div
+            id={`${replyId}-panel`}
+            className="hm-plan-body"
+            {...(tabs.length > 1
+              ? { role: "tabpanel", "aria-labelledby": `${replyId}-${shown?.id}` }
+              : {})}
+          >
+            <AnswerMarkdown text={shown?.body ?? card.offer.text} />
+          </div>
           <form className="hm-card-reply" onSubmit={sendReply}>
-            {field()}
-            {send}
+            {field("Request changes…")}
           </form>
           <div className="hm-card-actions">
             <button
@@ -107,11 +141,15 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
               type="button"
               className="hm-cbtn"
               disabled={busy}
-              onClick={() =>
-                void (typed
-                  ? answerText()
-                  : respond({ ...key(card.offer), kind: "plan", approve: false }))
-              }
+              onClick={() => (typed ? void answerText() : replyRef.current?.focus())}
+            >
+              Request changes
+            </button>
+            <button
+              type="button"
+              className="hm-cbtn hm-cbtn-quiet"
+              disabled={busy}
+              onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: false })}
             >
               Decline
             </button>
@@ -119,6 +157,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
         </>
       );
       break;
+    }
     case "question": {
       const { options, multiSelect, text: question } = card.offer;
       const picked = [...selected].sort((x, y) => x - y).map((i) => options?.[i]?.label ?? "");

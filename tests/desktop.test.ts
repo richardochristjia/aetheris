@@ -1150,7 +1150,7 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   await plan.waitFor();
   assert.doesNotMatch(await plan.innerText(), /revised/);
   await reply(page).fill("Use ISO dates");
-  await plan.getByRole("button", { name: "Send" }).click();
+  await plan.getByRole("button", { name: "Request changes" }).click();
   const revised = page.getByRole("article").filter({ hasText: "Prompt: Use ISO dates" });
   await revised.getByText(/revised/).waitFor();
   await revised.getByRole("button", { name: "Chat" }).click();
