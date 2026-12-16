@@ -74,7 +74,7 @@ export function ProposalCard({
         Start {nextKey(repository)}: {briefTitle(text)}?
       </h2>
       <p className="hm-card-ask">You asked: “{proposal.question}”</p>
-      <label className="hm-card-field">
+      <label className="hm-card-field fx">
         Proposed work
         <textarea
           rows={4}
