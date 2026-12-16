@@ -398,6 +398,27 @@ test("Home replies cite real facts and may propose only registered work", async 
   );
 });
 
+test("Home keeps focused code questions and retains uncited answers on mismatch", async () => {
+  const question = { ...proposal, mode: "question", brief: "What does the app do?" };
+  const reply = { answer: "Checking.", citations: [], proposal: question };
+  const request = { ...home, repositoryId: alpha.id };
+  assert.deepEqual((await ask(reply, { request })).proposal, {
+    ...question,
+    repositoryId: alpha.id,
+  });
+  for (const repository of ["beta", "missing"]) {
+    assert.deepEqual(await ask({ ...reply, proposal: { ...question, repository } }, { request }), {
+      answer: "Checking.",
+      citations: [],
+    });
+  }
+  const forge = { ...proposal, mode: "forge" };
+  assert.deepEqual((await ask({ ...reply, proposal: forge })).proposal, {
+    ...forge,
+    repositoryId: alpha.id,
+  });
+});
+
 test("Home masks the proposed brief and the history it sends back", async () => {
   let prompt = "";
   const result = await askHome(
@@ -434,7 +455,8 @@ test("a new Home ask supersedes the old one and shutdown cancels it", async (t) 
   const { project, profile } = gitFixture(t);
   const adapter = offlineAdapter("pi", async (spec, context, prompt) => {
     if (spec.role !== "first-mate") return;
-    if (/first question|hang/.test(prompt)) {
+    const { question } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+    if (question === "first question" || question === "hang") {
       await new Promise((resolve) => context.signal.addEventListener("abort", resolve));
       return;
     }

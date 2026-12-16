@@ -8,10 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import type { BriefingModel, HomeBriefing, Repository, TaskSummary } from "../../shared/contracts";
+import type { BriefingModel, Repository, TaskSummary } from "../../shared/contracts";
 import { attention, errorText } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-import type { Turn } from "./model";
+import type { Turn, WorkProposal } from "./model";
 import { pickModel } from "./panels";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
@@ -45,7 +45,7 @@ export function ChatBar({
   /** No First Mate model is signed in, so Xenon cannot answer. */
   onUnavailable: (unavailable: boolean) => void;
   /** Xenon drafted work. Nothing starts until the user accepts it. */
-  onProposal: (proposal: NonNullable<HomeBriefing["proposal"]>, question: string) => void;
+  onProposal: (proposal: WorkProposal, question: string) => void;
   /** Opens Settings → Repositories, where the First Mate model is chosen. */
   onChooseModel: () => void;
   /** Changes when Settings closes: re-read the models and the stored choice. */
@@ -120,7 +120,9 @@ export function ChatBar({
       });
       if (live.current !== id) return;
       patch({ reply: result.answer });
-      if (result.proposal) onProposal(result.proposal, text);
+      const { proposal } = result;
+      if (proposal && proposal.mode !== "question")
+        onProposal({ ...proposal, mode: proposal.mode }, text);
     } catch (error) {
       if (live.current !== id) return;
       patch({ reply: errorText(error, "Xenon couldn’t answer. Try again."), failed: true });

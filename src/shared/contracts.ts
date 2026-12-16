@@ -60,7 +60,7 @@ export interface HomeBriefing extends Briefing {
     repositoryId: string;
     repository: string;
     brief: string;
-    mode: z.infer<typeof taskMode>;
+    mode: z.infer<typeof proposalMode>;
   };
 }
 
