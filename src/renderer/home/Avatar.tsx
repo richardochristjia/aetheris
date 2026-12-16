@@ -56,7 +56,6 @@ export const AGENTS: Record<
     eye: "#5A0B33",
   },
 };
-export const SLOT_AGENTS: AgentId[] = ["he", "ne", "ar", "kr", "rn"];
 
 // Geometry is the 96x96 layer list of Avatar.dc.html, kept as its inline style strings.
 const css = (s: string): CSSProperties =>

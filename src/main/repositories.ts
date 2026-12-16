@@ -4,6 +4,8 @@ const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const alphanumerics = `${letters}0123456789`;
 
 /** A three-character task-key prefix for a repository name, distinct from every prefix in `taken`. */
+export const folderOf = (path: string) => basename(path) || path;
+
 export function prefixFor(name: string, taken: ReadonlySet<string>): string {
   const segment = name.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
   const own = segment
@@ -24,7 +26,7 @@ export function prefixFor(name: string, taken: ReadonlySet<string>): string {
 
 /** The name a repository shows: its folder, then parent/folder, then a numbered suffix. */
 export function displayName(path: string, taken: ReadonlySet<string>): string {
-  const folder = basename(path) || path;
+  const folder = folderOf(path);
   if (!taken.has(folder)) return folder;
   const parent = basename(dirname(path));
   const qualified = parent ? `${parent}/${folder}` : folder;

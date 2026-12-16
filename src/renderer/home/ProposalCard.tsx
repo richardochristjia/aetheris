@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useState } from "react";
 import type { Repository } from "../../shared/contracts";
 import type { NewTaskDraft } from "../NewTaskForm";
+import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { briefTitle, CREW_NAMES, chooseWorker, nextCrew, nextKey, type Proposal } from "./model";
 
@@ -51,8 +52,7 @@ export function ProposalCard({
       });
       onStarted();
     } catch (reason) {
-      const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
-      setError(detail || "Could not start the task. Try More options.");
+      setError(errorText(reason, "Could not start the task. Try More options."));
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { Answer } from "../../shared/session";
+import { errorText } from "../task-labels";
 import { CardThread } from "./CardThread";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
 
@@ -38,10 +39,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
       await request();
       api.answered(sentText);
     } catch (reason) {
-      setError(
-        (reason instanceof Error && reason.message.split("Error: ").at(-1)) ||
-          "Check the task and try again.",
-      );
+      setError(errorText(reason, "Check the task and try again."));
     } finally {
       setBusy(false);
     }

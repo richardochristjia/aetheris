@@ -1,21 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, chmodSync } from "node:fs";
-import { basename, join } from "node:path";
+import { chmodSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { displayName, prefixFor } from "./repositories";
-import { sessionResume } from "./session/manager";
-import type { EvidenceBaseline } from "./evidence";
 import {
   backend,
-  taskMode,
-  taskState,
-  workflowView,
   type Crew,
   type Repository,
-  type WorkflowView,
   type TaskSummary,
+  taskMode,
+  taskState,
+  type WorkflowView,
+  workflowView,
 } from "../shared/contracts";
+import type { EvidenceBaseline } from "./evidence";
+import { displayName, folderOf, prefixFor } from "./repositories";
+
+import { sessionResume } from "./session/manager";
 
 const task = z.strictObject({
   id: z.uuid(),
@@ -339,8 +340,6 @@ export class TaskStore {
     this.db.close();
   }
 }
-
-const folderOf = (path: string) => basename(path) || path;
 
 const repositorySelect = `SELECT r.id, r.name, r.path, r.prefix,
   (SELECT COUNT(*) FROM tasks t WHERE t.repositoryId = r.id) AS tasks FROM repositories r`;
