@@ -58,7 +58,7 @@ const question = z.object({
       z.object({
         label: z.string().max(500),
         description: z.string().max(2000).optional(),
-        preview: z.string().max(4000).optional(),
+        preview: z.string().optional(),
       }),
     )
     .max(4),

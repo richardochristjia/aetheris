@@ -121,7 +121,8 @@ function mockClaude(profile = "/fixture") {
                 } as SDKMessage;
                 continue;
               }
-              const asking = text === "question";
+              const long = text === "long";
+              const asking = text === "question" || long;
               const many = text === "questions";
               const reply = await options.canUseTool?.(
                 asking || many ? "AskUserQuestion" : "Bash",
@@ -145,7 +146,13 @@ function mockClaude(profile = "/fixture") {
                   : asking
                     ? {
                         questions: [
-                          { question: "Pick", options: [{ label: "One" }, { label: "Two" }] },
+                          {
+                            question: "Pick",
+                            options: [
+                              { label: "One", ...(long && { preview: "x".repeat(4001) }) },
+                              { label: "Two" },
+                            ],
+                          },
                         ],
                       }
                     : { command: "pwd" },
@@ -579,6 +586,17 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   await manager.close(mate);
   f.remove();
   assert.match((await f.adapter.discover()).issue ?? "", /Install Claude/);
+});
+
+test("Claude forwards a question whose option preview runs past 4000 characters", async () => {
+  const f = mockClaude();
+  const { manager, spec, events } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  await manager.prompt(key, "long");
+  assert.deepEqual(f.decisions, ["allow"]);
+  const offer = events.flatMap(({ data }) => (data.type === "offer" ? [data.offer] : []))[0];
+  assert.equal(offer?.kind === "question" && offer.options?.[0]?.preview?.length, 4001);
+  await manager.close(key);
 });
 
 async function makeWorkflow(root: string) {
