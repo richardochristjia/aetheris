@@ -29,6 +29,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [chat, setChat] = useState(false);
+  const [selected, setSelected] = useState<number[]>([]);
   const name = CREW_NAMES[card.task.crew];
   const conversation = card.task.conversation;
   const typed = text.trim();
@@ -81,6 +82,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
     </button>
   );
 
+  const step = card.kind === "question" ? card.offer.step : undefined;
   let body: ReactNode;
   let head: ReactNode = card.word;
   switch (card.kind) {
@@ -117,34 +119,70 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
         </>
       );
       break;
-    case "question":
+    case "question": {
+      const { options, multiSelect, text: question } = card.offer;
+      const picked = [...selected].sort((x, y) => x - y).map((i) => options?.[i]?.label ?? "");
+      const chosen = typed || picked.filter(Boolean).join(", ");
+      const choose = (index: number) =>
+        setSelected(
+          multiSelect
+            ? selected.includes(index)
+              ? selected.filter((i) => i !== index)
+              : [...selected, index]
+            : [index],
+        );
+      const submit = (event: FormEvent) => {
+        event.preventDefault();
+        if (chosen) void respond({ ...key(card.offer), kind: "question", text: chosen }, chosen);
+      };
       body = (
         <>
-          <div className="hm-card-text">{card.offer.text}</div>
-          {card.offer.options?.length ? (
-            <div className="hm-card-actions">
-              {card.offer.options.map(({ label: choice }) => (
-                <button
-                  type="button"
-                  className="hm-cbtn"
-                  key={choice}
-                  disabled={busy}
-                  onClick={() => setText(choice)}
-                >
-                  {choice}
-                </button>
-              ))}
+          <div className="hm-card-md">
+            <AnswerMarkdown text={question} />
+          </div>
+          {options?.length ? (
+            <div
+              className="hm-options"
+              {...{ role: multiSelect ? "group" : "radiogroup", "aria-label": question }}
+            >
+              {options.map((option, index) => {
+                const on = selected.includes(index);
+                return (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
+                  <div key={index}>
+                    <button
+                      type="button"
+                      {...{ role: multiSelect ? "checkbox" : "radio", "aria-checked": on }}
+                      className="hm-option"
+                      disabled={busy}
+                      onClick={() => choose(index)}
+                    >
+                      <span>
+                        <b>{option.label || `Option ${index + 1}`}</b>
+                        {option.recommended && <span className="hm-tag">Recommended</span>}
+                      </span>
+                      {option.description && (
+                        <span className="hm-option-desc">{option.description}</span>
+                      )}
+                    </button>
+                    {on && option.preview && (
+                      <pre className="hm-option-preview">{option.preview}</pre>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
-          <form className="hm-card-reply" onSubmit={sendReply}>
-            {field()}
-            <button type="submit" className="hm-cbtn hm-cbtn-primary" disabled={busy || !typed}>
+          <form className="hm-card-reply" onSubmit={submit}>
+            {field(options?.length ? "Something else…" : undefined)}
+            <button type="submit" className="hm-cbtn hm-cbtn-primary" disabled={busy || !chosen}>
               Answer
             </button>
           </form>
         </>
       );
       break;
+    }
     case "permission": {
       // The key is omitted when empty: the schema's `message` is min(1).
       const deny = () =>
@@ -272,8 +310,16 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
     <div className={chat ? "hm-pair hm-pair-open" : "hm-pair"}>
       <article className="hm-card" aria-busy={busy} aria-label={`${card.key} ${card.word}`}>
         <div className="hm-card-head">
+          {(card.kind === "question" || card.kind === "plan") && (
+            <i className="hm-dot hm-dot-waiting" aria-hidden />
+          )}
           <b>{card.key}</b> · {name} · <span className="hm-amber">{head}</span>
           {api.revised && " · revised"}
+          {step && step.total > 1 && (
+            <span className="hm-step">
+              Question {step.index} of {step.total}
+            </span>
+          )}
         </div>
         <h2 className="hm-card-title">{card.title}</h2>
         {api.sent ? (
