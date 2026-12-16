@@ -56,7 +56,7 @@ export function FirstMate({ task }: { task: TaskSummary }) {
     <section className="fx" aria-label="First Mate">
       {model ? (
         <form onSubmit={ask}>
-          <fieldset>
+          <fieldset disabled={pending}>
             <div className="section-heading">
               <h3>First Mate</h3>
               <button
