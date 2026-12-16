@@ -2020,7 +2020,7 @@ main.hm-home {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-.hm-tag {
+.hm-rec {
   margin-left: 8px;
   padding: 0 5px;
   border: 1px solid var(--accent);

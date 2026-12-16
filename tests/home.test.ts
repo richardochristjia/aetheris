@@ -722,6 +722,9 @@ test("titles come from the offer, never the brief", () => {
   const planOffer = { id: "p", revision: 1, kind: "plan" as const, text: "# Add CSV\nsteps" };
   const [plan] = cardsFrom([withOffers(task, planOffer as never)], [], none, new Map());
   assert.equal(plan?.title, "Plan: Add CSV");
+  const forgeOffer = { ...planOffer, text: "## Problem\nNotes lose dates\n## Solution\nKeep them" };
+  const [forgePlan] = cardsFrom([withOffers(task, forgeOffer as never)], [], none, new Map());
+  assert.equal(forgePlan?.title, "Plan: Notes lose dates");
   const [permission] = cardsFrom([withOffers(task, offer("x", "permission"))], [], none, new Map());
   assert.equal(permission?.title, "Run Bash?");
   for (const c of cardsFrom([withReply(task)], [], none, new Map())) {
