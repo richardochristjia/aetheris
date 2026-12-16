@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
+import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { Repository, SessionBackend } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 
 import { workerName as names } from "./TaskDetail";
+import { errorText } from "./task-labels";
 
 /** Work Xenon proposed, carried here by More options. */
 export interface NewTaskDraft {
@@ -78,8 +79,7 @@ export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDr
       const added = await window.aetheris.registerRepository();
       if (added) await reload(added.id);
     } catch (reason) {
-      const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
-      setError(detail || "Could not register the repository. Try again.");
+      setError(errorText(reason, "Could not register the repository. Try again."));
     }
   }
 
@@ -103,8 +103,7 @@ export function NewTaskForm({ close, draft }: { close(): void; draft?: NewTaskDr
       close();
     } catch (reason) {
       void reload();
-      const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
-      setError(detail || "Could not start task. Select the repository and try again.");
+      setError(errorText(reason, "Could not start task. Select the repository and try again."));
     } finally {
       setBusy(false);
     }

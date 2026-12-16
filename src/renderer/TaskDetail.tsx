@@ -4,8 +4,6 @@ import { FirstMate } from "./FirstMate";
 import { Session } from "./Session";
 import { attention, stateLabel } from "./task-labels";
 
-export { attention, stateLabel };
-
 export const workerName = { pi: "Pi", claude: "Claude", antigravity: "Antigravity" };
 const phases = {
   forge: "Forge",
@@ -19,22 +17,6 @@ const deliveryMode = {
   pr: "Pull request",
   "draft-pr": "Draft pull request",
 };
-
-export function progress(task: TaskSummary) {
-  const workflow = task.workflow;
-  const phase = workflow?.phase ?? task.mode;
-  const last = workflow?.steps.at(-1);
-  const delivery = workflow?.delivery;
-  return [
-    workflow?.saved && "Saved progress",
-    phase !== "ordinary" && phases[phase],
-    last && `${last.name} ${last.status}`,
-    delivery && `${deliveryMode[delivery.mode]} ${delivery.status}`,
-  ]
-    .filter(Boolean)
-    .map((item) => ` · ${item}`)
-    .join("");
-}
 
 const views = ["Workflow", "Graph", "Session", "First Mate"] as const;
 export function TaskDetail({ task, close }: { task: TaskSummary; close(): void }) {

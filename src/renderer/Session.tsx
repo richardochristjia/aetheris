@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ConversationView, TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
+import { errorText } from "./task-labels";
 
 function useRequest() {
   const [busy, setBusy] = useState(false);
@@ -13,10 +14,7 @@ function useRequest() {
       await request();
       return true;
     } catch (error) {
-      setError(
-        (error instanceof Error && error.message.split("Error: ").at(-1)) ||
-          "Check the current session and try again.",
-      );
+      setError(errorText(error, "Check the current session and try again."));
     } finally {
       setBusy(false);
     }

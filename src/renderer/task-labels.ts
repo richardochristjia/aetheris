@@ -26,3 +26,7 @@ export function attention(task: TaskSummary) {
   if (view?.checkSession || task.state === "awaiting-input" || task.workflow?.issue)
     return "Check session";
 }
+
+/** Electron prefixes IPC errors with "Error invoking remote method"; keep only the cause. */
+export const errorText = (reason: unknown, fallback: string) =>
+  (reason instanceof Error && reason.message.split("Error: ").at(-1)) || fallback;

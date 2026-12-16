@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { LabelMode } from "./model";
 
-// The Phase 5 layout shape. Phase 2 only reads and writes `railsHidden`; the rest round-trips.
 const panelId = z.enum(["activity", "tasks"]);
 export const panelsSetting = z.object({
   left: z.array(panelId).default(["activity"]),

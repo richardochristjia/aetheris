@@ -62,7 +62,6 @@ export function ChatBar({
   const model = models && pickModel(models, stored);
   const chip = repositories.find((r) => r.id === (chosen ?? repositoryId));
   const pending = turns.some((turn) => turn.reply === null);
-  const ready = Boolean(model);
   const reading = tasks
     .filter((t) => !chip || t.repository === chip.name)
     .sort((a, b) => Number(attention(b)) - Number(attention(a)))
@@ -166,7 +165,7 @@ export function ChatBar({
           className="hm-chip"
           aria-label="Project"
           value={chip?.id ?? ""}
-          disabled={!ready}
+          disabled={!model}
           onChange={(event) => setChosen(event.target.value)}
         >
           <option value="">Any</option>
@@ -182,7 +181,7 @@ export function ChatBar({
           type="text"
           aria-label="Message Xenon"
           placeholder={
-            !ready
+            !model
               ? "Xenon is unavailable"
               : firstRun
                 ? "Ask Xenon anything, or register a repository to start work"
@@ -191,7 +190,7 @@ export function ChatBar({
           maxLength={1000}
           autoComplete="off"
           value={question}
-          disabled={!ready}
+          disabled={!model}
           onChange={(event) => setQuestion(event.target.value)}
         />
         <span className="hm-pill-model">{model ? model.model : "no model"}</span>
@@ -204,7 +203,7 @@ export function ChatBar({
             type="submit"
             className="hm-send"
             aria-label="Send"
-            disabled={!ready || !question.trim()}
+            disabled={!model || !question.trim()}
           >
             <svg
               width="15"

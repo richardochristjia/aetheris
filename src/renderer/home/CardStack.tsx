@@ -7,7 +7,6 @@ const VIEWS: { id: CardView; label: string }[] = [
   { id: "list", label: "List" },
   { id: "conversation", label: "Conversation" },
 ];
-const SHOWN_TURNS = 3;
 
 /**
  * The tabbed card frame: Stack (one card, pager), List (rows) and Conversation (the Home turns).
@@ -151,7 +150,7 @@ export function CardStack({
           {turns.length === 0 ? (
             <p className="hm-notice">Nothing asked yet. Ask Xenon below.</p>
           ) : (
-            turns.slice(-SHOWN_TURNS).map((turn) => (
+            turns.map((turn) => (
               <div key={turn.id} className="hm-turn">
                 <span className="hm-ask">{turn.ask}</span>
                 <span className="hm-reply">{turn.reply ?? "Xenon is reading…"}</span>
