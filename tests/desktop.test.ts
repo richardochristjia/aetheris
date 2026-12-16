@@ -667,6 +667,15 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await page.keyboard.press("Escape");
   assert.equal(await waitMotion(), 1);
   assert.equal(await viewer.evaluate((el) => el.scrollTop), 125);
+  const end = await viewer.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  await button("Expand cards").click();
+  await waitMotion();
+  await button("Restore cards").click();
+  await waitMotion();
+  assert.equal(await viewer.evaluate((el) => el.scrollTop), end);
   await draft.focus();
   await page.keyboard.press("Escape");
   await button(/Reopen cards · 1/).waitFor();
