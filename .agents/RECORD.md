@@ -59,3 +59,7 @@ Entries are added or amended **only with human approval**.
 - (home) A card reply is delivered to the waiting or finished task's own worker session.
 - (delivery) Aetheris shows the delivery a task made and never merges branches itself.
 - (settings) Project focus, crew labels and panel layout persist to the task store.
+- (home) New task opens as a draft entry on top of Home's card stack.
+- (home) A task's record opens as an entry on Home's card stack, and hiding it shows the entry behind.
+- (settings) Settings stands in front of Home with the card stack hidden.
+- (design) Form fields share one glass-well style, and every dropdown uses the customizable select's glass menu.
