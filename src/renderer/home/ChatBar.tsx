@@ -11,7 +11,7 @@ import {
 import type { BriefingModel, Repository, TaskSummary } from "../../shared/contracts";
 import { attention, errorText } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-import type { Turn, WorkProposal } from "./model";
+import { questionTask, questionStatus, type Turn, type WorkProposal } from "./model";
 import { pickModel } from "./panels";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
@@ -57,10 +57,17 @@ export function ChatBar({
   const [stored, setStored] = useState<unknown>();
   const [chosen, setChosen] = useState<string>();
   const [question, setQuestion] = useState("");
+  const [starting, setStarting] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
   // The ask whose result may still land; Stop and a newer ask make an older result stale.
   const live = useRef(0);
+  useEffect(
+    () => () => {
+      live.current = 0;
+    },
+    [],
+  );
   const model = models && pickModel(models, stored);
   const chip = repositories.find((r) => r.id === (chosen ?? repositoryId));
   const pending = turns.some((turn) => turn.reply === null);
@@ -99,7 +106,7 @@ export function ChatBar({
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
-    if (!model || pending || !text) return;
+    if (!model || pending || live.current || !text) return;
     const id = nextId.current++;
     live.current = id;
     const patch = (change: Partial<Turn>) =>
@@ -111,21 +118,38 @@ export function ChatBar({
     setQuestion("");
     onTurns((all) => [...all, { id, ask: text, reply: null, failed: false }].slice(-KEPT_TURNS));
     const { backend, provider, model: name, account } = model;
+    const selection = { backend, provider, model: name, account };
+    let fallback = "Xenon couldn’t answer. Try again.";
     try {
       const result = await window.aetheris.askHome({
-        selection: { backend, provider, model: name, account },
+        selection,
         question: text,
         repositoryId: chip?.id,
         history,
       });
       if (live.current !== id) return;
-      patch({ reply: result.answer });
       const { proposal } = result;
-      if (proposal && proposal.mode !== "question")
-        onProposal({ ...proposal, mode: proposal.mode }, text);
+      if (proposal?.mode === "question") {
+        fallback = "Could not start the reader. Check the worker connection.";
+        const connections = await window.aetheris.discover();
+        if (live.current !== id) return;
+        const input = questionTask(connections, selection, proposal);
+        // Once IPC starts, Stop can no longer cancel this submission.
+        setStarting(true);
+        const task = await window.aetheris.startTask(input);
+        if (live.current === id) patch({ reply: questionStatus(task) });
+        return;
+      }
+      patch({ reply: result.answer });
+      if (proposal) onProposal({ ...proposal, mode: proposal.mode }, text);
     } catch (error) {
       if (live.current !== id) return;
-      patch({ reply: errorText(error, "Xenon couldn’t answer. Try again."), failed: true });
+      patch({ reply: errorText(error, fallback), failed: true });
+    } finally {
+      if (live.current === id) {
+        live.current = 0;
+        setStarting(false);
+      }
     }
   }
 
@@ -230,7 +254,7 @@ export function ChatBar({
         <span className="hm-pill-model" title={model?.model}>
           {model ? model.model.replace(/^claude-/, "").replace(/-\d{8}$/, "") : "no model"}
         </span>
-        {pending ? (
+        {pending && !starting ? (
           <button type="button" className="hm-stop" aria-label="Stop Xenon" onClick={stop}>
             <span />
           </button>
@@ -239,7 +263,7 @@ export function ChatBar({
             type="submit"
             className="hm-send"
             aria-label="Send"
-            disabled={!model || !question.trim()}
+            disabled={pending || !model || !question.trim()}
           >
             <svg
               width="15"

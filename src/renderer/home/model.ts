@@ -4,12 +4,15 @@ import {
   type Crew,
   crewNames,
   type HomeBriefing,
+  type HomeAsk,
+  type NewTask,
   isRunning,
   type Repository,
   type TaskDiff,
   type TaskSummary,
 } from "../../shared/contracts";
 import type { Connection, ModelOption, Offer } from "../../shared/session";
+import { modelKey } from "./panels";
 import { attention, stateLabel } from "../task-labels";
 
 export const DEG = Math.PI / 180;
@@ -458,6 +461,35 @@ export function chooseWorker(
   return { option, mode: mode === "forge" && option.workflow ? "forge" : "ordinary" };
 }
 
+export function questionTask(
+  connections: readonly Connection[],
+  selection: HomeAsk["selection"],
+  proposal: Pick<NewTask, "repositoryId" | "brief">,
+): NewTask {
+  const workers = connections.flatMap((c) =>
+    c.options.filter((o) => o.backend !== "antigravity" && o.roles.includes("worker")),
+  );
+  const choice = workers.find((o) => modelKey(o) === modelKey(selection)) ?? workers[0];
+  if (!choice) throw new Error("Connect a Pi or Claude worker, then ask Xenon again.");
+  const { backend, provider, account, model } = choice;
+  return {
+    backend,
+    provider,
+    account,
+    model,
+    repositoryId: proposal.repositoryId,
+    brief: proposal.brief,
+    base: "HEAD",
+    readOnly: true,
+  };
+}
+
+export function questionStatus(task: TaskSummary) {
+  if (task.state === "failed")
+    throw new Error(task.issue ?? "Could not start the reader. Check the worker connection.");
+  return `${CREW_NAMES[task.crew]} is reading ${task.repository} (${task.key})`;
+}
+
 export interface ProposedRow {
   id: number;
   key: string;
@@ -749,7 +781,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const status = task.workflow?.delivery?.status;
   const delivered = status === "reported" || status === "verified";
   const finished = task.state === "completed" || task.state === "stopped";
-  if (reply && !work && !delivered) {
+  if (reply && (task.readOnly || (!work && !delivered))) {
     return [
       {
         ...base,
@@ -757,7 +789,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         stamp: `${reply.id}:${reply.revision}`,
         kind: "check-in",
         word: "check-in",
-        title: `${name} is waiting for you`,
+        title: task.readOnly ? `${name} answered` : `${name} is waiting for you`,
         reply,
       },
     ];

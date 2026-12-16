@@ -50,6 +50,8 @@ import {
   wrapAngle,
   briefTitle,
   chooseWorker,
+  questionTask,
+  questionStatus,
   draftedLine,
   nextCrew,
   nextKey,
@@ -551,6 +553,48 @@ const connection = (...options: ModelOption[]): Connection => ({
   options,
 });
 
+test("questions prefer the exact selected worker then fall back only to eligible workers", () => {
+  const proposal = { repositoryId: crypto.randomUUID(), brief: "Explain" };
+  const selection = {
+    backend: "claude",
+    provider: "offline",
+    model: "demo",
+    account: "personal",
+  } as const;
+  const pi = option("pi");
+  const selected = option("claude", selection);
+  const others = [
+    connection(option("antigravity")),
+    connection(option("claude", { roles: ["first-mate"] })),
+  ];
+  assert.throws(() => questionTask(others, selection, proposal), /Connect a Pi or Claude/);
+  assert.throws(() => questionTask([], selection, proposal), /Connect/);
+  const workers = [
+    ...others,
+    connection(pi),
+    connection(
+      option("claude"),
+      option("claude", { ...selection, provider: "other" }),
+      option("claude", { ...selection, model: "other" }),
+    ),
+  ];
+  assert.deepEqual(questionTask([...workers, connection(selected)], selection, proposal), {
+    ...proposal,
+    ...selection,
+    base: "HEAD",
+    readOnly: true,
+  });
+  assert.equal(questionTask(workers, selection, proposal).backend, "pi");
+  assert.equal(
+    questionStatus(summary({ crew: "ar", key: "APP-14", repository: "beta" })),
+    "Argon is reading beta (APP-14)",
+  );
+  assert.throws(
+    () => questionStatus(summary({ state: "failed", issue: "Sign in again." })),
+    /Sign in again/,
+  );
+});
+
 test("the worker is the first worker option; Forge takes the first that supports workflow", () => {
   const pi = option("pi");
   const claude = option("claude", { workflow: true });
@@ -680,6 +724,9 @@ test("permission cards hide the deny field on Antigravity", () => {
 
 test("an idle reply is a check-in, or a result with a diff or reported delivery", () => {
   assert.deepEqual(kinds([withReply(summary())]), ["check-in"]);
+  const [answer] = cardsFrom([withReply(summary({ readOnly: true, diff }))], [], none, new Map());
+  assert.equal(answer.kind, "check-in");
+  assert.equal(answer.title, "Helium answered");
   assert.deepEqual(kinds([withReply(summary({ diff }))]), ["result"]);
   const delivery = (status: "planned" | "reported" | "verified") => ({
     phase: "ship-plan" as const,
