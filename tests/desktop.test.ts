@@ -1161,6 +1161,34 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   await app.close();
 });
 
+test("desktop: an ask forge task walks option and plan cards", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
+  const first = page.getByRole("article").filter({ hasText: "Question 1 of 2" });
+  await first.waitFor();
+  await first.getByText("Recommended", { exact: true }).waitFor();
+  assert.equal(await first.locator('[aria-checked="true"]').count(), 0);
+  await first.getByRole("radio", { name: /Keep/ }).click();
+  await first.getByText("2026-12-16 → 2026-12-16").waitFor();
+  await first.getByRole("button", { name: "Answer", exact: true }).click();
+  const second = page.getByRole("article").filter({ hasText: "Question 2 of 2" });
+  await second.waitFor();
+  await second.getByRole("checkbox", { name: /Today/ }).click();
+  await second.getByRole("checkbox", { name: /Archive/ }).click();
+  await second.getByRole("button", { name: "Answer", exact: true }).click();
+  const plan = page.getByRole("article").filter({ has: page.getByRole("tab", { name: "Tests" }) });
+  await plan.waitFor();
+  for (const name of ["Plan", "Phases", "Criteria", "Tests"]) {
+    await plan.getByRole("tab", { name }).waitFor();
+  }
+  await plan.getByRole("tab", { name: "Criteria" }).click();
+  await plan.getByText("Dates retained").waitFor();
+  await plan.getByRole("button", { name: "Approve plan" }).click();
+  await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();
+  await app.close();
+});
+
 test("desktop: denying a permission card with text puts the text in the failure", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);

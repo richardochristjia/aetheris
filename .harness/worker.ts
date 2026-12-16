@@ -13,10 +13,43 @@ const forge: Scenario = async (spec, context, text) => {
     context.emit({ type: "text", text: `New reply received: ${text}` });
   } else if (text.startsWith(`/${commands.forge} `)) {
     if (text.includes("[pr]")) pull.add(spec.taskId);
-    context.emit({
-      type: "text",
-      text: "Should the notes retain their dates?",
-    });
+    if (text.includes("[ask]")) {
+      await context.request({
+        kind: "question",
+        id: "ask-0",
+        revision: 1,
+        text: "Keep the dates?",
+        options: [
+          {
+            label: "Keep",
+            description: "Leave dates as they are.",
+            recommended: true,
+            preview: "2026-12-16 → 2026-12-16",
+          },
+          { label: "Drop", description: "Remove all dates." },
+        ],
+        step: { index: 1, total: 2 },
+      });
+      const answer = await context.request({
+        kind: "question",
+        id: "ask-1",
+        revision: 1,
+        text: "Which notes?",
+        multiSelect: true,
+        options: [{ label: "Today" }, { label: "Archive" }],
+        step: { index: 2, total: 2 },
+      });
+      const picked = answer?.kind === "question" ? answer.text : "";
+      context.emit({
+        type: "text",
+        text: `## Problem\nUnclear notes\n## Solution\nEdit notes\nPrompt: ${text} (${picked})\n## Phases\n1. Edit\n## Acceptance criteria\nDates retained\n## Test cases\nNotes keep dates`,
+      });
+    } else {
+      context.emit({
+        type: "text",
+        text: "Should the notes retain their dates?",
+      });
+    }
   } else if (text === `/${commands.approvePlan}`) {
     const root = join(spec.worktree, ".plans", "notes");
     await mkdir(join(spec.worktree, ".plans"));
@@ -73,7 +106,7 @@ const forge: Scenario = async (spec, context, text) => {
   } else {
     context.emit({
       type: "text",
-      text: `## Problem\nUnclear notes\n## Solution\nEdit notes\n## Acceptance criteria\nDates retained\nPrompt: ${text}`,
+      text: `## Problem\nUnclear notes\n## Solution\nEdit notes\nPrompt: ${text}\n## Acceptance criteria\nDates retained`,
     });
   }
 };
