@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import type { TaskState, TaskSummary } from "../src/shared/contracts";
 import { AGENTS } from "../src/renderer/home/Avatar";
@@ -54,6 +55,11 @@ import {
   nextKey,
   type Proposal,
   proposedRows,
+  hideEntry,
+  openDraft,
+  openRecord,
+  removeEntry,
+  stackItems,
 } from "../src/renderer/home/model";
 import type { Connection, ModelOption } from "../src/shared/session";
 import { createOrbitLoop, type OrbitLoopDeps } from "../src/renderer/home/orbit-loop";
@@ -872,4 +878,88 @@ test("settings parse to safe values", () => {
   assert.equal(parseFocus("abc"), "abc");
   assert.equal(parseFocus(null), null);
   assert.equal(parseFocus(7), null);
+});
+
+test("openRecord keeps one entry per task and brings it forward", () => {
+  const a = summary();
+  const b = summary();
+  const once = openRecord(openRecord([], a), b);
+  assert.deepEqual(
+    once.map((e) => e.id),
+    [`record:${b.id}`, `record:${a.id}`],
+  );
+  const again = openRecord(once, a);
+  assert.deepEqual(
+    again.map((e) => e.id),
+    [`record:${a.id}`, `record:${b.id}`],
+  );
+  assert.equal(again[0]?.title, "Do the thing");
+});
+
+test("openDraft stacks a new draft, or brings the newest one forward", () => {
+  const first = openDraft([], { brief: "keep me", mode: "ordinary" }, "draft:1");
+  const withRecord = openRecord(first, summary());
+  const same = openDraft(withRecord, undefined, "draft:2");
+  assert.equal(same.length, 2);
+  assert.equal(same[0]?.id, "draft:1");
+  assert.equal(openDraft([], undefined, "draft:3")[0]?.id, "draft:3");
+  const more = openDraft(first, { brief: "second", mode: "forge" }, "draft:4");
+  assert.deepEqual(
+    more.map((e) => e.id),
+    ["draft:4", "draft:1"],
+  );
+});
+
+test("hiding a draft parks it at the back; hiding a record removes it", () => {
+  const task = summary();
+  const entries = openRecord(openDraft([], { brief: "b", mode: "ordinary" }, "draft:1"), task);
+  assert.deepEqual(
+    hideEntry(entries, `record:${task.id}`).map((e) => e.id),
+    ["draft:1"],
+  );
+  const hidden = hideEntry(entries, "draft:1");
+  assert.deepEqual(
+    hidden.map((e) => e.id),
+    [`record:${task.id}`, "draft:1"],
+  );
+  assert.equal(hidden[1]?.kind === "draft" && hidden[1].parked, true);
+  assert.deepEqual(
+    removeEntry(entries, "draft:1").map((e) => e.id),
+    [`record:${task.id}`],
+  );
+});
+
+test("stackItems puts entries before cards, drops records of missing tasks and shows parked drafts only behind something", () => {
+  const live = summary();
+  const gone = summary();
+  const card = cardsFrom(
+    [withOffers(summary(), offer("q", "question"))],
+    [],
+    new Set(),
+    new Map(),
+  )[0];
+  assert.ok(card);
+  const entries = openRecord(openRecord([], gone), live);
+  const items = stackItems(entries, card ? [card] : [], [live]);
+  assert.deepEqual(
+    items.map((i) => i.id),
+    [`record:${live.id}`, ...(card ? [card.id] : [])],
+  );
+  const parked = hideEntry(openDraft([], { brief: "x", mode: "ordinary" }, "draft:1"), "draft:1");
+  assert.deepEqual(stackItems(parked, [], []), []);
+  assert.deepEqual(
+    stackItems(parked, card ? [card] : [], [])
+      .map((i) => i.id)
+      .at(-1),
+    "draft:1",
+  );
+});
+
+test("the renderer has no dialog element or showModal call", () => {
+  const files = readdirSync("src/renderer", { recursive: true, encoding: "utf8" }).filter((f) =>
+    /\.tsx?$/.test(f),
+  );
+  for (const file of files) {
+    assert.doesNotMatch(readFileSync(`src/renderer/${file}`, "utf8"), /<dialog|showModal/, file);
+  }
 });

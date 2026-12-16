@@ -937,3 +937,175 @@ test("desktop: the window never gets narrower than the Tasks rail needs", async 
   await page.getByRole("region", { name: "Tasks" }).getByText("Narrow window").waitFor();
   await app.close();
 });
+
+const draftForm = (page: Page) => page.getByRole("form", { name: "New task" });
+const recordOf = (page: Page) => page.getByRole("region", { name: "Task details" });
+const hitsInside = (page: Page, point: { x: number; y: number }, selector: string) =>
+  page.evaluate(({ x, y, selector }) => !!document.elementFromPoint(x, y)?.closest(selector), {
+    ...point,
+    selector,
+  });
+const centre = async (locator: Locator) => {
+  const box = await locator.boundingBox();
+  assert.ok(box);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+test("desktop: New task is a stack entry that Esc hides with its brief and Discard removes", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes", "claude", "forge");
+  await startFrom(page, button, "Inspect notes", "antigravity");
+  await page.getByText("1 / 2", { exact: true }).waitFor();
+  await button("New task").click();
+  await draftForm(page).waitFor();
+  await page.getByText("1 / 3", { exact: true }).waitFor();
+  // Keyboard-only select: Space opens, ArrowDown moves, Enter chooses, and the picker closes.
+  const worker = page.getByLabel("Worker");
+  const before = await worker.inputValue();
+  await worker.focus();
+  await page.keyboard.press("Space");
+  await page.locator("select:open").waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.locator("select:open").waitFor({ state: "hidden" });
+  assert.notEqual(await worker.inputValue(), before);
+  await page.getByLabel("Brief").fill("Keep this brief");
+  // Escape inside an open picker closes the picker only.
+  const repository = draftForm(page).getByRole("combobox", { name: "Repository" });
+  await repository.focus();
+  await page.keyboard.press("Space");
+  await page.locator("select:open").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("select:open").waitFor({ state: "hidden" });
+  assert.equal(await draftForm(page).count(), 1);
+  // A second Escape hides the entry; reopening shows the same draft.
+  await page.getByLabel("Brief").focus();
+  await page.keyboard.press("Escape");
+  await draftForm(page).waitFor({ state: "hidden" });
+  await button("New task").click();
+  await draftForm(page).waitFor();
+  assert.equal(await page.getByLabel("Brief").inputValue(), "Keep this brief");
+  await button("Discard").click();
+  await draftForm(page).waitFor({ state: "hidden" });
+  await page.getByText("1 / 2", { exact: true }).waitFor();
+  await button("New task").click();
+  assert.equal(await page.getByLabel("Brief").inputValue(), "");
+});
+
+test("desktop: Esc does nothing while Start task is in flight", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  // shortcut: reaches Electron's private handler table; only delays one call.
+  await app.evaluate(({ ipcMain }) =>
+    new Function(
+      "ipcMain",
+      `const handlers = ipcMain._invokeHandlers;
+      const original = handlers.get("tasks:start");
+      if (!original) throw new Error("tasks:start has no handler");
+      const gate = new Promise((resolve) => { globalThis.releaseStart = resolve; });
+      handlers.set("tasks:start", async (...args) => { await gate; return original(...args); });`,
+    )(ipcMain),
+  );
+  await button("New task").click();
+  await button("Register…").click();
+  await page.getByLabel("Brief").fill("Slow start");
+  await button("Start task").click();
+  await draftForm(page).locator("fieldset:disabled").first().waitFor();
+  await page.evaluate(() =>
+    document
+      .querySelector('form[aria-label="New task"] h2')
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+  );
+  await page.waitForTimeout(300);
+  assert.equal(await draftForm(page).count(), 1);
+  await app.evaluate("globalThis.releaseStart()");
+  await draftForm(page).waitFor({ state: "hidden" });
+});
+
+test("desktop: a task record opens on top of an empty stack, hit-tests as the top layer and Esc hides it", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Check the repository", "pi");
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Check the repository/ })
+    .click();
+  const record = recordOf(page);
+  await record.waitFor();
+  assert.ok(await hitsInside(page, await centre(record), '[aria-label="Task details"]'));
+  await record.getByRole("heading", { name: "Check the repository" }).click();
+  await page.keyboard.press("Escape");
+  await record.waitFor({ state: "hidden" });
+  await page.getByRole("region", { name: "Cards" }).waitFor({ state: "hidden" });
+});
+
+test("desktop: Settings sits in front of the orbit, switches tabs, persists the First Mate model and Esc returns", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const { app, page } = await launchWorkflow(t, projects[0], profile);
+  await page.getByRole("button", { name: "New task" }).waitFor();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("briefing:models");
+    ipcMain.handle("briefing:models", () =>
+      ["claude-a", "claude-b"].map((model) => ({
+        model,
+        account: "fixture",
+        provider: "offline",
+        backend: "claude",
+        label: model,
+      })),
+    );
+  });
+  await page.evaluate(() => window.aetheris.discover());
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.evaluate(
+    (repositoryId) =>
+      window.aetheris.startTask({
+        account: "fixture",
+        provider: "offline",
+        model: "demo",
+        base: "main",
+        backend: "pi",
+        brief: "Orbiting",
+        repositoryId,
+      }),
+    repository.id,
+  );
+  const crew = page.locator(".hm-crew-btn").first();
+  await crew.waitFor({ state: "attached" });
+  const former = await crew.boundingBox();
+  assert.ok(former);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings" });
+  const inside = 'section[aria-label="Settings"]';
+  const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  assert.ok(await hitsInside(page, { x: size.width / 2, y: size.height / 2 }, inside));
+  if (former) {
+    assert.ok(
+      await hitsInside(
+        page,
+        { x: former.x + former.width / 2, y: former.y + former.height / 2 },
+        inside,
+      ),
+    );
+  }
+  for (const name of ["Panels", "Repositories", "Appearance"]) {
+    await settings.getByRole("tab", { name }).click();
+    assert.equal(await settings.getByRole("tab", { name }).getAttribute("aria-selected"), "true");
+  }
+  await settings.getByRole("tab", { name: "Repositories" }).click();
+  const model = settings.getByRole("combobox", { name: "First Mate model" });
+  const last = model.locator("option", { hasText: "claude-b" });
+  await last.waitFor({ state: "attached" });
+  const choice = (await last.getAttribute("value")) as string;
+  await model.selectOption(choice);
+  await page.waitForFunction(
+    async (v) => (await window.aetheris.getSetting("firstMateModel")) === v,
+    choice,
+  );
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "New task" }).waitFor();
+  await app.close();
+});
