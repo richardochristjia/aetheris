@@ -88,6 +88,8 @@ export class TaskRunner {
   private readonly diffs = new Map<string, TaskDiff>();
   private readonly paths = new Map<string, readonly string[]>();
   private readonly refreshing = new Set<string>();
+  // A refresh asked for mid-flight may miss the latest edits, so it reruns once after.
+  private readonly dirty = new Set<string>();
   private tick: NodeJS.Timeout | undefined;
 
   constructor(
@@ -169,7 +171,11 @@ export class TaskRunner {
 
   private async refreshDiff(taskId: string) {
     const task = this.store.get(taskId);
-    if (!task || this.refreshing.has(taskId)) return;
+    if (!task) return;
+    if (this.refreshing.has(taskId)) {
+      this.dirty.add(taskId);
+      return;
+    }
     this.refreshing.add(taskId);
     try {
       const { paths, ...diff } = await diffSummary(task.worktree, task.base);
@@ -179,6 +185,8 @@ export class TaskRunner {
       return;
     } finally {
       this.refreshing.delete(taskId);
+      // Shutdown closes the store, so a rerun then would throw.
+      if (this.dirty.delete(taskId) && !this.closing) void this.refreshDiff(taskId);
     }
     if (!this.closing) this.changed();
   }

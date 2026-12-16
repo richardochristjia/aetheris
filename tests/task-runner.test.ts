@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { mock } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -431,6 +432,56 @@ test("a change summary appears once a turn ends and is absent before", async (t)
     files: [{ path: "added.txt", added: 2, removed: 0 }],
     more: 0,
   });
+  await runner.shutdown();
+});
+
+test("a turn that ends while a refresh is in flight is still counted", async (t) => {
+  const { project, profile } = gitFixture(t);
+  // A git shim holds the first refresh's untracked-file listing after reading it.
+  const bin = join(profile, "bin");
+  const hold = join(profile, "hold");
+  const seen = join(profile, "seen");
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" ls-files "*) if [ -e '${hold}' ]; then
+  '${real}' "$@" > '${profile}/out'; code=$?; touch '${seen}'
+  while [ -e '${hold}' ]; do sleep 0.02; done
+  cat '${profile}/out'; exit $code
+fi;; esac
+exec '${real}' "$@"
+`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+  });
+  let worker: { worktree: string; context: SessionContext } | undefined;
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("pi", async (spec, context) => {
+      assert.ok(spec.worktree);
+      writeFileSync(join(spec.worktree, "a.txt"), "a\n");
+      writeFileSync(hold, "");
+      worker = { worktree: spec.worktree, context };
+    }),
+  ]);
+  await runner.discover();
+  await runner.start({ project, base: "main", ...selection, brief: "Edit" });
+  // The turn-end refresh is now held; the task's last edit and end land behind it.
+  for (let i = 0; i < 100 && !existsSync(seen); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(worker && existsSync(seen));
+  writeFileSync(join(worker.worktree, "late.txt"), "late\n");
+  worker.context.emit({ type: "end", state: "completed" });
+  assert.equal(runner.list()[0].state, "completed");
+  rmSync(hold);
+  const files = () => runner.list()[0].diff?.files.map((file) => file.path);
+  for (let i = 0; i < 100 && !files()?.includes("late.txt"); i++)
+    await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(files(), ["a.txt", "late.txt"]);
   await runner.shutdown();
 });
 
