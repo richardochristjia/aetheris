@@ -141,6 +141,7 @@ function mockClaude(profile = "/fixture") {
                           ],
                         },
                         { question: "Which?", multiSelect: true, options: [{ label: "A" }] },
+                        { question: "Why?", options: [{ label: "B" }] },
                       ],
                     }
                   : asking
@@ -161,7 +162,7 @@ function mockClaude(profile = "/fixture") {
               if (reply?.behavior === "allow" && asking)
                 assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
               if (reply?.behavior === "allow" && many)
-                assert.deepEqual(reply.updatedInput?.answers, { "Keep?": "Two", "Which?": "Two" });
+                assert.deepEqual(reply.updatedInput?.answers, { "Keep?": "Two", "Which?": "Two", "Why?": "Two" });
               if (!many) decisions.push(reply?.behavior ?? "none");
               if (reply?.behavior === "deny") denials.push(reply.message);
               yield {
@@ -550,7 +551,7 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
           { label: "Keep", description: "As is", preview: "a -> a", recommended: true },
           { label: "Drop" },
         ],
-        step: { index: 1, total: 2 },
+        step: { index: 1, total: 3 },
       },
       {
         kind: "question",
@@ -559,7 +560,15 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
         text: "Which?",
         options: [{ label: "A" }],
         multiSelect: true,
-        step: { index: 2, total: 2 },
+        step: { index: 2, total: 3 },
+      },
+      {
+        kind: "question",
+        id: "questions-2",
+        revision: 1,
+        text: "Why?",
+        options: [{ label: "B" }],
+        step: { index: 3, total: 3 },
       },
     ],
   );
