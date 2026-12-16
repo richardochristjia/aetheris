@@ -271,10 +271,7 @@ form fieldset p {
   font-size: 13px;
 }
 .actions,
-.section-heading,
-.sheet-header,
-.detail-header,
-.new-task footer {
+.section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -290,185 +287,22 @@ form fieldset p {
   font-size: 14px;
   font-weight: 600;
 }
-.sheet-header,
-.detail-header,
 .st-top {
   padding: 16px 24px;
   border-bottom: 1px solid var(--hairline);
   background: linear-gradient(110deg, #8cc8ff0d, transparent);
 }
-.sheet-header h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.new-task > fieldset {
-  display: block;
-}
-.task-setup {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(330px, 1fr);
-}
-.task-setup > * {
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 16px;
-}
-.task-setup aside {
-  background: #07090e66;
-  border-left: 1px solid var(--hairline);
-}
-.fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.fields label {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-.brief {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-}
-.brief textarea {
-  flex: 1 0 auto;
-  min-height: 200px;
-  padding: 12px;
-}
-.workflow {
-  gap: 10px;
-}
-.workflow legend {
-  padding: 0;
-  margin-bottom: 8px;
-}
-.workflow label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--void);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px;
-  cursor: pointer;
-}
-.workflow input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-.workflow small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-  margin-top: 3px;
-}
-.workflow label:has(:checked),
-.workflow label:hover {
-  border-color: #8cc8ff88;
-  background: #8cc8ff0d;
-  color: var(--accent);
-}
-.new-task footer {
-  position: sticky;
-  bottom: 0;
-  padding: 16px 24px;
-  background: var(--void);
-  border-top: 1px solid var(--hairline);
-}
-.new-task :where(footer) .actions {
-  flex: none;
-}
-.task-error[role="alert"] {
-  padding: 0 24px 16px;
-}
-@media (max-height: 650px) {
-  .task-setup > * {
-    gap: 10px;
-    padding: 16px 24px;
-  }
-  .workflow label {
-    padding: 8px 12px;
-  }
-  .brief textarea {
-    min-height: 130px;
-  }
-  .new-task footer,
-  .sheet-header {
-    padding-block: 10px;
-  }
-}
-@media (max-width: 800px) {
-  .task-setup,
-  .fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .task-setup aside {
-    border-left: 0;
-    border-top: 1px solid var(--hairline);
-  }
-  .new-task footer {
-    flex-wrap: wrap;
-  }
-}
-.detail-header > div {
-  min-width: 0;
-}
-.detail-header h2 {
-  max-height: 18vh;
-  overflow: auto;
-  margin-top: 6px;
-  white-space: pre-wrap;
-}
-.metadata {
-  display: block;
-  color: var(--muted);
-  font-size: 13px;
-  margin-top: 4px;
-}
-.detail-header .metadata {
-  font: 12px var(--mono);
-  color: var(--accent);
-}
-.detail-body {
-  padding: 24px;
-}
-.detail-body > section > :first-child {
-  margin-top: 0;
-}
-.switcher {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--hairline);
-}
-.switcher button,
 .st-nav button,
 .st-seg button {
   color: var(--muted);
   background: transparent;
   border-color: transparent;
 }
-.switcher button[aria-pressed="true"],
 .st-nav button[aria-current="page"],
 .st-seg button[aria-pressed="true"] {
   background: #8cc8ff12;
   color: var(--accent);
   border-color: #8cc8ff33;
-}
-.switcher .attention {
-  margin-left: auto;
-  color: var(--amber);
-  border-color: var(--line);
 }
 .message {
   max-height: 38vh;
@@ -1974,6 +1808,10 @@ main.hm-home {
 .hm-word-result {
   color: var(--text-2);
 }
+.hm-word-draft,
+.hm-word-task {
+  color: var(--text-2);
+}
 .hm-list-key {
   flex: none;
   width: 56px;
@@ -2043,6 +1881,12 @@ main.hm-home {
 }
 .hm-stack:has(.hm-pair-open) {
   max-width: 920px;
+}
+.hm-stack:has(.hm-entry-draft) {
+  max-width: 600px;
+}
+.hm-stack:has(.hm-entry-record) {
+  max-width: 680px;
 }
 .hm-card-text {
   max-height: 180px;
@@ -2457,6 +2301,163 @@ pre.hm-card-text {
   filter: brightness(1.1);
 }
 
+/* Stack entries: the new-task draft and a task's record, glass cards in front of the waiting cards. */
+.hm-stack-entry {
+  padding: 20px 22px 22px;
+  max-height: calc(100dvh - 220px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.hm-stack-entry .hm-aside {
+  top: 16px;
+  right: 16px;
+}
+.hm-entry-draft {
+  max-width: 600px;
+}
+.hm-entry-record {
+  max-width: 680px;
+}
+.new-task h2 {
+  margin: 0 0 14px;
+  padding-right: 32px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.new-task > fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.new-task .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.new-task textarea {
+  min-height: 112px;
+}
+.register {
+  align-self: flex-start;
+  margin-top: -8px;
+}
+.workflow {
+  gap: 6px;
+}
+.workflow legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.seg > label {
+  position: relative;
+  cursor: pointer;
+}
+.seg input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.seg > label:has(:focus-visible) {
+  box-shadow: 0 0 0 3px rgba(140, 200, 255, 0.3);
+}
+.new-task footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.new-task footer p {
+  flex: 1 1 220px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.task-error[role="alert"] {
+  margin: 0;
+  font-size: 13px;
+}
+.record-head {
+  padding-right: 32px;
+}
+.record-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 12px var(--mono);
+  color: var(--text-2);
+}
+.pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font: 500 11px var(--font, inherit);
+  color: var(--text);
+}
+.pill-attn {
+  background: rgba(245, 179, 74, 0.16);
+  color: var(--amber);
+}
+.record h2 {
+  margin: 8px 0 0;
+  max-height: 18vh;
+  overflow: auto;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: the Home reset .hm-home button:enabled:hover must lose here */
+.switcher button {
+  height: 32px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.switcher button:enabled:hover {
+  background: transparent;
+  color: var(--text);
+}
+.switcher button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.switcher .attention {
+  margin-left: auto;
+  color: var(--amber);
+}
+.detail-body {
+  padding-top: 16px;
+}
+.detail-body > section > :first-child {
+  margin-top: 0;
+}
+.record .message {
+  border: 1px solid var(--well-line);
+  background: var(--well);
+}
+
 /* Glass primitives (forms on the stack). Scoped to .fx so the boxed dialog and Settings sheet keep working until phases 3 and 4 move them. */
 .glass {
   background: var(--glass);
@@ -2541,8 +2542,8 @@ pre.hm-card-text {
 .fx select option::checkmark {
   color: var(--accent);
 }
-.btn,
-.btn-sm {
+button.btn,
+button.btn-sm {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -2558,52 +2559,52 @@ pre.hm-card-text {
   font-weight: 500;
   white-space: nowrap;
 }
-.btn-sm {
+button.btn-sm {
   height: 26px;
   padding: 0 10px;
   font-size: 12px;
 }
-.btn-primary {
+button.btn-primary {
   background: var(--accent);
   color: var(--void);
 }
-.btn-primary:enabled:hover {
+button.btn-primary:enabled:hover {
   background: #a6d5ff;
 }
-.btn-primary:enabled:active {
+button.btn-primary:enabled:active {
   background: #7dbdf5;
 }
-.btn-amber {
+button.btn-amber {
   background: var(--amber);
   color: var(--void);
 }
-.btn-amber:enabled:hover {
+button.btn-amber:enabled:hover {
   background: var(--amber-hover);
 }
-.btn-amber:enabled:active {
+button.btn-amber:enabled:active {
   background: #e9a63d;
 }
-.btn-well {
+button.btn-well {
   background: rgba(255, 255, 255, 0.06);
   border-color: var(--well-line);
 }
-.btn-well:enabled:hover {
+button.btn-well:enabled:hover {
   background: rgba(255, 255, 255, 0.09);
 }
-.btn-ghost {
+button.btn-ghost {
   color: var(--text-2);
 }
-.btn-ghost:enabled:hover {
+button.btn-ghost:enabled:hover {
   background: rgba(255, 255, 255, 0.05);
   color: var(--text);
 }
-.btn-danger {
+button.btn-danger {
   color: var(--danger);
 }
-.btn-danger:enabled:hover {
+button.btn-danger:enabled:hover {
   background: rgba(255, 138, 128, 0.08);
 }
-:is(.btn, .btn-sm):focus-visible {
+button:is(.btn, .btn-sm):enabled:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px rgba(140, 200, 255, 0.3);
 }

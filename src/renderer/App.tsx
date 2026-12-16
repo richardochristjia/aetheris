@@ -1,16 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type { TaskSummary } from "../shared/contracts";
-import { NewTaskForm, type NewTaskDraft } from "./NewTaskForm";
 import { Home } from "./home/Home";
 import type { LabelMode } from "./home/model";
 import { type PanelsSetting, parseLabels, parsePanels } from "./home/panels";
 import { Settings, type SettingsSection } from "./Settings";
-import { TaskDetail } from "./TaskDetail";
 
 export function App() {
-  // `creating` is open while set; More options on a proposal card carries its draft.
-  const [creating, setCreating] = useState<{ draft?: NewTaskDraft }>();
-  const [selected, setSelected] = useState<string>();
   const [tasks, setTasks] = useState<TaskSummary[]>();
   const [failed, setFailed] = useState(false);
   const [settings, setSettings] = useState<SettingsSection>();
@@ -18,9 +13,6 @@ export function App() {
   const [panels, setPanels] = useState(() => parsePanels(null));
   // Bumped when Settings closes so Home re-reads the registry and the chosen First Mate model.
   const [rev, setRev] = useState(0);
-  const task = tasks?.find((t) => t.id === selected);
-  const closeNewTask = () => setCreating(undefined);
-  const closeDetails = () => setSelected(undefined);
 
   useEffect(() => {
     window.aetheris
@@ -92,8 +84,6 @@ export function App() {
         <Home
           tasks={tasks}
           failed={failed}
-          onOpen={setSelected}
-          onNewTask={(draft) => setCreating({ draft })}
           labels={labels}
           panels={panels}
           onPanels={changePanels}
@@ -112,37 +102,6 @@ export function App() {
           onLabels={changeLabels}
         />
       )}
-      {creating && (
-        <Modal title="New task" close={closeNewTask}>
-          <NewTaskForm close={closeNewTask} draft={creating.draft} />
-        </Modal>
-      )}
-      {task && !failed && (
-        <Modal title="Task details" close={closeDetails}>
-          <TaskDetail task={task} close={closeDetails} />
-        </Modal>
-      )}
     </>
-  );
-}
-
-function Modal({ title, children, close }: { title: string; children: ReactNode; close(): void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      aria-label={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!ref.current?.querySelector("fieldset:disabled")) close();
-      }}
-    >
-      {children}
-    </dialog>
   );
 }

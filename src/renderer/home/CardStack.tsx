@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { ageLabel, type Card, FOCUS_DIM, type Turn } from "./model";
+import type { KeyboardEvent, ReactNode } from "react";
+import { ageLabel, FOCUS_DIM, type StackItem, type Turn } from "./model";
 
 export type CardView = "stack" | "list" | "conversation";
 const VIEWS: { id: CardView; label: string }[] = [
@@ -29,7 +29,7 @@ export function CardStack({
   onRestore,
 }: {
   /** What is on show, in order. Never empty. */
-  cards: readonly Card[];
+  cards: readonly StackItem[];
   /** The card the Stack shows; falls back to the first when it is not in `cards`. */
   current?: string;
   view: CardView;
@@ -39,7 +39,7 @@ export function CardStack({
   now: number;
   /** Cards put aside, for the List footer. */
   asideCount: number;
-  renderCard: (card: Card) => ReactNode;
+  renderCard: (card: StackItem) => ReactNode;
   /** Card ids of other repositories while a repository is focused. */
   dimmed?: ReadonlySet<string>;
   onCurrent: (id: string) => void;
@@ -54,6 +54,17 @@ export function CardStack({
   const go = (step: number) => {
     const next = cards[index + step];
     if (next) onCurrent(next.id);
+  };
+  const entry = card?.kind === "draft" || card?.kind === "record";
+  // Escape hides an entry unless it is closing a picker or a request is in flight.
+  const hideOnEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (
+      document.querySelector("select:open") ||
+      event.currentTarget.querySelector("fieldset:disabled")
+    )
+      return;
+    onAside(card.id);
   };
   const tabs = (
     <div role="tablist" aria-label="Card view" className="hm-tabs">
@@ -160,16 +171,21 @@ export function CardStack({
         </div>
       ) : (
         card && (
+          // biome-ignore lint/a11y/noStaticElementInteractions: Escape hides the entry from anywhere inside it
           <div
-            className="hm-stack-card"
+            className={
+              entry ? `hm-stack-card hm-stack-entry hm-entry-${card.kind} glass` : "hm-stack-card"
+            }
             key={card.id}
             style={dimmed?.has(card.id) ? { opacity: FOCUS_DIM } : undefined}
+            role={entry ? "group" : undefined}
+            onKeyDown={entry ? hideOnEscape : undefined}
           >
             {renderCard(card)}
             <button
               type="button"
               className="hm-iconbtn hm-aside"
-              aria-label="Put aside"
+              aria-label={entry ? "Hide" : "Put aside"}
               onClick={() => onAside(card.id)}
             >
               –

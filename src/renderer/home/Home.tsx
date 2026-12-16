@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Repository, TaskSummary } from "../../shared/contracts";
 import type { SettingsSection } from "../Settings";
-import type { NewTaskDraft } from "../NewTaskForm";
+import { NewTaskForm } from "../NewTaskForm";
+import { TaskDetail } from "../TaskDetail";
 import { ActivityPanel } from "./ActivityPanel";
 import { Backdrop } from "./Backdrop";
 import { CardBody } from "./CardBody";
@@ -17,6 +18,14 @@ import {
   isDimmed,
   appendActivity,
   type Card,
+  hideEntry,
+  type NewTaskDraft,
+  openDraft,
+  openRecord,
+  removeEntry,
+  type StackEntry,
+  type StackItem,
+  stackItems,
   type LabelMode,
   cardsFrom,
   draftedLine,
@@ -43,8 +52,6 @@ const add = (set: ReadonlySet<string>, ...ids: string[]) => new Set([...set, ...
 export function Home({
   tasks,
   failed,
-  onOpen,
-  onNewTask,
   labels,
   panels,
   onPanels,
@@ -54,8 +61,6 @@ export function Home({
   /** Newest first, as the store lists them. */
   tasks: TaskSummary[] | undefined;
   failed: boolean;
-  onOpen: (taskId: string) => void;
-  onNewTask: (draft?: NewTaskDraft) => void;
   labels: LabelMode;
   panels: PanelsSetting;
   onPanels: (panels: PanelsSetting) => void;
@@ -79,6 +84,8 @@ export function Home({
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
   const [current, setCurrent] = useState<string>();
+  // New-task drafts and task records, in front of the cards.
+  const [entries, setEntries] = useState<StackEntry[]>([]);
   const [view, setView] = useState<CardView>("stack");
   const [thread, setThread] = useState<Readonly<Record<string, ThreadEntry[]>>>({});
   // When each card id first appeared, the first content stamp it carried, and the stamps already
@@ -250,7 +257,28 @@ export function Home({
     if (!visible.some((c) => c.id === card.id))
       visible.splice(Math.min(index, visible.length), 0, card);
   }
-  const shown = visible.length > 0;
+  const items = stackItems(entries, visible, live);
+  const shown = items.length > 0;
+  function open(taskId: string) {
+    const task = live?.find((t) => t.id === taskId);
+    if (!task) return;
+    setEntries(openRecord(entries, task));
+    setCurrent(`record:${taskId}`);
+    setView("stack");
+  }
+  function newTask(draft?: NewTaskDraft) {
+    const next = openDraft(entries, draft);
+    setEntries(next);
+    setCurrent(next[0].id);
+    setView("stack");
+  }
+  // Hide: a draft keeps its brief behind the rest, a record is dropped, a card is put aside.
+  function putAside(id: string) {
+    if (entries.some((e) => e.id === id)) {
+      setEntries(hideEntry(entries, id));
+      setCurrent((now) => (now === id ? undefined : now));
+    } else setAside((ids) => add(ids, id));
+  }
   const nodes: Record<PanelId, ReactNode> = {
     activity: lines.length > 0 && (
       <ActivityPanel
@@ -268,7 +296,7 @@ export function Home({
         key="tasks"
         groups={scopedGroups}
         proposed={proposed}
-        onOpen={onOpen}
+        onOpen={open}
         focus={focus}
       />
     ),
@@ -325,13 +353,31 @@ export function Home({
   // A crewmate with a card shows it (even one put aside); one without opens its task.
   function openCrew(taskId: string) {
     const mine = all.filter((card) => card.kind !== "proposal" && card.task.id === taskId);
-    if (mine.length === 0) return onOpen(taskId);
+    if (mine.length === 0) return open(taskId);
     setAside((ids) => new Set([...ids].filter((id) => !mine.some((card) => card.id === id))));
     setCurrent(mine[0].id);
     setView("stack");
   }
 
-  function renderCard(card: Card) {
+  function renderCard(card: StackItem) {
+    if (card.kind === "draft") {
+      const { id } = card;
+      return (
+        <NewTaskForm
+          key={id}
+          draft={card.draft}
+          onChange={(draft) =>
+            setEntries((all) =>
+              all.map((e) => (e.id === id && e.kind === "draft" ? { ...e, draft } : e)),
+            )
+          }
+          close={() => setEntries((all) => removeEntry(all, id))}
+        />
+      );
+    }
+    if (card.kind === "record") {
+      return card.task ? <TaskDetail task={card.task} /> : null;
+    }
     if (card.kind === "proposal") {
       const repository = repositories.find((r) => r.id === card.proposal.repositoryId);
       if (!repository) return null;
@@ -343,7 +389,7 @@ export function Home({
           onStarted={() => drop(card.proposal.id)}
           onMore={(draft) => {
             drop(card.proposal.id);
-            onNewTask(draft);
+            newTask(draft);
           }}
           onDecline={() => drop(card.proposal.id)}
         />
@@ -359,7 +405,7 @@ export function Home({
           thread: thread[card.task.id] ?? [],
           answered: (text) => markSent(card, text),
           dismiss: () => setDismissed((ids) => add(ids, card.id)),
-          open: () => onOpen(card.task.id),
+          open: () => open(card.task.id),
         }}
       />
     );
@@ -379,7 +425,7 @@ export function Home({
         elsewhere={elsewhere}
         onFocus={changeFocus}
         onSettings={() => onSettings()}
-        onNewTask={live && !firstRun ? () => onNewTask() : undefined}
+        onNewTask={live && !firstRun ? () => newTask() : undefined}
         onFocusChat={() => chatInput.current?.focus()}
       />
       <div className="hm-body">
@@ -398,7 +444,7 @@ export function Home({
               <p className="hm-status" role="status">
                 Loading tasks…
               </p>
-            ) : firstRun ? (
+            ) : firstRun && !shown ? (
               <div className="hm-firstrun">
                 <CoreTile size={120} state={coreState} dim={unavailable} />
                 <h2>What should the crew work on?</h2>
@@ -410,7 +456,7 @@ export function Home({
                   <button type="button" className="hm-btn hm-btn-accent" onClick={register}>
                     Register a repository <span className="hm-mono">⌘O</span>
                   </button>
-                  <button type="button" className="hm-btn" onClick={() => onNewTask()}>
+                  <button type="button" className="hm-btn" onClick={() => newTask()}>
                     New task by hand
                   </button>
                 </div>
@@ -446,7 +492,7 @@ export function Home({
             {shown && (
               <div className="hm-card-slot">
                 <CardStack
-                  cards={visible}
+                  cards={items}
                   current={current}
                   view={view}
                   turns={turns}
@@ -457,7 +503,7 @@ export function Home({
                   dimmed={dimmed}
                   onCurrent={setCurrent}
                   onView={setView}
-                  onAside={(id) => setAside((ids) => add(ids, id))}
+                  onAside={putAside}
                   onAsideAll={() => setAside(new Set(all.map((card) => card.id)))}
                   onRestore={() => setAside(new Set())}
                 />

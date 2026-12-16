@@ -585,6 +585,89 @@ export type Card =
     });
 export type TaskCard = Exclude<Card, { kind: "proposal" }>;
 
+// ---- Stack entries ---------------------------------------------------------------------------
+// A new-task draft and a task's record sit on the card stack in front of the waiting cards.
+
+/** Work Xenon proposed, carried here by More options, or a draft kept while its entry is hidden. */
+export interface NewTaskDraft {
+  repositoryId?: string;
+  brief: string;
+  mode: "ordinary" | "forge";
+  base?: string;
+}
+
+export type StackEntry =
+  | {
+      kind: "draft";
+      id: string;
+      word: "draft";
+      key: string;
+      title: string;
+      draft?: NewTaskDraft;
+      /** Hidden: pageable only while something else is on the stack. */
+      parked?: boolean;
+    }
+  | { kind: "record"; id: string; word: "task"; key: string; title: string; taskId: string };
+export type StackItem = Card | (StackEntry & { task?: TaskSummary });
+
+/** One record per task: an open one moves to the front, else a new one goes first. */
+export function openRecord(entries: StackEntry[], task: TaskSummary): StackEntry[] {
+  const id = `record:${task.id}`;
+  const found = entries.find((e) => e.id === id);
+  const entry: StackEntry = found ?? {
+    kind: "record",
+    id,
+    word: "task",
+    key: task.key,
+    title: firstLine(task.brief, task.key),
+    taskId: task.id,
+  };
+  return [entry, ...entries.filter((e) => e.id !== id)];
+}
+
+/** With a draft (More options) a new entry goes first; without, the newest draft comes forward. */
+export function openDraft(
+  entries: StackEntry[],
+  draft?: NewTaskDraft,
+  id = `draft:${Date.now()}`,
+): StackEntry[] {
+  const base = { kind: "draft", word: "draft", key: "New", title: "New task" } as const;
+  if (draft) return [{ ...base, id, title: firstLine(draft.brief, base.title), draft }, ...entries];
+  const found = entries.find((e) => e.kind === "draft");
+  if (!found) return [{ ...base, id }, ...entries];
+  return [{ ...found, parked: false }, ...entries.filter((e) => e !== found)];
+}
+
+/** A draft keeps its brief at the back; a record has nothing to keep. */
+export function hideEntry(entries: StackEntry[], id: string): StackEntry[] {
+  const found = entries.find((e) => e.id === id);
+  if (found?.kind !== "draft") return removeEntry(entries, id);
+  return [...entries.filter((e) => e.id !== id), { ...found, parked: true }];
+}
+
+export function removeEntry(entries: StackEntry[], id: string): StackEntry[] {
+  return entries.filter((e) => e.id !== id);
+}
+
+/** Entries first, then cards, then hidden drafts (shown only while something else is). A record whose task left `tasks` drops out. */
+export function stackItems(
+  entries: StackEntry[],
+  cards: Card[],
+  tasks: TaskSummary[] | undefined,
+): StackItem[] {
+  const front: StackItem[] = [];
+  const parked: StackItem[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "draft") (entry.parked ? parked : front).push(entry);
+    else {
+      const task = tasks?.find((t) => t.id === entry.taskId);
+      if (task) front.push({ ...entry, task });
+    }
+  }
+  const items = [...front, ...cards];
+  return items.length > 0 ? [...items, ...parked] : [];
+}
+
 const DELIVERY_WORDS = {
   local: "local branch",
   push: "pushed branch",
