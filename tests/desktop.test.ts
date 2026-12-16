@@ -379,6 +379,55 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").waitFor();
 });
 
+test("desktop: two tasks that edit the notes file flag each other on Home", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await approveNotes(t, project, profile);
+  await button("Allow once").click();
+  await button(/^Workflow$/).click();
+  await page.getByText("Local branch · verified").waitFor();
+  await button(/^Hide$/).click();
+  await button("New task").click();
+  await button("Register…").click();
+  await page.getByLabel("Brief").fill("Second edit");
+  await page.getByLabel("Worker").selectOption("claude");
+  await page
+    .getByRole("group", { name: "Workflow", exact: true })
+    .getByRole("radio", { name: /Forge/ })
+    .check();
+  await button("Start task").click();
+  await button(/Answer question/).click();
+  // The fixture edits only after approval: change the notes file in the running task's worktree.
+  const trees = git(project, "worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice(9))
+    .slice(1);
+  for (const tree of trees) writeFileSync(join(tree, "notes.txt"), "Edited twice\n");
+  const detail = page.getByRole("region", { name: "Task details" });
+  await detail.getByLabel("Your answer").fill("Keep the dates");
+  await detail.getByRole("button", { name: "Send answer" }).click();
+  await page.waitForFunction(async () =>
+    (await window.aetheris.listTasks()).every((task) => task.overlaps?.length),
+  );
+  const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  assert.deepEqual(
+    tasks.map((task) => task.overlaps),
+    tasks.map((task) => [
+      { key: tasks.find((other) => other !== task)?.key, files: ["notes.txt"], more: 0 },
+    ]),
+  );
+  const second = tasks.find((task) => task.state !== "completed");
+  assert.ok(second);
+  await detail.getByText(`Also changed in`).waitFor();
+  await button(/^Hide$/).click();
+  await page
+    .getByText(/both changed notes.txt/)
+    .first()
+    .waitFor();
+  await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").click();
+  await page.getByText("Also changed in").first().waitFor();
+});
+
 test("desktop: approve once, inspect a failed edit and explicitly resume without replay after relaunch", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page } = await approveNotes(t, project, profile);
