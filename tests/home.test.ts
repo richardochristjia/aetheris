@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import type { TaskState, TaskSummary } from "../src/shared/contracts";
+import { overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import {
   modelKey,
@@ -327,6 +328,32 @@ test("activityFrom reports a new task, a new offer and a finished task", () => {
     ],
   );
   assert.equal(new Set(lines.map((l) => l.id)).size, lines.length);
+});
+
+test("an overlapping pair gets one quiet line, from the first key, once", () => {
+  const overlap = { key: "ALP-9", files: ["a.ts", "b.ts"], more: 2 };
+  const a = summary({ key: "ALP-1" });
+  const b = summary({ key: "ALP-9" });
+  const next = [
+    { ...a, overlaps: [overlap] },
+    { ...b, overlaps: [{ ...overlap, key: "ALP-1" }] },
+  ];
+  const lines = activityFrom([a, b], next, 1);
+  assert.deepEqual(
+    lines.map((l) => [l.key, l.text, l.waiting]),
+    [["ALP-1", `${CREW_NAMES[a.crew]} and ALP-9 both changed a.ts, b.ts and 2 more`, false]],
+  );
+  assert.deepEqual(activityFrom(next, next, 2), []);
+  assert.deepEqual(activityFrom(null, next, 2), []);
+  assert.deepEqual(
+    activityFrom([], next, 2).filter((l) => l.text.includes("both")),
+    [],
+  );
+});
+
+test("overlapFiles lists the files and the rest", () => {
+  assert.equal(overlapFiles({ key: "X-1", files: ["a"], more: 0 }), "a");
+  assert.equal(overlapFiles({ key: "X-1", files: ["a", "b"], more: 3 }), "a, b and 3 more");
 });
 
 test("an offer already seen is not reported again, a revision is", () => {
