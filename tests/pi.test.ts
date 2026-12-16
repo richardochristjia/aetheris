@@ -163,7 +163,10 @@ test("Pi question tools are scoped on real calls, including after resume", {
   const worker = { ...spec, readOnly: true };
   const outside = join(root, "outside");
   await writeFile(outside, "OUTSIDE_FIXTURE");
-  await writeFile(join(spec.worktree, ".git"), "gitdir: OUTSIDE_FIXTURE");
+  const metadata = join(root, "OUTSIDE_FIXTURE", ".git");
+  await mkdir(metadata, { recursive: true });
+  await writeFile(join(metadata, "config"), "OUTSIDE_FIXTURE");
+  await writeFile(join(spec.worktree, ".git"), `gitdir: ${metadata}`);
   await mkdir(join(spec.worktree, "src"));
   await writeFile(join(spec.worktree, "src", "code.ts"), "INSIDE_FIXTURE");
   let key = await manager.open(worker);
@@ -209,6 +212,7 @@ test("Pi question tools are scoped on real calls, including after resume", {
     ...[
       outside,
       `@${outside}`,
+      join(metadata, "config"),
       "../outside",
       "@../outside",
       "~/aetheris-missing-fixture",
