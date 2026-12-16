@@ -22,6 +22,7 @@ function mockClaude(profile = "/fixture") {
   const frames: unknown[] = [];
   const prompts: string[] = [];
   const decisions: string[] = [];
+  const denials: string[] = [];
   let interrupts = 0;
   let installed = true;
   let history = true;
@@ -123,6 +124,7 @@ function mockClaude(profile = "/fixture") {
               if (reply?.behavior === "allow" && asking)
                 assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
               decisions.push(reply?.behavior ?? "none");
+              if (reply?.behavior === "deny") denials.push(reply.message);
               yield {
                 type: "assistant",
                 session_id,
@@ -172,6 +174,7 @@ function mockClaude(profile = "/fixture") {
     calls,
     prompts,
     decisions,
+    denials,
     interrupts: () => interrupts,
     remove: () => {
       installed = false;
@@ -281,7 +284,12 @@ async function setup(adapter: SessionAdapter) {
           e,
           offer.kind === "question"
             ? { ...key, kind: "question", text: "Two" }
-            : { ...key, kind: "permission", allow: offer.id === "allow" },
+            : {
+                ...key,
+                kind: "permission",
+                allow: offer.id === "allow",
+                message: offer.id === "why" ? "too risky" : undefined,
+              },
         );
       });
     },
@@ -300,6 +308,16 @@ async function setup(adapter: SessionAdapter) {
   } as const;
   return { manager, events, refs, spec };
 }
+
+test("Claude returns the user's denial reason to the model", async () => {
+  const f = mockClaude();
+  const { manager, spec } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  await manager.prompt(key, "deny");
+  await manager.prompt(key, "why");
+  assert.deepEqual(f.denials, ["Permission not granted.", "Denied by the user: too risky"]);
+  await manager.close(key);
+});
 
 for (const mock of [mockClaude, mockAgy]) {
   test(`${mock.name} gates each request, routes messages and resumes without replay`, async () => {

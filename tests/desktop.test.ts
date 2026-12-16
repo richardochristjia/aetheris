@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { gitFixture, git, threeRepositories } from "../.harness/fixture";
 import { crewNames } from "../src/shared/contracts";
-import { _electron as electron } from "playwright";
+import { _electron as electron, type Locator, type Page } from "playwright";
 
 test("desktop: the isolated renderer starts without Node privileges", async (t) => {
   const profile = await mkdtemp(join(tmpdir(), "aetheris-test-"));
@@ -334,10 +334,12 @@ async function approveNotes(t: TestContext, project: string, profile: string) {
   await page.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("forge");
   await button("Start task").click();
   await button(/Answer question/).click();
-  await page.getByLabel("Your answer").fill("Keep the dates");
-  await button("Send answer").click();
-  await button("Approve plan").click();
-  await page.getByText("Allow Edit?").waitFor();
+  // Home's cards carry the same words as TaskDetail's controls: act inside the dialog.
+  const detail = page.getByRole("dialog", { name: "Task details" });
+  await detail.getByLabel("Your answer").fill("Keep the dates");
+  await detail.getByRole("button", { name: "Send answer" }).click();
+  await detail.getByRole("button", { name: "Approve plan" }).click();
+  await detail.getByText("Allow Edit?").waitFor();
   await button(/^Workflow$/).click();
   await page.getByText("skipped", { exact: true }).waitFor();
   await button("Graph").click();
@@ -369,8 +371,11 @@ test("desktop: one approved edit delivers one verified local branch and preserve
 
 test("desktop: approve once, inspect a failed edit and explicitly resume without replay after relaunch", async (t) => {
   const { profile, project } = gitFixture(t);
-  const { app, page, button } = await approveNotes(t, project, profile);
-  await button("Deny").click();
+  const { app, page } = await approveNotes(t, project, profile);
+  await page
+    .getByRole("dialog", { name: "Task details" })
+    .getByRole("button", { name: "Deny" })
+    .click();
   await page.getByText(/fixture could not edit/).waitFor();
   await app.close();
 
@@ -398,7 +403,10 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   assert.deepEqual(resumed.conversation?.offers, []);
   await restarted.page.getByLabel("Reply to worker").fill("What is left?");
   await restarted.button("Send reply").click();
-  await restarted.page.getByText("New reply received: What is left?").waitFor();
+  await restarted.page
+    .getByRole("dialog", { name: "Task details" })
+    .getByText("New reply received: What is left?")
+    .waitFor();
   assert.equal(git(project, "worktree", "list").split("\n").length, 2);
 });
 
@@ -527,4 +535,111 @@ test("desktop: without a First Mate model the chat bar is disabled and offers Ch
   assert.equal(await page.getByLabel("Message Xenon").isDisabled(), true);
   await page.getByRole("button", { name: "Choose a model" }).waitFor();
   await app.close();
+});
+
+async function startFrom(
+  page: Page,
+  button: (name: string | RegExp) => Locator,
+  brief: string,
+  backend: string,
+  workflow?: string,
+) {
+  await button("New task").click();
+  const register = button("Register…");
+  if (await register.count()) await register.click();
+  await page.getByLabel("Brief").fill(brief);
+  await page.getByLabel("Worker").selectOption(backend);
+  if (workflow) {
+    await page.getByRole("combobox", { name: "Workflow", exact: true }).selectOption(workflow);
+  }
+  await button("Start task").click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+}
+
+const reply = (page: Page) => page.getByRole("article").getByLabel(/^Reply to /);
+
+test("desktop: a card reply reaches the worker as its next prompt and revises the plan card", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes", "claude", "forge");
+  const question = page.getByRole("article").filter({ hasText: "Should the notes retain" });
+  await question.waitFor();
+  await reply(page).fill("Keep the dates");
+  await question.getByRole("button", { name: "Answer" }).click();
+  const plan = page.getByRole("article").filter({ hasText: "Prompt: Keep the dates" });
+  await plan.waitFor();
+  assert.doesNotMatch(await plan.innerText(), /revised/);
+  await reply(page).fill("Use ISO dates");
+  await plan.getByRole("button", { name: "Send" }).click();
+  const revised = page.getByRole("article").filter({ hasText: "Prompt: Use ISO dates" });
+  await revised.getByText(/revised/).waitFor();
+  await revised.getByRole("button", { name: "Chat" }).click();
+  await page
+    .getByRole("complementary", { name: /^Thread with / })
+    .getByText("Use ISO dates", { exact: true })
+    .waitFor();
+  await app.close();
+});
+
+test("desktop: denying a permission card with text puts the text in the failure", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes", "claude", "forge");
+  await reply(page).fill("Keep the dates");
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan" }).click();
+  const permission = page.getByRole("article").filter({ hasText: "Allow Edit?" });
+  await permission.waitFor();
+  await reply(page).fill("Not in this repo");
+  await reply(page).press("Enter");
+  await page.waitForFunction(async () =>
+    (await window.aetheris.listTasks()).some((task) =>
+      JSON.stringify(task).includes("could not edit the notes. Not in this repo"),
+    ),
+  );
+  await app.close();
+});
+
+test("desktop: an antigravity check-in reply is echoed and a card put aside returns on its crewmate", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Inspect notes", "antigravity");
+  const card = page.getByRole("article").filter({ hasText: "is waiting for you" });
+  await card.waitFor();
+  await reply(page).fill("Keep it short");
+  await card.getByRole("button", { name: "Send" }).click();
+  await page.waitForFunction(async () =>
+    (await window.aetheris.listTasks()).some((task) =>
+      task.conversation?.text.includes("Prompt: Keep it short"),
+    ),
+  );
+  const waiting = page.getByRole("article").filter({ hasText: "is waiting for you" });
+  await waiting.waitFor();
+  await page.getByText(/^Sent ·/).waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Put aside", exact: true }).click();
+  await waiting.waitFor({ state: "hidden" });
+  // The orbiting crewmate never settles, so click it without waiting for it to settle.
+  await page.getByRole("button", { name: new RegExp(`, ${crewNames.he}$`) }).dispatchEvent("click");
+  await waiting.waitFor();
+  await app.close();
+});
+
+test("desktop: result cards read the delivery and offer the matching action", async (t) => {
+  for (const [brief, words, action] of [
+    ["Prepare changes [pr]", "delivered · pull request", "Open task ↗"],
+    ["Prepare changes", "local branch", "Review changes"],
+  ]) {
+    const { profile, project } = gitFixture(t);
+    const { app, page, button } = await launchWorkflow(t, project, profile);
+    page.setDefaultTimeout(15000);
+    await startFrom(page, button, brief, "claude", "forge");
+    await reply(page).fill("Keep the dates");
+    await page.getByRole("button", { name: "Answer", exact: true }).click();
+    await page.getByRole("button", { name: "Approve plan" }).click();
+    await page.getByRole("button", { name: "Allow", exact: true }).click();
+    const result = page.getByRole("article").filter({ hasText: words });
+    await result.waitFor();
+    await result.getByRole("button", { name: action }).waitFor();
+    await app.close();
+  }
 });

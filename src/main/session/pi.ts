@@ -127,8 +127,11 @@ function connect(session: AgentSession, context: SessionContext, worker: boolean
         tool: call.toolCall.name,
         detail,
       });
-      if (context.signal.aborted || signal?.aborted || reply?.kind !== "permission" || !reply.allow)
-        return denied;
+      if (context.signal.aborted || signal?.aborted || reply?.kind !== "permission") return denied;
+      if (!reply.allow)
+        return reply.message
+          ? { block: true, reason: `Denied by the user: ${reply.message}` }
+          : denied;
       return before?.(call, signal);
     } finally {
       signal?.removeEventListener("abort", withdraw);

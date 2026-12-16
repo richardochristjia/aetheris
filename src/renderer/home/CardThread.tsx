@@ -1,0 +1,27 @@
+import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
+
+/** The opt-in Chat thread beside a card: what the worker said when the card appeared, and the user's replies. */
+export function CardThread({
+  card,
+  thread,
+  revised,
+}: {
+  card: TaskCard;
+  thread: readonly ThreadEntry[];
+  revised: boolean;
+}) {
+  const name = CREW_NAMES[card.task.crew];
+  return (
+    <aside className="hm-thread" aria-label={`Thread with ${name}`}>
+      <div className="hm-card-head">Thread</div>
+      {thread.length === 0 && <p className="hm-notice">Nothing said yet.</p>}
+      {thread.map((entry) => (
+        <div key={entry.id} className={`hm-msg hm-msg-${entry.who}`}>
+          <span className="hm-msg-who">{entry.who === "me" ? "You" : name}</span>
+          <span className="hm-msg-text">{entry.text}</span>
+        </div>
+      ))}
+      {revised && <p className="hm-msg-note">card revised</p>}
+    </aside>
+  );
+}

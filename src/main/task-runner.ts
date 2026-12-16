@@ -22,6 +22,7 @@ import {
   settingKey,
   type SettingWrite,
   settingWrite,
+  type TaskDiff,
   type TaskSummary,
 } from "../shared/contracts";
 import type { Connection, SessionEvent, SessionKey } from "../shared/session";
@@ -36,7 +37,7 @@ import {
 import { evidenceBaseline } from "./evidence";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, TaskStore } from "./storage";
-import { type Preparation, prepareTask, hasOriginalWorktree } from "./worktrees";
+import { type Preparation, diffSummary, prepareTask, hasOriginalWorktree } from "./worktrees";
 
 function failure(error: unknown) {
   return error instanceof SessionError
@@ -76,6 +77,8 @@ export class TaskRunner {
   private connections: Connection[] = [];
   private preparing = 0;
   private closing = false;
+  // Git is too slow for list(), which runs on every streamed event.
+  private readonly diffs = new Map<string, TaskDiff>();
 
   constructor(
     private readonly profile: string,
@@ -89,7 +92,9 @@ export class TaskRunner {
       (event, spec) => this.receive(event, spec),
       (key, ref) => {
         if (this.current.get(key.taskId)?.sessionId === key.sessionId)
-          this.store.update(key.taskId, key.generation, { sessionRef: JSON.stringify(ref) });
+          this.store.update(key.taskId, key.generation, {
+            sessionRef: JSON.stringify(ref),
+          });
       },
     );
   }
@@ -147,6 +152,19 @@ export class TaskRunner {
       if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
+    if (data.type === "turn-end" || (data.type === "state" && !isRunning(data.state)))
+      void this.refreshDiff(taskId);
+  }
+
+  private async refreshDiff(taskId: string) {
+    const task = this.store.get(taskId);
+    if (!task) return;
+    try {
+      this.diffs.set(taskId, await diffSummary(task.worktree, task.base));
+    } catch {
+      return;
+    }
+    if (!this.closing) this.changed();
   }
 
   briefingModels() {
@@ -201,6 +219,8 @@ export class TaskRunner {
     return this.store.list().map((task) => {
       const issue = this.issues.get(task.id);
       if (issue) task.issue = issue;
+      const diff = this.diffs.get(task.id);
+      if (diff) task.diff = diff;
       const conversation = this.conversations.get(task.id)?.view();
       if (conversation) {
         if (conversation.reply && task.workflow?.helpers.some((h) => h.state === "running"))
@@ -285,7 +305,10 @@ export class TaskRunner {
     // Reserve a fresh generation before asynchronous checkout validation. Neither the
     // caller nor a repeated click can change the worker, worktree or prompt.
     const next = generation + 1;
-    this.store.update(taskId, generation, { generation: next, state: "starting" });
+    this.store.update(taskId, generation, {
+      generation: next,
+      state: "starting",
+    });
     this.issues.delete(taskId);
     this.changed();
     try {

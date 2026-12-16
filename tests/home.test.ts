@@ -6,7 +6,13 @@ import { parsePanels } from "../src/renderer/home/panels";
 import {
   activityFrom,
   activityOpacity,
+  ageLabel,
   appendActivity,
+  cardsFrom,
+  deliveryWords,
+  markSeen,
+  snapshotText,
+  type TaskCard,
   CREW_NAMES,
   cardPlacement,
   crewLabel,
@@ -566,4 +572,220 @@ test("a drafted line names the key and carries no proposal text", () => {
     at: 1000,
     waiting: false,
   });
+});
+
+// ---- Cards -----------------------------------------------------------------------------------
+
+const withReply = (task: TaskSummary, patch: Partial<TaskSummary> = {}): TaskSummary => ({
+  ...task,
+  ...patch,
+  conversation: {
+    session: { taskId: task.id, backend: "pi", sessionId: "s", generation: 1 },
+    offers: [],
+    reply: { id: "r1", revision: 1 },
+    text: "worker prose",
+    checkSession: false,
+  },
+});
+const diff = { files: [{ path: "a.ts", added: 2, removed: 1 }], more: 0 };
+const none = new Set<string>();
+function must<T>(value: T | undefined): T {
+  assert.ok(value !== undefined);
+  return value;
+}
+const kinds = (tasks: TaskSummary[], seen = new Map<string, number>(), dismissed = none) =>
+  cardsFrom(tasks, [], dismissed, seen).map((c) => c.kind);
+
+test("each offer is one card; a plan keeps one identity across revisions", () => {
+  const task = summary();
+  const first = cardsFrom([withOffers(task, offer("p1", "plan"))], [], none, new Map());
+  const revised = cardsFrom([withOffers(task, offer("p2", "plan", 3))], [], none, new Map());
+  assert.equal(first[0]?.id, revised[0]?.id);
+  assert.equal(first[0]?.kind, "plan");
+  const both = cardsFrom(
+    [withOffers(task, offer("q1", "question"), offer("x1", "permission"))],
+    [],
+    none,
+    new Map(),
+  );
+  assert.deepEqual(
+    both.map((c) => c.kind),
+    ["question", "permission"],
+  );
+  assert.notEqual(both[0]?.id, both[1]?.id);
+});
+
+test("titles come from the offer, never the brief", () => {
+  const task = summary({ brief: "SECRET BRIEF" });
+  const planOffer = { id: "p", revision: 1, kind: "plan" as const, text: "# Add CSV\nsteps" };
+  const [plan] = cardsFrom([withOffers(task, planOffer as never)], [], none, new Map());
+  assert.equal(plan?.title, "Plan: Add CSV");
+  const [permission] = cardsFrom([withOffers(task, offer("x", "permission"))], [], none, new Map());
+  assert.equal(permission?.title, "Run Bash?");
+  for (const c of cardsFrom([withReply(task)], [], none, new Map())) {
+    assert.ok(!c.title.includes("SECRET"));
+  }
+});
+
+test("permission cards hide the deny field on Antigravity", () => {
+  const task = summary({ backend: "antigravity" });
+  const [card] = cardsFrom([withOffers(task, offer("x", "permission"))], [], none, new Map());
+  assert.equal(card?.kind === "permission" && card.messageable, false);
+  const [other] = cardsFrom([withOffers(summary(), offer("x", "permission"))], [], none, new Map());
+  assert.equal(other?.kind === "permission" && other.messageable, true);
+});
+
+test("an idle reply is a check-in, or a result with a diff or reported delivery", () => {
+  assert.deepEqual(kinds([withReply(summary())]), ["check-in"]);
+  assert.deepEqual(kinds([withReply(summary({ diff }))]), ["result"]);
+  const delivery = (status: "planned" | "reported" | "verified") => ({
+    phase: "ship-plan" as const,
+    helpers: [],
+    steps: [],
+    delivery: { mode: "pr" as const, status },
+  });
+  assert.deepEqual(kinds([withReply(summary({ workflow: delivery("planned") }))]), ["check-in"]);
+  assert.deepEqual(kinds([withReply(summary({ workflow: delivery("reported") }))]), ["result"]);
+  assert.deepEqual(kinds([withReply(summary({ workflow: delivery("verified") }))]), ["result"]);
+});
+
+test("a finished task needs a diff for a result, and then has no reply field", () => {
+  assert.deepEqual(kinds([summary({ state: "completed" })]), []);
+  assert.deepEqual(kinds([summary({ state: "stopped" })]), []);
+  assert.deepEqual(kinds([summary({ state: "active", diff })]), []);
+  const [card] = cardsFrom([summary({ state: "completed", diff })], [], none, new Map());
+  assert.equal(card?.kind, "result");
+  assert.equal(card?.kind === "result" && card.reply, undefined);
+  assert.equal(card?.kind === "result" && card.delivery, "local branch");
+});
+
+test("offers beat replies, and a plain running task has no card", () => {
+  const task = withReply(summary());
+  const both = {
+    ...task,
+    conversation: { ...must(task.conversation), offers: [offer("p", "plan")] },
+  };
+  assert.deepEqual(kinds([both]), ["plan"]);
+  assert.deepEqual(kinds([summary()]), []);
+});
+
+test("order: proposals, waiting oldest first, results newest first", () => {
+  const proposal = (id: number) =>
+    ({
+      id,
+      question: "q",
+      repositoryId: "r",
+      repository: "alpha",
+      brief: `b${id}`,
+      mode: "ordinary",
+    }) as Proposal;
+  const a = withOffers(summary(), offer("a"));
+  const b = withOffers(summary(), offer("b"));
+  const r1 = withReply(summary({ diff }));
+  const r2 = withReply(summary({ diff }));
+  // `list()` is newest first.
+  const tasks = [r2, b, r1, a];
+  const cards = cardsFrom(tasks, [proposal(1), proposal(2)], none, new Map());
+  assert.deepEqual(
+    cards.map((c) => (c.kind === "proposal" ? `p${c.proposal.id}` : c.task.id)),
+    ["p2", "p1", a.id, b.id, r2.id, r1.id],
+  );
+});
+
+test("seen decides the order once ids have appeared", () => {
+  const a = withOffers(summary(), offer("a"));
+  const b = withOffers(summary(), offer("b"));
+  const r1 = withReply(summary({ diff }));
+  const r2 = withReply(summary({ diff }));
+  const first = cardsFrom([r2, b, r1, a], [], none, new Map());
+  const seen = new Map<string, number>();
+  for (const [i, card] of first.entries()) seen.set(card.id, i);
+  // b was seen before a, r1 after r2.
+  seen.set(must(first[1]).id, 5);
+  seen.set(must(first[0]).id, 6);
+  const order = cardsFrom([r2, b, r1, a], [], none, seen).map((c) => (c as TaskCard).task.id);
+  assert.deepEqual(order.slice(0, 2), [b.id, a.id]);
+  // An unseen id counts as newest: last among waiting, first among results.
+  const fresh = withOffers(summary(), offer("c"));
+  const newest = withReply(summary({ diff }));
+  const later = cardsFrom([newest, fresh, r2, b, r1, a], [], none, seen).map(
+    (c) => (c as TaskCard).task.id,
+  );
+  assert.equal(later[2], fresh.id);
+  assert.equal(later[3], newest.id);
+});
+
+test("dismissed ids drop out and markSeen keeps the first time", () => {
+  const task = withReply(summary({ diff }));
+  const [card] = cardsFrom([task], [], none, new Map());
+  assert.deepEqual(cardsFrom([task], [], new Set([must(card).id]), new Map()), []);
+  const seen = markSeen(new Map(), [must(card)], 10);
+  markSeen(seen, [must(card)], 99);
+  assert.equal(seen.get(must(card).id), 10);
+});
+
+test("a result for a new turn is a new card", () => {
+  const task = summary({ diff });
+  const one = cardsFrom([withReply(task)], [], none, new Map())[0];
+  const two = cardsFrom(
+    [
+      {
+        ...withReply(task),
+        conversation: { ...must(withReply(task).conversation), reply: { id: "r2", revision: 1 } },
+      },
+    ],
+    [],
+    none,
+    new Map(),
+  )[0];
+  assert.notEqual(one?.id, two?.id);
+});
+
+test("delivery words claim delivery only for reported or verified evidence", () => {
+  const flow = (
+    mode: "local" | "push" | "pr" | "draft-pr",
+    status: "planned" | "reported" | "verified",
+  ) =>
+    summary({
+      workflow: { phase: "ship-plan", helpers: [], steps: [], delivery: { mode, status } },
+    });
+  assert.equal(deliveryWords(summary()), "local branch");
+  assert.equal(deliveryWords(flow("local", "verified")), "local branch");
+  assert.equal(deliveryWords(flow("pr", "planned")), "pull request planned");
+  assert.equal(deliveryWords(flow("pr", "reported")), "delivered · pull request");
+  assert.equal(deliveryWords(flow("draft-pr", "verified")), "delivered · draft PR");
+  assert.equal(deliveryWords(flow("push", "reported")), "delivered · pushed branch");
+  for (const mode of ["local", "push", "pr", "draft-pr"] as const) {
+    for (const status of ["planned", "reported", "verified"] as const) {
+      assert.doesNotMatch(deliveryWords(flow(mode, status)), /verified|skipped/);
+    }
+  }
+});
+
+test("result cards list finished steps and snapshots never include a brief", () => {
+  const task = withReply(
+    summary({
+      diff,
+      workflow: {
+        phase: "forge",
+        helpers: [],
+        steps: [
+          { name: "Check", status: "done" },
+          { name: "Review", status: "skipped" },
+        ],
+      },
+    }),
+  );
+  const [card] = cardsFrom([task], [], none, new Map());
+  assert.deepEqual(card?.kind === "result" && card.checked, ["Check"]);
+  assert.equal(snapshotText(card as TaskCard), "worker prose");
+});
+
+test("ages round down and never run from a timer", () => {
+  assert.equal(ageLabel(0), "now");
+  assert.equal(ageLabel(59_999), "now");
+  assert.equal(ageLabel(2 * 60_000 + 5), "2m");
+  assert.equal(ageLabel(3 * 3_600_000), "3h");
+  assert.equal(ageLabel(49 * 3_600_000), "2d");
+  assert.equal(ageLabel(-5), "now");
 });

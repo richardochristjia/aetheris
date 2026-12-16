@@ -1,124 +1,175 @@
-import { type KeyboardEvent, useState } from "react";
-import type { Repository } from "../../shared/contracts";
-import type { NewTaskDraft } from "../NewTaskForm";
-import { Avatar } from "./Avatar";
-import { briefTitle, CREW_NAMES, chooseWorker, nextCrew, nextKey, type Proposal } from "./model";
+import type { ReactNode } from "react";
+import { ageLabel, type Card, type Turn } from "./model";
+
+export type CardView = "stack" | "list" | "conversation";
+const VIEWS: { id: CardView; label: string }[] = [
+  { id: "stack", label: "Stack" },
+  { id: "list", label: "List" },
+  { id: "conversation", label: "Conversation" },
+];
+const SHOWN_TURNS = 3;
 
 /**
- * Xenon's proposal card. Phase 4 grows this into the whole stack; for now it shows one proposal.
- * Nothing starts until Start: the text is the user's to edit first.
+ * The tabbed card frame: Stack (one card, pager), List (rows) and Conversation (the Home turns).
+ * Bodies come from `renderCard`; this frame adds the pager, the tabs and "Put aside" to every card.
  */
 export function CardStack({
-  proposal,
-  repository,
-  taskCount,
-  onStarted,
-  onMore,
-  onDecline,
+  cards,
+  current,
+  view,
+  turns,
+  seen,
+  now,
+  asideCount,
+  renderCard,
+  onCurrent,
+  onView,
+  onAside,
+  onAsideAll,
+  onRestore,
 }: {
-  proposal: Proposal;
-  repository: Repository;
-  /** Every task in the store: the next crewmate is `taskCount % 5`. */
-  taskCount: number;
-  onStarted: () => void;
-  onMore: (draft: NewTaskDraft) => void;
-  onDecline: () => void;
+  /** What is on show, in order. Never empty. */
+  cards: readonly Card[];
+  /** The card the Stack shows; falls back to the first when it is not in `cards`. */
+  current?: string;
+  view: CardView;
+  turns: readonly Turn[];
+  /** When each card first appeared (epoch ms); read at render for the List ages. */
+  seen: ReadonlyMap<string, number>;
+  now: number;
+  /** Cards put aside, for the List footer. */
+  asideCount: number;
+  renderCard: (card: Card) => ReactNode;
+  onCurrent: (id: string) => void;
+  onView: (view: CardView) => void;
+  onAside: (id: string) => void;
+  onAsideAll: () => void;
+  onRestore: () => void;
 }) {
-  const [text, setText] = useState(proposal.brief);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const crew = nextCrew(taskCount);
-  const brief = text.trim();
+  const found = cards.findIndex((card) => card.id === current);
+  const index = Math.max(0, found);
+  const card = cards[index];
+  const go = (step: number) => {
+    const next = cards[index + step];
+    if (next) onCurrent(next.id);
+  };
+  const tabs = (
+    <div role="tablist" aria-label="Card view" className="hm-tabs">
+      {VIEWS.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={view === id}
+          className="hm-tab"
+          onClick={() => onView(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 
-  async function start() {
-    if (busy || !brief) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      // `start` needs a discovery in this app session, which only the New task form ran so far.
-      const worker = chooseWorker(await window.aetheris.discover(), proposal.mode);
-      if (!worker) {
-        setError("No worker is connected. Open More options to see why.");
-        return;
-      }
-      const { backend, provider, model, account } = worker.option;
-      await window.aetheris.startTask({
-        repositoryId: proposal.repositoryId,
-        mode: worker.mode,
-        base: "HEAD",
-        brief,
-        backend,
-        provider,
-        model,
-        account,
-      });
-      onStarted();
-    } catch (reason) {
-      const detail = reason instanceof Error ? reason.message.split("Error: ").at(-1) : undefined;
-      setError(detail || "Could not start the task. Try More options.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function onKeyDown(event: KeyboardEvent) {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      void start();
-    }
+  if (view === "list") {
+    return (
+      <section className="hm-stack hm-list" aria-label="Waiting cards">
+        <div className="hm-stack-bar">
+          {tabs}
+          <button
+            type="button"
+            className="hm-iconbtn"
+            aria-label="Put every card aside"
+            onClick={onAsideAll}
+          >
+            –
+          </button>
+        </div>
+        <ul>
+          {cards.map((row) => (
+            <li key={row.id}>
+              <button
+                type="button"
+                className="hm-list-row"
+                onClick={() => {
+                  onCurrent(row.id);
+                  onView("stack");
+                }}
+              >
+                <span className={`hm-list-word hm-word-${row.word}`}>{row.word}</span>
+                <span className="hm-list-key">{row.key}</span>
+                <span className="hm-list-title">{row.title}</span>
+                <span className="hm-list-age">{ageLabel(now - (seen.get(row.id) ?? now))}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {asideCount > 0 && (
+          <button type="button" className="hm-list-foot" onClick={onRestore}>
+            Put aside · {asideCount}
+          </button>
+        )}
+      </section>
+    );
   }
 
   return (
-    <article className="hm-card" aria-label="Proposal from Xenon" onKeyDown={onKeyDown}>
-      <div className="hm-card-head">
-        <b>{repository.prefix}</b> · first mate · <span className="hm-amber">decision</span>
+    <section className="hm-stack" aria-label="Cards">
+      <div className="hm-stack-bar">
+        {tabs}
+        {view === "stack" && (
+          <div className="hm-pager">
+            <button
+              type="button"
+              className="hm-iconbtn"
+              aria-label="Previous card"
+              disabled={index === 0}
+              onClick={() => go(-1)}
+            >
+              ‹
+            </button>
+            <span>
+              {index + 1} / {cards.length}
+            </span>
+            <button
+              type="button"
+              className="hm-iconbtn"
+              aria-label="Next card"
+              disabled={index >= cards.length - 1}
+              onClick={() => go(1)}
+            >
+              ›
+            </button>
+          </div>
+        )}
       </div>
-      <h2 className="hm-card-title">
-        Start {nextKey(repository)}: {briefTitle(text)}?
-      </h2>
-      <p className="hm-card-ask">You asked: “{proposal.question}”</p>
-      <label className="hm-card-field">
-        Proposed work
-        <textarea
-          rows={4}
-          maxLength={2000}
-          value={text}
-          disabled={busy}
-          onChange={(event) => setText(event.target.value)}
-        />
-      </label>
-      <p className="hm-card-crew">
-        <Avatar agent={crew} size={18} />
-        {CREW_NAMES[crew]} takes it
-      </p>
-      {error && <p role="alert">{error}</p>}
-      <div className="hm-card-actions">
-        <button
-          type="button"
-          className="hm-cbtn hm-cbtn-primary"
-          aria-keyshortcuts="Meta+Enter"
-          disabled={busy || !brief}
-          onClick={() => void start()}
-        >
-          {busy ? "Starting…" : "Start"}
-          <span className="hm-kbd" aria-hidden="true">
-            ⌘↵
-          </span>
-        </button>
-        <button
-          type="button"
-          className="hm-cbtn"
-          disabled={busy}
-          onClick={() =>
-            onMore({ repositoryId: proposal.repositoryId, brief, mode: proposal.mode })
-          }
-        >
-          More options
-        </button>
-        <button type="button" className="hm-cbtn hm-cbtn-quiet" disabled={busy} onClick={onDecline}>
-          Decline
-        </button>
-      </div>
-    </article>
+      {view === "conversation" ? (
+        <div className="hm-convo">
+          {turns.length === 0 ? (
+            <p className="hm-notice">Nothing asked yet. Ask Xenon below.</p>
+          ) : (
+            turns.slice(-SHOWN_TURNS).map((turn) => (
+              <div key={turn.id} className="hm-turn">
+                <span className="hm-ask">{turn.ask}</span>
+                <span className="hm-reply">{turn.reply ?? "Xenon is reading…"}</span>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
+        card && (
+          <div className="hm-stack-card" key={card.id}>
+            {renderCard(card)}
+            <button
+              type="button"
+              className="hm-iconbtn hm-aside"
+              aria-label="Put aside"
+              onClick={() => onAside(card.id)}
+            >
+              –
+            </button>
+          </div>
+        )
+      )}
+    </section>
   );
 }

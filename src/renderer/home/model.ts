@@ -6,9 +6,10 @@ import {
   type HomeBriefing,
   isRunning,
   type Repository,
+  type TaskDiff,
   type TaskSummary,
 } from "../../shared/contracts";
-import type { Connection, ModelOption } from "../../shared/session";
+import type { Connection, ModelOption, Offer } from "../../shared/session";
 import { attention, stateLabel } from "../task-labels";
 
 export const DEG = Math.PI / 180;
@@ -483,4 +484,238 @@ export function proposedRows(
 
 export function draftedLine(key: string, id: number, now: number): ActivityLine {
   return { id: `${now}:draft:${id}`, key: "Xe", text: `drafted ${key}`, at: now, waiting: false };
+}
+
+// ---- Home turns ------------------------------------------------------------------------------
+
+export interface Turn {
+  id: number;
+  ask: string;
+  /** The reply, or null while Xenon is still reading. */
+  reply: string | null;
+  failed: boolean;
+}
+
+// ---- Cards -----------------------------------------------------------------------------------
+
+export type CardWord = "decision" | "permission" | "check-in" | "result";
+type OfferKey = Pick<Offer, "id" | "revision">;
+type OfferOf<K extends Offer["kind"]> = Extract<Offer, { kind: K }>;
+
+interface CardBase {
+  /** Stable while the card stays the same card (see `cardsFrom`). */
+  id: string;
+  word: CardWord;
+  /** From the offer or fixed words, never the brief. */
+  title: string;
+  /** Task key, or "Xe" for Xenon's proposals. */
+  key: string;
+}
+interface TaskCardBase extends CardBase {
+  task: TaskSummary;
+  /** Changes when the worker replaces the content (new plan text, new turn). */
+  stamp: string;
+}
+export type Card =
+  | (CardBase & { kind: "proposal"; proposal: Proposal })
+  | (TaskCardBase & { kind: "plan"; offer: OfferOf<"plan"> })
+  | (TaskCardBase & { kind: "question"; offer: OfferOf<"question"> })
+  | (TaskCardBase & {
+      kind: "permission";
+      offer: OfferOf<"permission">;
+      /** Antigravity has no slot for a deny reason, so the card hides the field. */
+      messageable: boolean;
+    })
+  | (TaskCardBase & { kind: "check-in"; reply: OfferKey })
+  | (TaskCardBase & {
+      kind: "result";
+      /** Absent when the task has no open conversation: no reply field. */
+      reply?: OfferKey;
+      /** "local branch", "pull request planned" or "delivered · pull request". */
+      delivery: string;
+      diff?: TaskDiff;
+      /** Names of the finished workflow steps. */
+      checked: string[];
+    });
+export type TaskCard = Exclude<Card, { kind: "proposal" }>;
+
+const DELIVERY_WORDS = {
+  local: "local branch",
+  push: "pushed branch",
+  pr: "pull request",
+  "draft-pr": "draft PR",
+} as const;
+
+/** "Delivered" is claimed only for reported or verified evidence; a plan never reads as done. */
+export function deliveryWords(task: TaskSummary) {
+  const delivery = task.workflow?.delivery;
+  if (!delivery || delivery.mode === "local") return DELIVERY_WORDS.local;
+  const word = DELIVERY_WORDS[delivery.mode];
+  return delivery.status === "planned" ? `${word} planned` : `delivered · ${word}`;
+}
+
+/** `<task id or "xe">:<kind>[:<part>...]`; a part changes when the card is a new one, not a revision. */
+export function cardId(owner: string, kind: Card["kind"], ...parts: (string | number)[]) {
+  return [owner, kind, ...parts].join(":");
+}
+
+function firstLine(text: string, fallback: string) {
+  const line = text
+    .split("\n")
+    .map((l) => l.trim().replace(/^[#>*\-\s]+/, ""))
+    .find(Boolean);
+  return line ?? fallback;
+}
+
+function offerCard(task: TaskSummary, offer: Offer): TaskCard {
+  const base = { task, key: task.key };
+  const stamp = `${offer.id}:${offer.revision}`;
+  const id = cardId(task.id, offer.kind, offer.id, offer.revision);
+  const name = CREW_NAMES[task.crew];
+  switch (offer.kind) {
+    case "plan":
+      // The manager expires an older plan when a new one arrives, so one card per task.
+      return {
+        ...base,
+        id: cardId(task.id, "plan"),
+        stamp,
+        kind: "plan",
+        word: "decision",
+        title: `Plan: ${firstLine(offer.text, "ready for review")}`,
+        offer,
+      };
+    case "question":
+      return {
+        ...base,
+        id,
+        stamp,
+        kind: "question",
+        word: "decision",
+        title: firstLine(offer.text, `${name} has a question`),
+        offer,
+      };
+    case "permission":
+      return {
+        ...base,
+        id,
+        stamp,
+        kind: "permission",
+        word: "permission",
+        title: `Run ${offer.tool}?`,
+        offer,
+        messageable: task.backend !== "antigravity",
+      };
+  }
+}
+
+function cardsOf(task: TaskSummary): TaskCard[] {
+  const view = task.conversation;
+  const base = { task, key: task.key };
+  const name = CREW_NAMES[task.crew];
+  const offers = view?.offers ?? [];
+  if (offers.length > 0) return offers.map((offer) => offerCard(task, offer));
+  const reply = view?.reply;
+  const work = (task.diff?.files.length ?? 0) > 0;
+  const status = task.workflow?.delivery?.status;
+  const delivered = status === "reported" || status === "verified";
+  const finished = task.state === "completed" || task.state === "stopped";
+  if (reply && !work && !delivered) {
+    return [
+      {
+        ...base,
+        id: cardId(task.id, "check-in", reply.id),
+        stamp: `${reply.id}:${reply.revision}`,
+        kind: "check-in",
+        word: "check-in",
+        title: `${name} is waiting for you`,
+        reply,
+      },
+    ];
+  }
+  if (reply || (finished && work)) {
+    return [
+      {
+        ...base,
+        id: reply ? cardId(task.id, "result", reply.id) : cardId(task.id, "result"),
+        stamp: reply ? `${reply.id}:${reply.revision}` : "end",
+        kind: "result",
+        word: "result",
+        title: `${name} has work ready`,
+        reply,
+        delivery: deliveryWords(task),
+        diff: task.diff,
+        checked: (task.workflow?.steps ?? []).filter((s) => s.status === "done").map((s) => s.name),
+      },
+    ];
+  }
+  return [];
+}
+
+const order = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
+
+/**
+ * Every card the user could act on: proposals (newest first), then waiting cards (offers and
+ * check-ins) oldest first, then results newest first. `seen` holds when each card id first
+ * appeared; ids not in it yet count as newest, and ties keep task age. Needs a diff computed this
+ * session for a result, so tasks that finished long ago never resurface.
+ */
+export function cardsFrom(
+  tasks: readonly TaskSummary[],
+  proposals: readonly Proposal[],
+  dismissed: ReadonlySet<string>,
+  seen: ReadonlyMap<string, number>,
+): Card[] {
+  const at = (card: Card) => seen.get(card.id) ?? Number.POSITIVE_INFINITY;
+  // `tasks` is newest first: walk it oldest first so ties read oldest first.
+  const mine = [...tasks].reverse().flatMap(cardsOf);
+  const waiting = mine.filter((c) => c.kind !== "result").sort((a, b) => order(at(a), at(b)));
+  const results = mine
+    .filter((c) => c.kind === "result")
+    .reverse()
+    .sort((a, b) => order(at(b), at(a)));
+  const drafts = [...proposals].reverse().map(
+    (proposal): Card => ({
+      id: cardId("xe", "proposal", proposal.id),
+      kind: "proposal",
+      word: "decision",
+      title: `Proposal: ${briefTitle(proposal.brief)}`,
+      key: "Xe",
+      proposal,
+    }),
+  );
+  return [...drafts, ...waiting, ...results].filter((c) => !dismissed.has(c.id));
+}
+
+/** Record the first time each card appeared. Returns the same map. */
+export function markSeen(seen: Map<string, number>, cards: readonly Card[], now: number) {
+  for (const card of cards) if (!seen.has(card.id)) seen.set(card.id, now);
+  return seen;
+}
+
+/** "now", "5m", "3h", "2d": computed at render, never from a timer. */
+export function ageLabel(ms: number) {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+/** What the worker said when the card appeared, for the Chat thread; empty when it said nothing. */
+export function snapshotText(card: TaskCard) {
+  switch (card.kind) {
+    case "plan":
+    case "question":
+      return card.offer.text.trim();
+    case "permission":
+      return `Allow ${card.offer.tool}? ${card.offer.detail}`.trim();
+    default:
+      return card.task.conversation?.text.trim() ?? "";
+  }
+}
+
+export interface ThreadEntry {
+  id: string;
+  who: "worker" | "me";
+  text: string;
 }

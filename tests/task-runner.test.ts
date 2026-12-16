@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
+import { symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { git, gitFixture } from "../.harness/fixture";
@@ -60,7 +61,11 @@ test("concurrent workers receive one prompt each and persist separate task and s
   assert.ok(blocked);
   assert.deepEqual(blocked.controls?.interventions, []);
   await assert.rejects(
-    runner.control({ session: blocked.session, action: "steer", text: "Do it" }),
+    runner.control({
+      session: blocked.session,
+      action: "steer",
+      text: "Do it",
+    }),
     /unavailable/,
   );
   context.emit({ type: "end", state: "completed" });
@@ -156,7 +161,12 @@ test("relaunch interrupts stale helpers and resumes the original worker once, wi
     context.emit({ type: "approve-plan" });
     context.emit({ type: "text", text: plan });
     assert.equal(
-      await context.request({ id: "old", revision: 1, kind: "plan", text: plan }),
+      await context.request({
+        id: "old",
+        revision: 1,
+        kind: "plan",
+        text: plan,
+      }),
       undefined,
     );
     return connect(spec, context, ref);
@@ -199,7 +209,12 @@ test("recovery rejects wrong references, missing history and a substituted workt
   const adapter = offlineAdapter("pi");
   const runner = new TaskRunner(profile, [adapter]);
   await runner.discover();
-  const [task] = await runner.start({ ...selection, project, base: "main", brief: "Check" });
+  const [task] = await runner.start({
+    ...selection,
+    project,
+    base: "main",
+    brief: "Check",
+  });
   await runner.shutdown();
   const store = new TaskStore(profile);
   const row = store.get(task.id);
@@ -257,7 +272,12 @@ test("same-task resume and shutdown wait for the previous adapter to close", asy
   };
   const runner = new TaskRunner(profile, [adapter]);
   await runner.discover();
-  const [task] = await runner.start({ ...selection, project, base: "main", brief: "Check" });
+  const [task] = await runner.start({
+    ...selection,
+    project,
+    base: "main",
+    brief: "Check",
+  });
   async function stop() {
     const current = runner.list()[0].conversation;
     assert.ok(current);
@@ -266,7 +286,10 @@ test("same-task resume and shutdown wait for the previous adapter to close", asy
     assert.ok(runner.busy());
   }
   await stop();
-  const resuming = runner.resume({ taskId: task.id, generation: task.generation });
+  const resuming = runner.resume({
+    taskId: task.id,
+    generation: task.generation,
+  });
   await nextTurn();
   assert.equal(runner.list()[0].generation, task.generation);
   assert.deepEqual(generations, [1]);
@@ -315,5 +338,29 @@ test("repository actions reach the renderer as session errors and start resolves
   runner.setSetting({ key: "focus", value: { repository: repository.id } });
   assert.deepEqual(runner.setting("focus"), { repository: repository.id });
   assert.throws(() => runner.setSetting({ key: "panels", value: "x".repeat(20_000) }));
+  await runner.shutdown();
+});
+
+test("a change summary appears once a turn ends and is absent before", async (t) => {
+  const { project, profile } = gitFixture(t);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("pi", async (spec) => {
+      assert.ok(spec.worktree);
+      writeFileSync(join(spec.worktree, "added.txt"), "one\ntwo\n");
+      await gate;
+    }),
+  ]);
+  await runner.discover();
+  await runner.start({ project, base: "main", ...selection, brief: "Edit" });
+  assert.equal(runner.list()[0].diff, undefined);
+  release();
+  for (let i = 0; i < 50 && !runner.list()[0].diff; i++)
+    await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(runner.list()[0].diff, {
+    files: [{ path: "added.txt", added: 2, removed: 0 }],
+    more: 0,
+  });
   await runner.shutdown();
 });
