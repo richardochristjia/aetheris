@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { Answer } from "../../shared/session";
+import { AnswerMarkdown } from "../AnswerMarkdown";
 import { errorText } from "../task-labels";
 import { CardThread } from "./CardThread";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
@@ -176,9 +177,7 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
     case "check-in":
       body = (
         <>
-          {card.task.readOnly && conversation?.text && (
-            <div className="hm-card-text">{conversation.text}</div>
-          )}
+          {card.task.readOnly && conversation?.text && <AnswerMarkdown text={conversation.text} />}
           <form className="hm-card-reply" onSubmit={sendReply}>
             {field()}
             {send}
