@@ -34,6 +34,9 @@ export function useStackMotion(display: StackDisplay) {
   const stack = useRef<HTMLElement>(null);
   const start = useRef<DOMRect | null>(null);
   const restore = useRef<(() => void)[]>([]);
+  const compact = useRef(
+    new WeakMap<HTMLElement, { top: number; left: number; restore: () => void }>(),
+  );
 
   function capture() {
     const el = stack.current;
@@ -42,7 +45,23 @@ export function useStackMotion(display: StackDisplay) {
     const readers = el.querySelectorAll<HTMLElement>(
       ".hm-card > .answer-markdown, .hm-thread, .message, .hm-stack-entry, .answer-table, .answer-markdown pre",
     );
-    restore.current = Array.from(readers, bookmark);
+    restore.current = Array.from(readers, (reader) => {
+      // The larger viewport can clamp both axes. Reuse the original bookmark unless the reader moved.
+      const saved = compact.current.get(reader);
+      if (
+        display === "expanded" &&
+        saved?.top === reader.scrollTop &&
+        saved.left === reader.scrollLeft
+      ) {
+        return saved.restore;
+      }
+      const restore = bookmark(reader);
+      if (display === "expanded") return restore;
+      return () => {
+        restore();
+        compact.current.set(reader, { top: reader.scrollTop, left: reader.scrollLeft, restore });
+      };
+    });
   }
 
   useLayoutEffect(() => {
@@ -50,6 +69,7 @@ export function useStackMotion(display: StackDisplay) {
     const from = start.current;
     start.current = null;
     if (!el || !from) return;
+    if (display !== "expanded") compact.current = new WeakMap();
     const positions = restore.current;
     restore.current = [];
     const settle = () => {
