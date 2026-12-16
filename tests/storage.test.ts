@@ -125,6 +125,19 @@ test("a v3 store with two folders named api upgrades to v4 with distinct keys", 
       ["SOL-1", "kr"],
     ],
   );
+  // The backfilled counters must carry on after the upgrade.
+  store.insert(record("/work/web/api", "/w/9"));
+  store.insert(record("/work/new", "/w/10"));
+  assert.deepEqual(
+    store
+      .list()
+      .slice(0, 2)
+      .map((task) => [task.key, task.crew]),
+    [
+      ["NEW-1", "he"],
+      ["APA-3", "rn"],
+    ],
+  );
 });
 
 test("a store from a newer version is rejected untouched", (t) => {
