@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import { ageLabel, FOCUS_DIM, type StackItem, type Turn } from "./model";
 
 export type CardView = "stack" | "list" | "conversation";
@@ -56,6 +56,13 @@ export function CardStack({
     if (next) onCurrent(next.id);
   };
   const entry = card?.kind === "draft" || card?.kind === "record";
+  // A newly shown entry takes focus (unless a field in it already has it), so Escape reaches it.
+  const entryRef = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the shown item moves focus
+  useEffect(() => {
+    const el = entryRef.current;
+    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  }, [card?.id]);
   // Escape hides an entry unless it is closing a picker or a request is in flight.
   const hideOnEscape = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -178,6 +185,8 @@ export function CardStack({
             }
             key={card.id}
             style={dimmed?.has(card.id) ? { opacity: FOCUS_DIM } : undefined}
+            ref={entry ? entryRef : undefined}
+            tabIndex={entry ? -1 : undefined}
             role={entry ? "group" : undefined}
             onKeyDown={entry ? hideOnEscape : undefined}
           >
