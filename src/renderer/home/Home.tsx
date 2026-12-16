@@ -7,7 +7,7 @@ import { Backdrop } from "./Backdrop";
 import { CardBody } from "./CardBody";
 import { CardStack, type CardView } from "./CardStack";
 import { ChatBar } from "./ChatBar";
-import type { CoreState } from "./CoreTile";
+import { type CoreState, CoreTile } from "./CoreTile";
 import { CrewOrbit } from "./CrewOrbit";
 import {
   type ActivityLine,
@@ -371,6 +371,7 @@ export function Home({
       <Backdrop />
       <h1 className="hm-sr">Home</h1>
       <TopBar
+        firstRun={firstRun}
         counts={countTasks(live ?? [])}
         repositories={repositories}
         perRepository={perRepository}
@@ -397,6 +398,23 @@ export function Home({
               <p className="hm-status" role="status">
                 Loading tasks…
               </p>
+            ) : firstRun ? (
+              <div className="hm-firstrun">
+                <CoreTile size={120} state={coreState} dim={unavailable} />
+                <h2>What should the crew work on?</h2>
+                <p>
+                  Register a repository and Xenon can start work in it. Xenon only ever sees its
+                  name, never its path.
+                </p>
+                <div className="hm-firstrun-actions">
+                  <button type="button" className="hm-btn hm-btn-accent" onClick={register}>
+                    Register a repository <span className="hm-mono">⌘O</span>
+                  </button>
+                  <button type="button" className="hm-btn" onClick={() => onNewTask()}>
+                    New task by hand
+                  </button>
+                </div>
+              </div>
             ) : (
               <div
                 className={shown ? "hm-stage-layer hm-stage-dim" : "hm-stage-layer"}
@@ -411,23 +429,6 @@ export function Home({
                   dim={unavailable}
                   onOpen={openCrew}
                 />
-              </div>
-            )}
-            {firstRun && (
-              <div className="hm-firstrun">
-                <h2>What should the crew work on?</h2>
-                <p>
-                  Register a repository and Xenon can start work in it. Xenon only ever sees its
-                  name, never its path.
-                </p>
-                <div className="hm-firstrun-actions">
-                  <button type="button" className="hm-btn hm-btn-accent" onClick={register}>
-                    Register a repository <span className="hm-mono">⌘O</span>
-                  </button>
-                  <button type="button" className="hm-btn" onClick={() => onNewTask()}>
-                    New task by hand
-                  </button>
-                </div>
               </div>
             )}
             {!shown && asideCount > 0 && (

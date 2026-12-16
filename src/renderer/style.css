@@ -810,10 +810,13 @@ main.hm-home {
   background: #cfe6ff;
   box-shadow: 0 0 6px 1px rgba(140, 200, 255, 0.5);
 }
-/* The planet: a 3000 px circle whose top edge is the horizon, 250 px above the window's foot. */
+/* Keep the horizon below the welcome copy on shorter windows. */
+.hm-home:has(.hm-firstrun) {
+  --hm-horizon: clamp(64px, 50vh - 200px, 250px);
+}
 .hm-bd-planet {
   left: 50%;
-  top: calc(100% - 250px);
+  top: calc(100% - var(--hm-horizon, 250px));
   width: 3000px;
   height: 3000px;
   margin-left: -1500px;
@@ -846,7 +849,7 @@ main.hm-home {
 }
 .hm-bd-rimglow {
   left: 50%;
-  top: calc(100% - 250px);
+  top: calc(100% - var(--hm-horizon, 250px));
   width: 900px;
   height: 160px;
   margin: -80px 0 0 -450px;
@@ -1099,7 +1102,7 @@ main.hm-home {
   font-size: 13px;
   font-weight: 600;
 }
-.hm-project {
+.hm-home .hm-project {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1142,8 +1145,8 @@ main.hm-home {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
-  min-width: 110px;
+  gap: 2px;
+  min-width: max-content;
 }
 .hm-home .hm-btn {
   display: inline-flex;
@@ -1158,6 +1161,13 @@ main.hm-home {
   font-weight: 500;
   cursor: pointer;
 }
+.hm-firstrun-actions .hm-btn {
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
 .hm-home .hm-ghost {
   display: inline-flex;
   align-items: center;
@@ -1166,6 +1176,8 @@ main.hm-home {
   padding: 0 8px;
   border-radius: 7px;
   color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
 }
 .hm-home .hm-btn:enabled:hover,
@@ -1204,6 +1216,7 @@ main.hm-home {
   width: 100%;
   min-height: 0;
   position: relative;
+  container-type: size;
 }
 .hm-status {
   position: absolute;
@@ -1320,6 +1333,7 @@ main.hm-home {
   color: var(--text);
 }
 .hm-chat {
+  flex: none;
   width: 600px;
   max-width: 100%;
   display: flex;
@@ -1327,6 +1341,8 @@ main.hm-home {
   gap: 10px;
 }
 .hm-turns {
+  max-height: min(240px, 24vh);
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1376,6 +1392,17 @@ main.hm-home {
   font-size: 12.5px;
   color: var(--text-2);
 }
+.hm-notice::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--danger);
+  border-radius: 50%;
+}
+.hm-notice > span {
+  flex: 1;
+}
 .hm-pill {
   display: flex;
   align-items: center;
@@ -1386,9 +1413,35 @@ main.hm-home {
   border-radius: 23px;
   background: var(--raised);
 }
-.hm-home .hm-chip {
+.hm-chip-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.hm-chip svg {
   flex: none;
-  max-width: 150px;
+}
+.hm-chip-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hm-chip,
+.hm-chip::picker(select) {
+  appearance: base-select;
+}
+.hm-chip::picker-icon {
+  display: none;
+}
+.hm-home .hm-chip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  field-sizing: content;
+  width: auto;
+  max-width: min(150px, 30%);
+  margin: 0;
   height: 28px;
   padding: 0 9px;
   border: 1px solid var(--hairline);
@@ -1398,12 +1451,37 @@ main.hm-home {
   font-size: 12px;
   font-weight: 500;
 }
-.hm-home .hm-chip option {
+.hm-chip:enabled {
+  cursor: pointer;
+}
+.hm-chip::picker(select) {
+  position-area: top span-right;
+  width: 240px;
+  max-height: 45vh;
+  margin-bottom: 6px;
+  padding: 4px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
   background: var(--raised);
+  box-shadow: 0 8px 24px #0006;
+}
+.hm-home .hm-chip option {
+  padding: 6px 8px;
+  border-radius: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--text);
+}
+.hm-chip option:checked {
+  color: var(--accent);
+}
+.hm-chip option:is(:hover, :focus-visible) {
+  background: rgba(140, 200, 255, 0.1);
 }
 .hm-home .hm-input {
   flex: 1;
+  width: auto;
+  margin: 0;
   min-width: 0;
   height: 32px;
   padding: 0 6px;
@@ -1422,7 +1500,7 @@ main.hm-home {
 }
 .hm-pill-model {
   flex: none;
-  max-width: 120px;
+  max-width: min(84px, 20%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1442,6 +1520,9 @@ main.hm-home {
   color: var(--void);
 }
 .hm-home .hm-send:disabled {
+  opacity: 1;
+}
+.hm-input:disabled ~ .hm-send:disabled {
   opacity: 0.3;
 }
 .hm-home .hm-send:enabled:hover {
@@ -1638,6 +1719,10 @@ main.hm-home {
   color: var(--accent);
   font-size: 12.5px;
   text-decoration: underline;
+}
+.hm-home .hm-notice .hm-link {
+  font-weight: 500;
+  text-decoration: none;
 }
 .hm-row-draft .hm-mark {
   border: 1px dashed var(--text-2);
@@ -1866,9 +1951,6 @@ pre.hm-card-text {
 .hm-diff {
   color: var(--text-3);
 }
-.hm-home .hm-chat {
-  align-self: flex-start;
-}
 .hm-thread {
   flex: 0 1 380px;
   min-width: 0;
@@ -1904,6 +1986,9 @@ pre.hm-card-text {
   cursor: pointer;
 }
 .hm-focus {
+  min-width: 0;
+  max-height: 20vh;
+  overflow: auto;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1914,6 +1999,7 @@ pre.hm-card-text {
   gap: 6px;
 }
 .hm-home .hm-pill-radio {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1925,6 +2011,12 @@ pre.hm-card-text {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+}
+.hm-pill-radio > span:first-child {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hm-home .hm-pill-radio[aria-pressed="true"] {
   border-color: rgba(140, 200, 255, 0.45);
@@ -2115,31 +2207,53 @@ pre.hm-card-text {
 
 /* First run: the register step in the empty stage (Home-FirstRun.dc.html) */
 .hm-firstrun {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
+  height: 100%;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 10px;
   padding: 0 16px;
   text-align: center;
+}
+/* Center Xenon on a tall stage. Give up the top space before shrinking the tile. */
+.hm-firstrun::before {
+  content: "";
+  flex: 0 1 max(0px, 50% - 70px);
+}
+.hm-firstrun > .hm-core {
+  margin-bottom: clamp(0px, 10cqh - 30px, 22px);
+}
+@container (height < 280px) {
+  .hm-firstrun {
+    gap: 5px;
+  }
+  .hm-firstrun > .hm-core {
+    zoom: 0.65;
+  }
 }
 .hm-firstrun h2 {
   margin: 0;
   font-size: 20px;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
 }
 .hm-firstrun p {
   max-width: 420px;
   margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--text-2);
 }
 .hm-firstrun-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 6px;
+  gap: 6px;
+  margin-top: 4px;
+}
+.hm-firstrun-actions .hm-mono {
+  font-size: 11px;
+  opacity: 0.6;
 }
 .hm-home .hm-btn.hm-btn-accent {
   background: var(--accent);
