@@ -869,6 +869,34 @@ test("desktop: Home centers chat with both rails visible or hidden", async (t) =
   }
 });
 
+test("desktop: Home keeps the chat at the window centre with one rail", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Check one rail", "pi");
+  // Activity lines do not survive a reload, so the Tasks panel alone fills the one rail.
+  const layouts: [string[], string[], string, string][] = [
+    [[], ["tasks"], ".hm-rail-right", ".hm-rail-left"],
+    [["tasks"], [], ".hm-rail-left", ".hm-rail-right"],
+  ];
+  for (const [left, right, shown, gone] of layouts) {
+    await page.evaluate((value) => window.aetheris.setSetting({ key: "panels", value }), {
+      left,
+      right,
+      hidden: ["activity"],
+    });
+    await page.reload();
+    await page.locator(shown).waitFor();
+    await page.locator(gone).waitFor({ state: "detached" });
+    for (const size of homeSizes) {
+      await page.setViewportSize(size);
+      await checkComposer(page);
+      const pill = await page.locator(".hm-pill").boundingBox();
+      assert.ok(pill);
+      assert.ok(Math.abs(pill.x + pill.width / 2 - size.width / 2) <= 1);
+    }
+  }
+});
+
 test("desktop: first run shows the register step and registering leaves it", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page } = await launchWorkflow(t, project, profile);

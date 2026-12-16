@@ -1085,6 +1085,20 @@ main.hm-home {
   align-items: center;
   gap: 8px;
 }
+.hm-body:has(> .hm-rail) {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 248px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.hm-body > .hm-rail-left {
+  grid-column: 1;
+}
+.hm-body > .hm-center {
+  grid-column: 2;
+}
+.hm-body > .hm-rail-right {
+  grid-column: 3;
+}
 .hm-stage-wrap {
   flex: 1;
   width: 100%;
@@ -1549,10 +1563,13 @@ main.hm-home {
   flex-direction: column;
   gap: 12px;
   padding: 18px 20px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--glass-line);
   border-radius: 14px;
-  background: var(--raised);
-  box-shadow: 0 12px 40px -16px rgba(0, 0, 0, 0.7);
+  background: var(--glass);
+  backdrop-filter: blur(24px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px -20px rgba(0, 0, 0, 0.75);
 }
 .hm-card p {
   margin: 0;
@@ -1731,11 +1748,14 @@ main.hm-home {
 }
 .hm-list {
   gap: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--glass-line);
   border-radius: 14px;
-  background: var(--raised);
+  background: var(--glass);
+  backdrop-filter: blur(24px) saturate(140%);
   overflow: hidden;
-  box-shadow: 0 12px 40px -16px rgba(0, 0, 0, 0.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px -20px rgba(0, 0, 0, 0.75);
 }
 .hm-list .hm-stack-bar {
   min-height: 40px;
@@ -1984,6 +2004,10 @@ main.hm-home {
   max-height: 180px;
   margin: 0;
   overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--well-line);
+  border-radius: 8px;
+  background: var(--well);
   font: 13px / 1.55 var(--font, inherit);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1992,6 +2016,10 @@ main.hm-home {
 .hm-card-md {
   max-height: 180px;
   overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--well-line);
+  border-radius: 8px;
+  background: var(--well);
 }
 .hm-options {
   display: flex;
@@ -2006,7 +2034,7 @@ main.hm-home {
   width: 100%;
   height: auto;
   padding: 8px 12px;
-  border: 1px solid var(--glass-line);
+  border: 1px solid var(--well-line);
   border-radius: 10px;
   background: var(--well);
   color: var(--text);
@@ -2052,8 +2080,12 @@ pre.hm-card-text {
 }
 .hm-card-reply input,
 .hm-card > input {
-  background: var(--void);
-  padding: 7px 10px;
+  height: 30px;
+  border: 1px solid var(--well-line);
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  padding: 0 10px;
   flex: 1;
   min-width: 0;
   margin: 0;
@@ -2085,9 +2117,13 @@ pre.hm-card-text {
   max-height: 420px;
   overflow: auto;
   padding: 18px 20px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--glass-line);
   border-radius: 14px;
-  background: var(--raised);
+  background: var(--glass);
+  backdrop-filter: blur(24px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px -20px rgba(0, 0, 0, 0.75);
 }
 .hm-msg {
   display: flex;
@@ -2263,6 +2299,10 @@ pre.hm-card-text {
 .hm-plan-body {
   max-height: min(52vh, 480px);
   overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--well-line);
+  border-radius: 8px;
+  background: var(--well);
 }
 .st-main h2 {
   margin: 0;
