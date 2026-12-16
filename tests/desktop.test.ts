@@ -667,6 +667,7 @@ test("desktop: Xenon can stop, then show a long answer above a reachable compose
     ipcMain.removeHandler("firstmate:ask");
     ipcMain.handle("firstmate:ask", (_, { question }) => {
       if (question === "wait") return new Promise(() => {});
+      if (question === "follow-up") return { answer: "Short reply", citations: [] };
       return { answer: "A long answer. ".repeat(200) + question, citations: [] };
     });
   });
@@ -676,23 +677,35 @@ test("desktop: Xenon can stop, then show a long answer above a reachable compose
   await button("Stop Xenon").waitFor();
   await button("Stop Xenon").click();
   assert.equal(await page.locator(".hm-turn").count(), 0);
+  const history = page.locator(".hm-turns");
+  const latest = history.locator(".hm-reply").last();
   for (const size of homeSizes) {
     await page.setViewportSize(size);
     await input.fill(String(size.width));
     await input.press("Enter");
     await page.locator(".hm-reply", { hasText: String(size.width) }).waitFor();
     await checkComposer(page);
-    const history = page.locator(".hm-turns");
-    assert.ok(
-      await history.evaluate(
-        (el) => el.scrollTop > 0 && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1,
-      ),
-    );
-    await history.evaluate((el) => {
-      el.scrollTop = 0;
-    });
-    assert.equal(await history.evaluate((el) => el.scrollTop), 0);
+    const box = await history.boundingBox();
+    const reply = await latest.boundingBox();
+    assert.ok(box && reply && reply.height > box.height);
+    assert.ok(Math.abs(reply.y + reply.height - box.y - box.height) <= 1);
+    await history.evaluate((el) => el.scrollBy(0, -el.scrollHeight));
+    const oldest = await history.locator(".hm-ask").first().boundingBox();
+    assert.ok(oldest && Math.abs(oldest.y - box.y) <= 1);
   }
+  await page.setViewportSize(homeSizes[0]);
+  await input.fill("follow-up");
+  await input.press("Enter");
+  await page.getByText("Short reply").waitFor();
+  await page.setViewportSize(homeSizes[2]);
+  const box = await history.boundingBox();
+  const reply = await latest.boundingBox();
+  assert.ok(box && reply && reply.y >= box.y && reply.y + reply.height <= box.y + box.height + 1);
+  await history.evaluate((el) => el.scrollBy(0, -250));
+  await page.setViewportSize(homeSizes[1]);
+  const resized = await history.boundingBox();
+  const scrolled = await latest.boundingBox();
+  assert.ok(resized && scrolled && scrolled.y > resized.y + resized.height);
 });
 
 test("desktop: without a First Mate model the chat bar is disabled and offers Choose a model", async (t) => {
