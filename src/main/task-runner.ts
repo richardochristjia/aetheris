@@ -333,6 +333,7 @@ export class TaskRunner {
           taskId,
           generation: next,
           worktree,
+          readOnly: task.readOnly,
           workflow,
           selection: { backend, provider, account, model },
         },
@@ -390,6 +391,8 @@ export class TaskRunner {
 
   async start(input: Preparation) {
     const { backend, provider, model, account } = input;
+    if (input.readOnly && (input.mode === "forge" || backend === "antigravity"))
+      throw new SessionError("Read-only tasks require an ordinary Pi or Claude worker.");
     const connection = this.connections.find((c) => c.backend === backend);
     const option = connection?.options.find(
       (o) =>
@@ -418,7 +421,7 @@ export class TaskRunner {
       try {
         if (workflow) {
           const baseline = await evidenceBaseline(task.worktree);
-          if (this.closing) return [];
+          if (this.closing) throw new SessionError("Aetheris is shutting down.");
           this.store.saveBaseline(task.id, task.generation, baseline);
         }
         // SessionManager checks the live account again before opening the adapter.
@@ -427,6 +430,7 @@ export class TaskRunner {
           taskId: task.id,
           generation: task.generation,
           worktree: task.worktree,
+          readOnly: task.readOnly,
           workflow,
           selection: { backend, provider, account, model },
         });
@@ -441,7 +445,10 @@ export class TaskRunner {
           await this.retiring.get(task.id);
         }
       }
-      return this.closing ? [] : this.list();
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
+      const launched = this.list().find(({ id }) => id === task.id);
+      if (!launched) throw new SessionError("The started task is no longer available.");
+      return launched;
     } finally {
       this.preparing--;
     }

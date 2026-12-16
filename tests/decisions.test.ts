@@ -185,7 +185,7 @@ test("permissions cannot approve plans, and superseded or withdrawn provider req
     }),
   ]);
   await runner.discover();
-  const [task] = await runner.start({ ...details, project });
+  const task = await runner.start({ ...details, project });
   assert.equal(task.state, "awaiting-input");
   assert.doesNotMatch(
     JSON.stringify(task),

@@ -42,7 +42,7 @@ test("Forge records worktree evidence before one discovered command, independent
   });
   const runner = new TaskRunner(profile, [adapter]);
   await runner.discover();
-  const [task] = await runner.start({ project, ...details });
+  const task = await runner.start({ project, ...details });
   assert.equal(task.mode, "forge");
   assert.equal(task.state, "active");
   assert.deepEqual(prompts, ["/fixture:forge Improve the notes"]);
@@ -82,7 +82,7 @@ test("failed preflight or unsupported mode creates no worktree and never silentl
   const [connection] = await runner.discover();
   assert.equal(connection.options[0].workflow, false);
   assert.equal(connection.workflowIssue, "Missing Forge command");
-  const [task] = await runner.start({ ...input, mode: "ordinary" });
+  const task = await runner.start({ ...input, mode: "ordinary" });
   assert.equal(task.mode, "ordinary");
   assert.deepEqual(prompts, [details.brief]);
   await runner.shutdown();
@@ -258,7 +258,7 @@ test("shutdown retains the final checkpoint when the runner finishes during its 
     }),
   ]);
   await runner.discover();
-  const [task] = await runner.start({ ...details, project });
+  const task = await runner.start({ ...details, project });
   await runner.shutdown();
 
   const store = new TaskStore(profile);
