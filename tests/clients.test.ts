@@ -575,6 +575,7 @@ test("Claude scopes tools, forwards questions and helpers, and isolates First Ma
   const isolated = f.calls.at(-1);
   assert.deepEqual(isolated?.tools, []);
   assert.doesNotMatch(JSON.stringify(isolated?.systemPrompt), /pull request/);
+  assert.ok(!JSON.stringify(isolated?.systemPrompt).includes(WORKER_CARD_RULE));
   assert.deepEqual(isolated?.plugins, []);
   assert.equal(isolated?.strictMcpConfig, true);
   assert.equal(isolated?.persistSession, false);
