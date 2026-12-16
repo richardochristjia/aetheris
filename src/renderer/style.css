@@ -1561,6 +1561,14 @@ main.hm-home {
   font: 11px var(--mono);
   color: var(--text-3);
 }
+.hm-card-head .hm-dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.hm-step {
+  float: right;
+}
 .hm-card-head b {
   font-weight: 500;
   color: var(--text);
@@ -1979,6 +1987,58 @@ main.hm-home {
   font: 13px / 1.55 var(--font, inherit);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.hm-card-md {
+  max-height: 180px;
+  overflow: auto;
+}
+.hm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hm-home .hm-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--glass-line);
+  border-radius: 10px;
+  background: var(--well);
+  color: var(--text);
+  text-align: left;
+  font-size: 13px;
+}
+.hm-home .hm-option:enabled:hover {
+  background: var(--well-hover);
+}
+.hm-home .hm-option[aria-checked="true"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.hm-tag {
+  margin-left: 8px;
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font: 10.5px var(--mono);
+  color: var(--accent);
+}
+.hm-option-desc {
+  font-weight: 400;
+  color: var(--text-2);
+}
+.hm-option-preview {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--well);
+  font: 11.5px / 1.5 var(--mono);
   color: var(--text-2);
 }
 pre.hm-card-text {
