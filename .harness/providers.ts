@@ -43,7 +43,20 @@ export async function working(spec: SessionSpec, context: SessionContext, text: 
     return;
   }
   if (spec.readOnly) {
-    context.emit({ type: "text", text: "This fixture stores notes in notes.txt." });
+    const answer = [
+      "This fixture stores notes in notes.txt.",
+      "## Note roles",
+      "- **Reader** sees *published* notes.\n- Editors use `save` in [notes](src/notes.ts#L7).",
+      "| Role | Can read | Can edit | Can share | Can archive | Can sync | Can import | Can export | Can review |\n|---|---|---|---|---|---|---|---|---|\n| Reader | Yes | No | No | No | Yes | No | No | Yes |",
+      `\`\`\`text\n${"long-line ".repeat(24)}\n\`\`\``,
+      '[unsafe](javascript:alert) ![preview](https://example.invalid/note.png) <img src="https://example.invalid/raw.png" onerror="document.title=1">',
+      "password=fixture-secret",
+      ...Array.from(
+        { length: 32 },
+        (_, i) => `Note ${i + 1}: the reader can inspect the current revision.`,
+      ),
+    ];
+    context.emit({ type: "text", text: answer.join("\n\n") });
     return;
   }
   context.emit({ type: "text", text: "Reviewing the fixture." });

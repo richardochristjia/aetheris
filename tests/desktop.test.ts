@@ -512,7 +512,15 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await card.waitFor();
   await card.getByRole("heading", { name: `Start ${key}: ${ask}?` }).waitFor();
   await card.getByText(`${crewNames.ne} takes it`).waitFor();
-  assert.equal(await card.getByLabel("Proposed work").inputValue(), ask);
+  const proposed = card.getByLabel("Proposed work");
+  assert.equal(await proposed.inputValue(), ask);
+  await checkTextarea(proposed);
+  await proposed.fill("Keep these proposal edits");
+  await button("Expand cards").click();
+  await button("Close cards").click();
+  await button(/Reopen cards · 1/).click();
+  assert.equal(await proposed.inputValue(), "Keep these proposal edits");
+  await proposed.fill(ask);
   await page.getByRole("region", { name: "Proposed" }).getByText(key).waitFor();
   // Nothing exists yet: no second task in the store or in the Tasks panel.
   assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
@@ -577,6 +585,122 @@ test("desktop: Xenon starts one read-only question after prior work, with the as
   assert.deepEqual(tasks[0].conversation?.offers, []);
   assert.equal(git(project, "worktree", "list").split("\n").length, 3);
   await app.close();
+});
+
+async function checkTextarea(field: Locator) {
+  const result = await field.evaluate((el: HTMLTextAreaElement) => {
+    const style = getComputedStyle(el);
+    return {
+      padding: style.padding,
+      rowsFit: el.clientHeight >= Math.floor(el.rows * Number.parseFloat(style.lineHeight)) + 20,
+      resize: style.resize,
+    };
+  });
+  assert.deepEqual(result, { padding: "10px 12px", rowsFit: true, resize: "vertical" });
+}
+
+async function checkAnswer(viewer: Locator) {
+  await viewer.getByRole("heading", { name: "Note roles" }).waitFor();
+  for (const selector of ["strong", "em", "ul > li", "code", "thead th", "tbody td"]) {
+    assert.ok(await viewer.locator(selector).count(), selector);
+  }
+  assert.equal(await viewer.locator("a, img, script, input, [href], [src]").count(), 0);
+  const text = await viewer.innerText();
+  assert.match(text, /notes \(src\/notes.ts#L7\)/);
+  assert.match(text, /unsafe preview/);
+  assert.doesNotMatch(text, /fixture-secret|javascript:|\*\*|`save`|<img/);
+}
+
+test("desktop: safe Markdown in card, thread and record survives fullscreen and Close", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.locator(".hm-input:enabled").waitFor();
+  assert.ok(await page.evaluate(() => window.aetheris.registerRepository()));
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.getByLabel("Message Xenon").fill("What does this app do?");
+  await button("Send").click();
+  const article = page.getByRole("article");
+  const viewer = article.locator(".answer-markdown");
+  await checkAnswer(viewer);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(900, 450),
+  );
+  for (const selector of ["pre", ".answer-table"]) {
+    assert.ok(
+      await viewer.locator(selector).evaluate((el) => el.scrollWidth > el.clientWidth),
+      selector,
+    );
+  }
+  assert.ok(
+    await viewer.evaluate(
+      (el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth,
+    ),
+  );
+  const draft = reply(page);
+  await draft.fill("**Keep** this draft");
+  const node = await draft.elementHandle();
+  await viewer.evaluate((el) => {
+    el.scrollTop = 125;
+  });
+  const stack = page.locator(".hm-stack");
+  const waitMotion = () =>
+    stack.evaluate(async (el) => {
+      const animations = el.getAnimations();
+      await Promise.all(animations.map((animation) => animation.finished));
+      return animations.length;
+    });
+  await button("Expand cards").click();
+  assert.equal(await waitMotion(), 1);
+  assert.ok(
+    await stack.evaluate((el) => el.clientWidth === innerWidth && el.clientHeight === innerHeight),
+  );
+  assert.ok(await viewer.evaluate((el) => el.clientHeight > 180));
+  assert.ok(await viewer.locator(".answer-table").evaluate((el) => el.clientHeight > 60));
+  assert.ok(await viewer.locator("pre").evaluate((el) => el.clientHeight > 30));
+  await page.locator(".hm-input").evaluate((input) => input.focus());
+  await page.keyboard.press("Meta+k");
+  await page.keyboard.press("Meta+.");
+  assert.ok(await stack.evaluate((el) => el.contains(document.activeElement)));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 900);
+  await page.keyboard.press("Escape");
+  assert.equal(await waitMotion(), 1);
+  assert.equal(await viewer.evaluate((el) => el.scrollTop), 125);
+  await draft.focus();
+  await page.keyboard.press("Escape");
+  await button(/Reopen cards · 1/).waitFor();
+  assert.equal(await article.count(), 0);
+  await page.keyboard.press("Enter");
+  assert.equal(await draft.inputValue(), "**Keep** this draft");
+  assert.ok(await node.evaluate((el) => el === document.activeElement));
+  await button("Chat").click();
+  await checkAnswer(page.locator(".hm-thread .answer-markdown"));
+  await page.getByRole("tab", { name: "List" }).click();
+  await button("Close cards").click();
+  await button(/Reopen cards/).click();
+  await page.getByRole("tab", { name: "List", selected: true }).waitFor();
+  await page.getByRole("tab", { name: "Stack" }).click();
+  assert.equal(await draft.inputValue(), "**Keep** this draft");
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /What does this app do/ })
+    .click();
+  const record = recordOf(page);
+  await checkAnswer(record.locator(".answer-markdown"));
+  const field = record.getByLabel("Reply to worker");
+  await checkTextarea(field);
+  await field.fill("Still editing");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button("Expand cards").click();
+  assert.equal(await waitMotion(), 0);
+  await button("Restore cards").click();
+  assert.equal(await waitMotion(), 0);
+  await button("Close cards").click();
+  await button(/Reopen cards · 2/).click();
+  assert.equal(await field.inputValue(), "Still editing");
+  assert.ok(!requests.some((url) => url.includes("example.invalid")));
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
 });
 
 test("desktop: stopped discovery cannot launch a question and failed launches show the cause", async (t) => {
@@ -1096,7 +1220,11 @@ test("desktop: New task is a stack entry that Esc hides with its brief and Disca
   await page.keyboard.press("Escape");
   await page.locator("select:open").waitFor({ state: "hidden" });
   assert.equal(await draftForm(page).count(), 1);
-  // A second Escape hides the entry; reopening shows the same draft.
+  await checkTextarea(page.getByLabel("Brief"));
+  assert.equal(await worker.evaluate((el) => getComputedStyle(el).height), "32px");
+  await button("Expand cards").click();
+  await button("Restore cards").click();
+  // Escape closes the stack; explicitly opening New task shows the same draft.
   await page.getByLabel("Brief").focus();
   await page.keyboard.press("Escape");
   await draftForm(page).waitFor({ state: "hidden" });
@@ -1209,14 +1337,14 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
     formSelects.every((a) => a === "base-select"),
     formSelects.join(),
   );
-  await page.keyboard.press("Escape");
+  await button(/^Hide$/).click();
   await form.waitFor({ state: "hidden" });
   // Paging reaches the hidden draft with its brief.
   await button("Next card").click();
   await form.waitFor();
   assert.equal(await page.getByLabel("Brief").inputValue(), "Parked brief");
   await button("New task").click();
-  // A record opened from the Tasks panel sits over the draft; Esc shows the draft again.
+  // A record opened from the Tasks panel sits over the draft; Hide shows the draft again.
   await page
     .getByRole("region", { name: "Tasks" })
     .getByRole("button", { name: /Check the repository/ })
@@ -1224,7 +1352,7 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   const record = recordOf(page);
   await record.waitFor();
   await record.getByRole("heading", { name: "Check the repository" }).click();
-  await page.keyboard.press("Escape");
+  await button(/^Hide$/).click();
   await record.waitFor({ state: "hidden" });
   await form.waitFor();
   // The same record again: tabs switch inside it, and the First Mate picker is glass.
@@ -1244,6 +1372,7 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   const picker = record.getByRole("combobox", { name: /Account and model/ });
   await picker.waitFor();
   assert.deepEqual(await appearances(picker), ["base-select"]);
+  await checkTextarea(record.getByLabel("Ask about this task"));
 });
 
 test("desktop: Esc does nothing while a worker message is being sent", async (t) => {
@@ -1265,6 +1394,7 @@ test("desktop: Esc does nothing while a worker message is being sent", async (t)
     .getByRole("button", { name: /Check the repository/ })
     .click();
   await button(/^Session$/).click();
+  await checkTextarea(page.getByLabel("Message the worker"));
   await page.getByLabel("Message the worker").fill("Keep the notes");
   await button("Steer now").click();
   await page.locator("fieldset.controls:disabled").waitFor();
