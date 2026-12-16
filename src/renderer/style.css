@@ -1538,23 +1538,11 @@ main.hm-home {
 .hm-card-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-3);
-}
-.hm-card-field textarea {
-  margin: 0;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--void);
-  border-color: var(--line);
-  font-size: 13px;
-  line-height: 1.55;
-  letter-spacing: 0;
-  text-transform: none;
 }
 .hm-card-crew {
   display: flex;
@@ -2428,10 +2416,12 @@ pre.hm-card-text {
   font-weight: 500;
   color: var(--text-2);
 }
-.fx :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+.fx :is(input:not([type="checkbox"], [type="radio"]), select) {
   height: 32px;
-  margin-top: 6px;
   padding: 0 12px;
+}
+.fx :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+  margin-top: 6px;
   border: 1px solid var(--well-line);
   border-radius: 10px;
   background: var(--well);
