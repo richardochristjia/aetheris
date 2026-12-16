@@ -2235,6 +2235,35 @@ pre.hm-card-text {
   color: var(--text);
   border-bottom-color: var(--accent);
 }
+.hm-plan-tabs {
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.hm-home .hm-plan-tabs [role="tab"] {
+  height: 30px;
+  margin: 0 0 -1px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.hm-home .hm-plan-tabs [role="tab"]:enabled:hover {
+  background: none;
+  color: var(--text);
+}
+.hm-home .hm-plan-tabs [aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.hm-plan-body {
+  max-height: min(52vh, 480px);
+  overflow: auto;
+}
 .st-main h2 {
   margin: 0;
   font-size: 16px;

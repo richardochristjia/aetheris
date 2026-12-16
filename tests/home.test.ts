@@ -4,6 +4,7 @@ import test from "node:test";
 import type { TaskState, TaskSummary } from "../src/shared/contracts";
 import { overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
+import { planTabs } from "../src/renderer/home/plan-tabs";
 import {
   modelKey,
   movePanel,
@@ -1024,4 +1025,34 @@ test("the renderer has no dialog element or showModal call", () => {
   for (const file of files) {
     assert.doesNotMatch(readFileSync(`src/renderer/${file}`, "utf8"), /<dialog|showModal/, file);
   }
+});
+
+test("planTabs splits a plan into Plan, Phases, Criteria and Tests", () => {
+  const full =
+    "## Problem\nA\n## Solution\nB\n## Phases\n1. x\n## Acceptance criteria\nC\n## Test cases\nD";
+  const tabs = planTabs(full);
+  assert.deepEqual(
+    tabs.map((t) => t.id),
+    ["plan", "phases", "criteria", "tests"],
+  );
+  assert.equal(tabs[0]?.body, "## Problem\nA\n## Solution\nB");
+  assert.equal(tabs[3]?.body, "## Test cases\nD");
+  assert.equal(planTabs(full.replace("## Test cases\nD", "")).length, 3);
+  assert.deepEqual(
+    planTabs("## Problem\nA\n## Solution\nB").map((t) => t.id),
+    ["plan"],
+  );
+});
+
+test("planTabs matches heading variants and keeps other sections in Plan", () => {
+  const text =
+    "Intro\n**Problem**\nA\n### Phases\nP\n**Acceptance Criteria:**\nC\n## Probes\nR\n## Record updates\nU\n## Tests\nT";
+  const tabs = planTabs(text);
+  assert.deepEqual(
+    tabs.map((t) => t.id),
+    ["plan", "phases", "criteria", "tests"],
+  );
+  assert.equal(tabs[0]?.body, "Intro\n**Problem**\nA\n## Probes\nR\n## Record updates\nU");
+  assert.equal(tabs[2]?.body, "**Acceptance Criteria:**\nC");
+  assert.equal(planTabs("**tests:**\nT").at(-1)?.id, "tests");
 });
