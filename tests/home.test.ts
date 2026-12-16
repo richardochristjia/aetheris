@@ -69,6 +69,7 @@ function summary(patch: Partial<TaskSummary> = {}): TaskSummary {
   counter += 1;
   return {
     id: `task-${counter}`,
+    readOnly: false,
     generation: 1,
     backend: "pi",
     projectName: "alpha",

@@ -30,6 +30,7 @@ const task: TaskSummary = {
   modelLabel: "demo",
   state: "active",
   mode: "forge",
+  readOnly: false,
   brief: "confidential brief",
   issue: "confidential provider error",
   workflow: {

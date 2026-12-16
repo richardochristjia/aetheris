@@ -117,6 +117,7 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     worktree,
     brief: input.brief,
     mode: input.mode ?? "ordinary",
+    readOnly: input.readOnly ?? false,
     backend: input.backend,
     provider: input.provider,
     model: input.model,
