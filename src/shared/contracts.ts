@@ -139,6 +139,11 @@ export interface Repository {
   tasks: number;
 }
 
+export interface TaskDiff {
+  files: { path: string; added: number; removed: number }[];
+  more: number;
+}
+
 export interface TaskSummary {
   projectName: string;
   key: string;
@@ -147,6 +152,7 @@ export interface TaskSummary {
   modelLabel: string;
   workflow?: WorkflowView;
   conversation?: ConversationView;
+  diff?: TaskDiff;
   recovery?: "try-resume" | "missing-reference";
   mode: z.infer<typeof taskMode>;
   id: string;

@@ -3,7 +3,12 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync, symlinkSync } from 
 import { join } from "node:path";
 import test from "node:test";
 import { git, gitFixture } from "../.harness/fixture";
-import { hasOriginalWorktree, prepareTask, verifyLocalBranch } from "../src/main/worktrees";
+import {
+  diffSummary,
+  hasOriginalWorktree,
+  prepareTask,
+  verifyLocalBranch,
+} from "../src/main/worktrees";
 import { newTask } from "../src/shared/contracts";
 
 const model = { provider: "fixture", model: "demo", account: "offline" };
@@ -22,8 +27,20 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
   }
   const before = source();
   const [one, two] = await Promise.all([
-    prepareTask(profile, { ...model, project, base: "baseline", backend: "pi", brief: "First" }),
-    prepareTask(profile, { ...model, project, base: "main", backend: "claude", brief: "Second" }),
+    prepareTask(profile, {
+      ...model,
+      project,
+      base: "baseline",
+      backend: "pi",
+      brief: "First",
+    }),
+    prepareTask(profile, {
+      ...model,
+      project,
+      base: "main",
+      backend: "claude",
+      brief: "Second",
+    }),
   ]);
   assert.notEqual(one.worktree, two.worktree);
   assert.notEqual(one.id, two.id);
@@ -42,7 +59,13 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
 
 test("invalid roots, refs, source-contained profiles and symlinked worktree folders are rejected", async (t) => {
   const { project, profile } = gitFixture(t);
-  const details = { ...model, project, base: "HEAD", backend: "pi" as const, brief: "Review" };
+  const details = {
+    ...model,
+    project,
+    base: "HEAD",
+    backend: "pi" as const,
+    brief: "Review",
+  };
   const nested = join(project, "nested");
   mkdirSync(nested);
   await assert.rejects(prepareTask(profile, { ...details, project: nested }), /root folder/);
@@ -87,7 +110,13 @@ test("a request contains only a registered repository id, allowed worker, base a
 
 test("recovery requires the original linked checkout, even for two tasks in one repository", async (t) => {
   const { project, profile } = gitFixture(t);
-  const input = { ...model, project, base: "main", backend: "pi" as const, brief: "Review" };
+  const input = {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi" as const,
+    brief: "Review",
+  };
   const one = await prepareTask(profile, input);
   const two = await prepareTask(profile, input);
   assert.ok(await hasOriginalWorktree(profile, one));
@@ -121,4 +150,47 @@ test("local verification needs a matching branch strictly ahead of the pinned co
   git(worktree, "commit", "-qm", "Descendant", "--allow-empty");
   assert.ok(await verified());
   assert.equal(await verifyLocalBranch(worktree, "other", base), false);
+});
+
+test("the diff summary counts committed, uncommitted, untracked and binary changes against the base", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { worktree, base } = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi",
+    brief: "Diff",
+  });
+  assert.deepEqual(await diffSummary(worktree, base), { files: [], more: 0 });
+  writeFileSync(join(worktree, "committed.txt"), "a\nb\n");
+  git(worktree, "add", "committed.txt");
+  git(worktree, "commit", "-qm", "Add");
+  writeFileSync(join(worktree, "notes.txt"), "one\ntwo\nthree");
+  writeFileSync(join(worktree, "image.bin"), Buffer.from([0, 1, 2]));
+  git(worktree, "add", "image.bin");
+  assert.deepEqual(await diffSummary(worktree, base), {
+    files: [
+      { path: "committed.txt", added: 2, removed: 0 },
+      { path: "image.bin", added: 0, removed: 0 },
+      { path: "notes.txt", added: 3, removed: 1 },
+    ],
+    more: 0,
+  });
+  writeFileSync(join(worktree, "fresh.txt"), "x\ny\n");
+  writeFileSync(join(worktree, "fresh2.txt"), "z");
+  const summary = await diffSummary(worktree, base);
+  assert.equal(summary.files.length, 3);
+  assert.equal(summary.more, 2);
+  const other = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi",
+    brief: "New",
+  });
+  writeFileSync(join(other.worktree, "fresh.txt"), "x\ny\n");
+  assert.deepEqual(await diffSummary(other.worktree, other.base), {
+    files: [{ path: "fresh.txt", added: 2, removed: 0 }],
+    more: 0,
+  });
 });

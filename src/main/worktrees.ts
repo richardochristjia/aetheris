@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import type { NewTask } from "../shared/contracts";
+import type { NewTask, TaskDiff } from "../shared/contracts";
 import type { Task } from "./storage";
 
 const execute = promisify(execFile);
@@ -27,6 +27,37 @@ export async function verifyLocalBranch(worktree: string, name: string, base: st
   if ((await git(worktree, "symbolic-ref", "--short", "HEAD")) !== name) return false;
   const head = await git(worktree, "rev-parse", "--verify", "HEAD");
   return head !== base && (await git(worktree, "merge-base", base, head)) === base;
+}
+
+// Working tree against the pinned base: workers edit a detached checkout, often without committing.
+export async function diffSummary(worktree: string, base: string): Promise<TaskDiff> {
+  const [tracked, untracked] = await Promise.all([
+    git(worktree, "diff", "--numstat", "-z", "--no-renames", base, "--"),
+    git(worktree, "ls-files", "-o", "--exclude-standard", "-z"),
+  ]);
+  const files: TaskDiff["files"] = tracked
+    .split("\0")
+    .filter(Boolean)
+    .map((row) => {
+      const [added, removed, ...path] = row.split("\t");
+      return {
+        path: path.join("\t"),
+        added: Number(added) || 0,
+        removed: Number(removed) || 0,
+      };
+    });
+  const fresh = untracked.split("\0").filter(Boolean);
+  const shown = files.slice(0, 3);
+  // Only the files shown are read, so a build output folder costs nothing.
+  for (const path of fresh.slice(0, 3 - shown.length)) {
+    const text = await readFile(join(worktree, path), "utf8").catch(() => "\0");
+    shown.push({
+      path,
+      added: text.includes("\0") ? 0 : text.split("\n").length - +text.endsWith("\n"),
+      removed: 0,
+    });
+  }
+  return { files: shown, more: files.length + fresh.length - shown.length };
 }
 
 export type Preparation = Omit<NewTask, "repositoryId"> & { project: string };

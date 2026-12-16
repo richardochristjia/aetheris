@@ -111,20 +111,26 @@ test("Pi routes only configured chat models to the selected profile and gates re
       id: offer.id,
       revision: offer.revision,
       allow: requests.length === 2,
+      message: requests.length === 1 ? "not now" : undefined,
     });
   });
   const write = (path: string) =>
     assistant(fauxToolCall("write", { path, content: "done" }), { stopReason: "toolUse" });
   let input = "";
+  let denial = "";
   client.setResponses([
     (context) => {
       input = JSON.stringify(context);
       return write("denied");
     },
-    write("accepted"),
+    (context) => {
+      denial = JSON.stringify(context);
+      return write("accepted");
+    },
     assistant("finished"),
   ]);
   await manager.prompt(key, "try edits");
+  assert.match(denial, /Denied by the user: not now/);
   assert.match(input, /WORKTREE_CONTEXT/);
   assert.doesNotMatch(input, /GLOBAL_CONTEXT/);
   assert.equal(first.state.callCount, 0);

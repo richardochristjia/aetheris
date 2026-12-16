@@ -1,15 +1,17 @@
-import { type RefObject, type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  type SubmitEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { BriefingModel, HomeBriefing, Repository, TaskSummary } from "../../shared/contracts";
 import { attention } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-
-interface Turn {
-  id: number;
-  ask: string;
-  /** The reply, or null while Xenon is still reading. */
-  reply: string | null;
-  failed: boolean;
-}
+import type { Turn } from "./model";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
 const KEPT_TURNS = 3;
@@ -19,6 +21,8 @@ export function ChatBar({
   tasks,
   repositories,
   repositoryId,
+  turns,
+  onTurns,
   inputRef,
   onThinking,
   onUnavailable,
@@ -29,6 +33,9 @@ export function ChatBar({
   repositories: readonly Repository[];
   /** The chip's default, e.g. the focused repository; absent means "Any". */
   repositoryId?: string;
+  /** Home keeps the turns so the card stack's Conversation tab can list them. */
+  turns: readonly Turn[];
+  onTurns: Dispatch<SetStateAction<Turn[]>>;
   inputRef: RefObject<HTMLInputElement | null>;
   onThinking: (thinking: boolean) => void;
   /** No First Mate model is signed in, so Xenon cannot answer. */
@@ -39,7 +46,6 @@ export function ChatBar({
   const [models, setModels] = useState<BriefingModel[]>();
   const [chosen, setChosen] = useState<string>();
   const [question, setQuestion] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
   const nextId = useRef(1);
   // The ask whose result may still land; Stop and a newer ask make an older result stale.
   const live = useRef(0);
@@ -78,13 +84,13 @@ export function ChatBar({
     const id = nextId.current++;
     live.current = id;
     const patch = (change: Partial<Turn>) =>
-      setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
+      onTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
     const history = turns
       .filter((turn) => turn.reply !== null && !turn.failed)
       .slice(-2)
       .map((turn) => ({ ask: turn.ask, answer: (turn.reply ?? "").slice(0, 1600) }));
     setQuestion("");
-    setTurns((all) => [...all, { id, ask: text, reply: null, failed: false }].slice(-KEPT_TURNS));
+    onTurns((all) => [...all, { id, ask: text, reply: null, failed: false }].slice(-KEPT_TURNS));
     const { backend, provider, model: name, account } = model;
     try {
       const result = await window.aetheris.askHome({
@@ -104,7 +110,7 @@ export function ChatBar({
 
   function stop() {
     live.current = 0;
-    setTurns((all) => all.filter((turn) => turn.reply !== null));
+    onTurns((all) => all.filter((turn) => turn.reply !== null));
   }
 
   return (

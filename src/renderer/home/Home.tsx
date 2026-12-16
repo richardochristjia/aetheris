@@ -3,7 +3,8 @@ import type { Repository, TaskSummary } from "../../shared/contracts";
 import type { NewTaskDraft } from "../NewTaskForm";
 import { ActivityPanel } from "./ActivityPanel";
 import { Backdrop } from "./Backdrop";
-import { CardStack } from "./CardStack";
+import { CardBody } from "./CardBody";
+import { CardStack, type CardView } from "./CardStack";
 import { ChatBar } from "./ChatBar";
 import type { CoreState } from "./CoreTile";
 import { CrewOrbit } from "./CrewOrbit";
@@ -11,16 +12,27 @@ import {
   type ActivityLine,
   activityFrom,
   appendActivity,
+  type Card,
+  cardsFrom,
   draftedLine,
   groupOf,
   groupTasks,
+  markSeen,
   nextKey,
   type Proposal,
   proposedRows,
+  snapshotText,
+  type ThreadEntry,
+  type Turn,
 } from "./model";
 import { type PanelsSetting, parsePanels } from "./panels";
+import { ProposalCard } from "./ProposalCard";
 import { TasksPanel } from "./TasksPanel";
 import { TopBar } from "./TopBar";
+
+// How long "Sent · X is working" may stay once an answer went through.
+const SENT_MS = 2000;
+const add = (set: ReadonlySet<string>, ...ids: string[]) => new Set([...set, ...ids]);
 
 function countTasks(tasks: readonly TaskSummary[]) {
   const counts = { waiting: 0, working: 0, idle: 0 };
@@ -53,6 +65,27 @@ export function Home({
   const proposalId = useRef(0);
   const [lines, setLines] = useState<ActivityLine[]>([]);
   const previous = useRef<TaskSummary[] | null>(null);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  // Cards put aside come back on an orbit click; closed ones never do.
+  const [aside, setAside] = useState<ReadonlySet<string>>(new Set());
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
+  const [current, setCurrent] = useState<string>();
+  const [view, setView] = useState<CardView>("stack");
+  const [thread, setThread] = useState<Readonly<Record<string, ThreadEntry[]>>>({});
+  // When each card id first appeared, the first content stamp it carried, and the stamps already
+  // copied into `thread`. Refs: they change only in the effect below and never drive a render.
+  const seen = useRef(new Map<string, number>());
+  const firstStamp = useRef(new Map<string, string>());
+  const snapped = useRef(new Set<string>());
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending) clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -132,10 +165,111 @@ export function Home({
   const groups = useMemo(() => groupTasks(live ?? []), [live]);
   const showRails = !panels.railsHidden;
   const proposed = proposedRows(proposals, repositories, tasks?.length ?? 0);
-  // The newest proposal whose repository is still registered; the others wait in the Tasks panel.
-  const open = proposals.findLast((p) => repositories.some((r) => r.id === p.repositoryId));
-  const openRepository = repositories.find((r) => r.id === open?.repositoryId);
   const drop = (id: number) => setProposals((all) => all.filter((p) => p.id !== id));
+  // A proposal whose repository left the registry has nowhere to start.
+  const drafts = useMemo(
+    () => proposals.filter((p) => repositories.some((r) => r.id === p.repositoryId)),
+    [proposals, repositories],
+  );
+  // `seen` is read for ordering only: ids it lacks count as newest, which is what the effect makes true.
+  const all = useMemo(
+    () => cardsFrom(live ?? [], drafts, dismissed, seen.current),
+    [live, drafts, dismissed],
+  );
+  const visible = all.filter((card) => !aside.has(card.id));
+  // An answered card stays in place as "Sent" even after its snapshot stopped listing it.
+  for (const { card, index } of sent.values()) {
+    if (!visible.some((c) => c.id === card.id))
+      visible.splice(Math.min(index, visible.length), 0, card);
+  }
+  const shown = visible.length > 0;
+  const asideCount = all.filter((card) => aside.has(card.id)).length;
+
+  useEffect(() => {
+    const now = Date.now();
+    markSeen(seen.current, all, now);
+    const added: Record<string, ThreadEntry[]> = {};
+    for (const card of all) {
+      if (card.kind === "proposal") continue;
+      if (!firstStamp.current.has(card.id)) firstStamp.current.set(card.id, card.stamp);
+      const id = `${card.id}|${card.stamp}`;
+      if (snapped.current.has(id)) continue;
+      snapped.current.add(id);
+      const text = snapshotText(card);
+      if (text) added[card.task.id] = [...(added[card.task.id] ?? []), { id, who: "worker", text }];
+    }
+    if (Object.keys(added).length === 0) return;
+    setThread((before) => {
+      const next = { ...before };
+      for (const [taskId, entries] of Object.entries(added)) {
+        next[taskId] = [...(next[taskId] ?? []), ...entries];
+      }
+      return next;
+    });
+  }, [all]);
+
+  function markSent(card: Card, text?: string) {
+    setSent((map) => new Map(map).set(card.id, { card, index: visible.indexOf(card) }));
+    if (text && card.kind !== "proposal") {
+      const entry: ThreadEntry = { id: `${card.id}|me|${Date.now()}`, who: "me", text };
+      setThread((before) => ({
+        ...before,
+        [card.task.id]: [...(before[card.task.id] ?? []), entry],
+      }));
+    }
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setSent((map) => {
+        const next = new Map(map);
+        next.delete(card.id);
+        return next;
+      });
+    }, SENT_MS);
+    timers.current.add(timer);
+  }
+
+  // A crewmate with a card shows it (even one put aside); one without opens its task.
+  function openCrew(taskId: string) {
+    const mine = all.filter((card) => card.kind !== "proposal" && card.task.id === taskId);
+    if (mine.length === 0) return onOpen(taskId);
+    setAside((ids) => new Set([...ids].filter((id) => !mine.some((card) => card.id === id))));
+    setCurrent(mine[0].id);
+    setView("stack");
+  }
+
+  function renderCard(card: Card) {
+    if (card.kind === "proposal") {
+      const repository = repositories.find((r) => r.id === card.proposal.repositoryId);
+      if (!repository) return null;
+      return (
+        <ProposalCard
+          proposal={card.proposal}
+          repository={repository}
+          taskCount={tasks?.length ?? 0}
+          onStarted={() => drop(card.proposal.id)}
+          onMore={(draft) => {
+            drop(card.proposal.id);
+            onNewTask(draft);
+          }}
+          onDecline={() => drop(card.proposal.id)}
+        />
+      );
+    }
+    const first = firstStamp.current.get(card.id);
+    return (
+      <CardBody
+        card={card}
+        api={{
+          sent: sent.has(card.id),
+          revised: first !== undefined && first !== card.stamp,
+          thread: thread[card.task.id] ?? [],
+          answered: (text) => markSent(card, text),
+          dismiss: () => setDismissed((ids) => add(ids, card.id)),
+          open: () => onOpen(card.task.id),
+        }}
+      />
+    );
+  }
   const coreState: CoreState = thinking ? "think" : "idle";
 
   return (
@@ -164,29 +298,48 @@ export function Home({
                 Loading tasks…
               </p>
             ) : (
-              <div className={open ? "hm-stage-layer hm-stage-dim" : "hm-stage-layer"}>
+              <div
+                className={shown ? "hm-stage-layer hm-stage-dim" : "hm-stage-layer"}
+                inert={shown}
+                aria-hidden={shown || undefined}
+              >
                 <CrewOrbit
                   tasks={tasks}
                   labels="model"
                   coreState={coreState}
                   dim={unavailable}
-                  onOpen={onOpen}
+                  onOpen={openCrew}
                 />
               </div>
             )}
-            {open && openRepository && (
+            {!shown && asideCount > 0 && (
+              <div className="hm-card-slot">
+                <button
+                  type="button"
+                  className="hm-list-foot hm-restore"
+                  aria-label="Bring back cards put aside"
+                  onClick={() => setAside(new Set())}
+                >
+                  Put aside · {asideCount}
+                </button>
+              </div>
+            )}
+            {shown && (
               <div className="hm-card-slot">
                 <CardStack
-                  key={open.id}
-                  proposal={open}
-                  repository={openRepository}
-                  taskCount={tasks?.length ?? 0}
-                  onStarted={() => drop(open.id)}
-                  onMore={(draft) => {
-                    drop(open.id);
-                    onNewTask(draft);
-                  }}
-                  onDecline={() => drop(open.id)}
+                  cards={visible}
+                  current={current}
+                  view={view}
+                  turns={turns}
+                  seen={seen.current}
+                  now={Date.now()}
+                  asideCount={asideCount}
+                  renderCard={renderCard}
+                  onCurrent={setCurrent}
+                  onView={setView}
+                  onAside={(id) => setAside((ids) => add(ids, id))}
+                  onAsideAll={() => setAside(new Set(all.map((card) => card.id)))}
+                  onRestore={() => setAside(new Set())}
                 />
               </div>
             )}
@@ -195,6 +348,8 @@ export function Home({
             <ChatBar
               tasks={live}
               repositories={repositories}
+              turns={turns}
+              onTurns={setTurns}
               inputRef={chatInput}
               onThinking={setThinking}
               onUnavailable={setUnavailable}

@@ -170,7 +170,7 @@ export class Conversation {
       text = answer.approve
         ? `/${this.approvePlan}`
         : "I do not approve this plan. Ask me what to revise.";
-    } else if (chat.kind !== "plan" && answer.kind === "question") {
+    } else if (answer.kind === "question") {
       if (answer.text.startsWith("/")) throw new SessionError("Reply in plain text.");
       text = answer.text;
     } else throw new SessionError(expired);

@@ -10,7 +10,7 @@ import { lavishResult } from "../src/main/lavish";
 import type { SessionContext } from "../src/main/session/manager";
 import { TaskRunner } from "../src/main/task-runner";
 import { response, reviewRequest } from "../src/shared/contracts";
-import type { Answer } from "../src/shared/session";
+import { answer as answerSchema, type Answer } from "../src/shared/session";
 
 const details = {
   provider: "offline",
@@ -107,6 +107,54 @@ test("chat-only questions and plan changes stay in the originating conversation 
   ]);
   assert.deepEqual(view().offers, []);
   assert.ok(view().checkSession && view().reply);
+  await runner.shutdown();
+});
+
+test("permission answers carry an optional trimmed denial message", () => {
+  const key = { kind: "permission", id: "p", revision: 1, allow: false } as const;
+  assert.equal(answerSchema.parse({ ...key, message: "  no  " }).kind, "permission");
+  assert.equal("message" in answerSchema.parse(key), false);
+  assert.throws(() => answerSchema.parse({ ...key, message: "" }));
+  assert.throws(() => answerSchema.parse({ ...key, message: "x".repeat(2001) }));
+});
+
+test("a text reply on a plan reaches the worker and the next plan can still be approved", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const prompts: string[] = [];
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("claude", async (_spec, context, text) => {
+      prompts.push(text);
+      context.emit({ type: "text", text: plan });
+    }),
+  ]);
+  await runner.discover();
+  await runner.start({ ...details, project });
+  const view = () => {
+    const current = runner.list()[0].conversation;
+    assert.ok(current);
+    return current;
+  };
+  const { session, offers } = view();
+  const [first] = offers;
+  assert.equal(first.kind, "plan");
+  const reply = {
+    kind: "question",
+    id: first.id,
+    revision: first.revision,
+    text: "Cover dates",
+  } as const;
+  assert.throws(() => runner.respond({ session, answer: { ...reply, text: "/x" } }), /plain text/);
+  runner.respond({ session, answer: reply });
+  assert.throws(() => runner.respond({ session, answer: reply }), /expired/);
+  await setImmediate();
+  const [next] = view().offers;
+  assert.ok(next.kind === "plan" && next.id !== first.id);
+  runner.respond({
+    session,
+    answer: { kind: "plan", id: next.id, revision: next.revision, approve: true },
+  });
+  await setImmediate();
+  assert.deepEqual(prompts.slice(1), ["Cover dates", "/fixture:approve-plan"]);
   await runner.shutdown();
 });
 

@@ -92,8 +92,10 @@ function permissions(context: SessionContext): CanUseTool {
       tool,
       detail,
     });
-    return answer?.kind === "permission" && answer.allow
-      ? { behavior: "allow", updatedInput: input }
+    if (answer?.kind === "permission" && answer.allow)
+      return { behavior: "allow", updatedInput: input };
+    return answer?.kind === "permission" && answer.message
+      ? { behavior: "deny", message: `Denied by the user: ${answer.message}` }
       : denied;
   };
 }
