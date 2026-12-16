@@ -29,6 +29,7 @@ export function ChatBar({
   onProposal,
   onChooseModel,
   rev,
+  firstRun,
 }: {
   /** Newest first. */
   tasks: readonly TaskSummary[];
@@ -48,6 +49,8 @@ export function ChatBar({
   onChooseModel: () => void;
   /** Changes when Settings closes: re-read the models and the stored choice. */
   rev: number;
+  /** No repository and no task: the placeholder points at registering one. */
+  firstRun: boolean;
 }) {
   const [models, setModels] = useState<BriefingModel[]>();
   const [stored, setStored] = useState<unknown>();
@@ -178,7 +181,13 @@ export function ChatBar({
           className="hm-input"
           type="text"
           aria-label="Message Xenon"
-          placeholder={ready ? "Ask Xenon" : "Xenon is unavailable"}
+          placeholder={
+            !ready
+              ? "Xenon is unavailable"
+              : firstRun
+                ? "Ask Xenon anything, or register a repository to start work"
+                : "Ask Xenon"
+          }
           maxLength={1000}
           autoComplete="off"
           value={question}

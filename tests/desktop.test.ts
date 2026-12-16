@@ -526,6 +526,23 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await app.close();
 });
 
+test("desktop: first run shows the register step and registering leaves it", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile);
+  await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
+  assert.equal(await page.getByRole("complementary").count(), 0);
+  assert.equal(
+    await page.getByLabel("Message Xenon").getAttribute("placeholder"),
+    "Ask Xenon anything, or register a repository to start work",
+  );
+  await page.getByRole("button", { name: /^Register a repository/ }).click();
+  await page
+    .getByRole("heading", { name: "What should the crew work on?" })
+    .waitFor({ state: "hidden" });
+  assert.equal(await page.getByLabel("Message Xenon").getAttribute("placeholder"), "Ask Xenon");
+  await app.close();
+});
+
 test("desktop: without a First Mate model the chat bar is disabled and offers Choose a model", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page } = await launchWorkflow(t, project, profile, {
@@ -533,6 +550,8 @@ test("desktop: without a First Mate model the chat bar is disabled and offers Ch
   });
   await page.getByText(/no First Mate model is signed in/).waitFor();
   assert.equal(await page.getByLabel("Message Xenon").isDisabled(), true);
+  // No registry and no task: the first-run screen shows even without a model.
+  await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
   await page.getByRole("button", { name: "Choose a model" }).click();
   await page.getByRole("combobox", { name: "First Mate model" }).waitFor();
   await app.close();
