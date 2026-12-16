@@ -14,6 +14,7 @@ test("a task is durable, generation-checked and projected without resume handles
   const task: Task = {
     id: randomUUID(),
     mode: "ordinary",
+    readOnly: true,
     brief: "Review notes",
     project: "/project",
     base: "main",
@@ -38,6 +39,7 @@ test("a task is durable, generation-checked and projected without resume handles
       crew: "he",
       modelLabel: "example",
       mode: "ordinary",
+      readOnly: true,
       brief: task.brief,
       backend: "pi",
       generation: 1,
@@ -63,6 +65,7 @@ function record(project: string, worktree: string): Task {
   return {
     id: randomUUID(),
     mode: "ordinary",
+    readOnly: false,
     brief: "Brief",
     project,
     base: "main",
@@ -140,10 +143,36 @@ test("a v3 store with two folders named api upgrades to v4 with distinct keys", 
   );
 });
 
-test("a store from a newer version is rejected untouched", (t) => {
-  const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
+test("v4 tasks default to writable on upgrade to v5", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v4-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 5);
+  const original = new TaskStore(profile);
+  original.insert(record("/repo", "/w1"));
+  original.insert({ ...record("/repo", "/w2"), mode: "forge" });
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  t.after(() => db.close());
+  db.exec("ALTER TABLE tasks DROP COLUMN readOnly; PRAGMA user_version = 4");
+  const upgraded = new TaskStore(profile);
+  t.after(() => upgraded.close());
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 5);
+  assert.deepEqual(
+    db
+      .prepare("SELECT readOnly FROM tasks")
+      .all()
+      .map((row) => row.readOnly),
+    [0, 0],
+  );
+  for (const task of upgraded.list()) {
+    assert.equal(task.readOnly, false);
+    assert.equal(upgraded.get(task.id)?.readOnly, false);
+  }
+});
+
+test("a store from a newer version is rejected untouched", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v6-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  oldStore(profile, 6);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);

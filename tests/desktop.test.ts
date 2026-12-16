@@ -34,6 +34,7 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
     id,
     brief: "Check the release",
     mode: "ordinary",
+    readOnly: false,
     project: "/project",
     base: "main",
     worktree: "/worktree",
@@ -61,6 +62,7 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
     {
       id,
       mode: "ordinary",
+      readOnly: false,
       brief: "Check the release",
       projectName: "project",
       key: "PRO-1",

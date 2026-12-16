@@ -44,6 +44,7 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
       base: "baseline",
       backend: "pi",
       brief: "First",
+      readOnly: true,
     }),
     prepareTask(profile, {
       ...model,
@@ -55,6 +56,8 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
   ]);
   assert.notEqual(one.worktree, two.worktree);
   assert.notEqual(one.id, two.id);
+  assert.equal(one.readOnly, true);
+  assert.equal(two.readOnly, false);
   for (const task of [one, two]) {
     assert.equal(git(task.worktree, "rev-parse", "HEAD"), task.base);
     assert.equal(git(task.worktree, "branch", "--show-current"), "");
@@ -106,6 +109,8 @@ test("a request contains only a registered repository id, allowed worker, base a
   for (const change of [
     { project: "/tmp" },
     { mode: "ship-plan" },
+    { mode: "question" },
+    { readOnly: 1 },
     { workflow: { skillRoots: ["/tmp"] } },
     { backend: "shell" },
     { model: "" },

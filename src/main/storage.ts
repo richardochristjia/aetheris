@@ -25,6 +25,7 @@ const task = z.strictObject({
   base: z.string().min(1),
   worktree: z.string().min(1),
   mode: taskMode,
+  readOnly: z.boolean(),
   backend,
   provider: z.string().min(1),
   model: z.string().min(1),
@@ -34,6 +35,7 @@ const task = z.strictObject({
   state: taskState,
 });
 export type Task = z.infer<typeof task>;
+const storedTask = task.extend({ readOnly: z.literal([0, 1]).transform(Boolean) });
 
 export function canRecover(state: Task["state"]) {
   return state === "interrupted" || state === "failed" || state === "stopped";
@@ -95,10 +97,18 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version !== 3 && version !== 4) {
+      } else if (version > 5) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
+      if (version <= 4) {
+        this.transaction(() =>
+          this.db.exec(`
+          ALTER TABLE tasks ADD COLUMN readOnly INTEGER NOT NULL DEFAULT 0 CHECK (readOnly IN (0, 1));
+          PRAGMA user_version = 5;
+        `),
+        );
+      }
     } catch (error) {
       this.db.close();
       throw error;
@@ -245,19 +255,19 @@ export class TaskStore {
       this.db
         .prepare(`INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
-       repositoryId, number, crew)
+       repositoryId, number, crew, readOnly)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, (SELECT COUNT(*) FROM tasks) % 5)`)
-        .run({ ...row, repositoryId, number });
+       $repositoryId, $number, (SELECT COUNT(*) FROM tasks) % 5, $readOnly)`)
+        .run({ ...row, readOnly: Number(row.readOnly), repositoryId, number });
     });
   }
 
   get(id: string): Task | undefined {
     const row = this.db
       .prepare(`SELECT id, brief, project, base, worktree, backend, provider,
-      model, account, generation, sessionRef, state, mode FROM tasks WHERE id = ?`)
+      model, account, generation, sessionRef, state, mode, readOnly FROM tasks WHERE id = ?`)
       .get(id);
-    return row && task.parse(row);
+    return row && storedTask.parse(row);
   }
 
   saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
@@ -288,7 +298,7 @@ export class TaskStore {
   list(): TaskSummary[] {
     return this.db
       .prepare(
-        `SELECT t.id, t.brief, t.backend, t.mode, t.generation, t.state, t.workflow, t.sessionRef,
+        `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
         FROM tasks t JOIN repositories r ON r.id = t.repositoryId ORDER BY t.rowid DESC`,
       )
@@ -355,8 +365,16 @@ const crews = { 0: "he", 1: "ne", 2: "ar", 3: "kr", 4: "rn" } as const satisfies
   number,
   Crew
 >;
-const summary = task
-  .pick({ mode: true, id: true, brief: true, backend: true, generation: true, state: true })
+const summary = storedTask
+  .pick({
+    readOnly: true,
+    mode: true,
+    id: true,
+    brief: true,
+    backend: true,
+    generation: true,
+    state: true,
+  })
   .extend({
     modelLabel: z.string(),
     crew: z.literal([0, 1, 2, 3, 4]),

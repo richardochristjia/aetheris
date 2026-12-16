@@ -30,6 +30,7 @@ export function isRunning(state: TaskState) {
 }
 
 export const taskMode = z.enum(["ordinary", "forge"]);
+export const proposalMode = z.enum([...taskMode.options, "question"]);
 
 export const briefingRequest = z.strictObject({
   taskId: z.uuid(),
@@ -145,6 +146,7 @@ export interface TaskDiff {
 }
 
 export interface TaskSummary {
+  readOnly: boolean;
   projectName: string;
   key: string;
   repository: string;
@@ -165,6 +167,7 @@ export interface TaskSummary {
 
 export const newTask = selection.extend({
   mode: taskMode.optional(),
+  readOnly: z.boolean().optional(),
   repositoryId: z.uuid(),
   base: z
     .string()
