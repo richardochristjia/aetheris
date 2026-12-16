@@ -40,7 +40,7 @@ import {
   type ThreadEntry,
   type Turn,
 } from "./model";
-import { type PanelId, type PanelsSetting, parseFocus, railPanels } from "./panels";
+import { type CardSize, type PanelId, type PanelsSetting, parseFocus, railPanels } from "./panels";
 import { ProposalCard } from "./ProposalCard";
 import { TasksPanel } from "./TasksPanel";
 import { TopBar } from "./TopBar";
@@ -121,6 +121,22 @@ export function Home({
     return () => {
       disposed = true;
     };
+  }, []);
+
+  const [cardSize, setCardSize] = useState<unknown>(null);
+  useEffect(() => {
+    let disposed = false;
+    window.aetheris
+      .getSetting("cardSize")
+      .then((stored) => !disposed && setCardSize(stored))
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, []);
+  const saveCardSize = useCallback((size: CardSize | null) => {
+    setCardSize(size);
+    window.aetheris.setSetting({ key: "cardSize", value: size }).catch(() => {});
   }, []);
 
   const changeFocus = useCallback((id: string | null) => {
@@ -564,6 +580,8 @@ export function Home({
                   turns={turns}
                   seen={seen.current}
                   autoOpened={autoOpened}
+                  cardSize={cardSize}
+                  onCardSize={saveCardSize}
                   now={Date.now()}
                   asideCount={asideCount}
                   renderCard={renderCard}

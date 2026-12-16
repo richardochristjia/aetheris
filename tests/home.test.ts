@@ -8,6 +8,7 @@ import { planTabs } from "../src/renderer/home/plan-tabs";
 import {
   modelKey,
   movePanel,
+  parseCardSize,
   parseFocus,
   parseLabels,
   parsePanels,
@@ -1083,4 +1084,13 @@ test("pickArrival reopens on a fresh id and fronts the first fresh card unless t
     reopen: true,
     front: undefined,
   });
+});
+
+test("parseCardSize keeps a valid size inside the window and rejects the rest", () => {
+  const bounds = { width: 900, height: 700 };
+  for (const bad of [undefined, null, "x", { width: "a", height: 1 }, { width: 500 }])
+    assert.equal(parseCardSize(bad, bounds), null);
+  assert.deepEqual(parseCardSize({ width: 100, height: 100 }, bounds), { width: 420, height: 240 });
+  assert.deepEqual(parseCardSize({ width: 5000, height: 5000 }, bounds), bounds);
+  assert.deepEqual(parseCardSize({ width: 640, height: 480 }, bounds), { width: 640, height: 480 });
 });

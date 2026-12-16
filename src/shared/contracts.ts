@@ -194,7 +194,7 @@ export const renamePrefixRequest = z.strictObject({
 });
 export type RenamePrefixRequest = z.infer<typeof renamePrefixRequest>;
 
-export const settingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel"]);
+export const settingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel", "cardSize"]);
 export type SettingKey = z.infer<typeof settingKey>;
 export const settingWrite = z.strictObject({
   key: settingKey,

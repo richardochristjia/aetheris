@@ -17,6 +17,23 @@ export function parsePanels(stored: unknown): PanelsSetting {
   return result.success ? result.data : panelsSetting.parse({});
 }
 
+export type CardSize = { width: number; height: number };
+const cardSizeSetting = z.object({ width: z.number().finite(), height: z.number().finite() });
+
+/** Keep a stack size between the smallest usable card and the room the window leaves. */
+export function clampCardSize(size: CardSize, bounds: CardSize): CardSize {
+  return {
+    width: Math.min(bounds.width, Math.max(420, size.width)),
+    height: Math.min(bounds.height, Math.max(240, size.height)),
+  };
+}
+
+/** A stored stack size, clamped to the window; anything that does not parse means the default. */
+export function parseCardSize(stored: unknown, bounds: CardSize): CardSize | null {
+  const result = cardSizeSetting.safeParse(stored);
+  return result.success ? clampCardSize(result.data, bounds) : null;
+}
+
 /** Crew label choice; anything unknown means the default. */
 export function parseLabels(stored: unknown): LabelMode {
   return stored === "key" || stored === "off" ? stored : "model";

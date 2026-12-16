@@ -1212,7 +1212,7 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
 });
 
 const textLike =
-  ".hm-tab, .hm-link, .hm-rail-link, .hm-crew-btn, .hm-chip-label, .hm-row, .hm-list-row, .hm-option, .hm-ptab, .hm-send, .hm-stop, .switcher button, [role=tab], [role=radio], [role=checkbox]";
+  ".hm-tab, .hm-link, .hm-rail-link, .hm-crew-btn, .hm-chip-label, .hm-row, .hm-list-row, .hm-option, .hm-ptab, .hm-send, .hm-stop, .hm-resize-se, .switcher button, [role=tab], [role=radio], [role=checkbox]";
 
 // Every filled control is 26 or 30 px tall (the chat bar's send and stop are 32) and every card is glass.
 async function auditControls(page: Page) {
@@ -1358,6 +1358,84 @@ test("desktop: an arrival comes to the front of a record", async (t) => {
   await recordOf(page).waitFor();
   await answerFirstQuestion(page);
   await page.getByRole("article").filter({ hasText: "Question 2 of 2" }).waitFor();
+  await app.close();
+});
+
+test("desktop: the card stack resizes from its corner, remembers the size and resets", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  // The stack can grow only into the centre column, so give it room between the rails.
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
+  await page.getByRole("article").filter({ hasText: "Question 1 of 2" }).waitFor();
+  const stack = page.getByRole("region", { name: "Cards" });
+  const box = async () => (await stack.boundingBox()) ?? assert.fail("no stack");
+  const first = await box();
+  const grip = await button("Resize cards").boundingBox();
+  assert.ok(grip);
+  const x = grip.x + grip.width / 2;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 100, y + 80, { steps: 5 });
+  await page.mouse.up();
+  const grown = await box();
+  assert.ok(
+    Math.abs(grown.width - first.width - 200) <= 4,
+    `width ${first.width} -> ${grown.width}`,
+  );
+  assert.ok(
+    Math.abs(grown.height - first.height - 80) <= 4,
+    `height ${first.height} -> ${grown.height}`,
+  );
+  await page.waitForFunction(async () => (await window.aetheris.getSetting("cardSize")) !== null);
+  // Chat open: the header cluster stays inside the card's own corner.
+  await button("Chat").click();
+  const tools = (await page.locator(".hm-item-tools").boundingBox()) ?? assert.fail("no tools");
+  const card = (await page.getByRole("article").boundingBox()) ?? assert.fail("no card");
+  assert.ok(tools.x >= card.x && tools.x + tools.width <= card.x + card.width + 1);
+  await button("Chat").click();
+  // Expand ignores the size.
+  await button("Expand cards").click();
+  await page.waitForFunction(
+    (w) => (document.querySelector(".hm-stack")?.getBoundingClientRect().width ?? 0) > w + 100,
+    grown.width,
+  );
+  await button("Restore cards").click();
+  await app.close();
+
+  const again = await launchWorkflow(t, project, profile);
+  await again.page.setViewportSize({ width: 1800, height: 1000 });
+  await again.button("New task").click();
+  const reopened = again.page.getByRole("region", { name: "Cards" });
+  await reopened.waitFor();
+  const kept = (await reopened.boundingBox()) ?? assert.fail("no stack");
+  assert.ok(Math.abs(kept.width - grown.width) <= 1, `restart ${grown.width} -> ${kept.width}`);
+  const corner = again.button("Resize cards");
+  await corner.focus();
+  await again.page.keyboard.press("ArrowRight");
+  await again.page.waitForFunction(
+    (w) => (document.querySelector(".hm-stack")?.getBoundingClientRect().width ?? 0) > w + 12,
+    kept.width,
+  );
+  await corner.dblclick();
+  await again.page.waitForFunction(
+    (w) => (document.querySelector(".hm-stack")?.getBoundingClientRect().width ?? 0) < w - 20,
+    kept.width,
+  );
+});
+
+test("desktop: a card put aside stays aside when a different card arrives", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
+  const question = page.getByRole("article").filter({ hasText: "Question 1 of 2" });
+  await question.waitFor();
+  await button("Put aside").click();
+  await question.waitFor({ state: "hidden" });
+  await startFrom(page, button, "Inspect notes", "antigravity");
+  await page.getByRole("article").filter({ hasText: "is waiting for you" }).waitFor();
+  assert.equal(await question.count(), 0);
   await app.close();
 });
 
