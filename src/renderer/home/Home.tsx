@@ -65,6 +65,7 @@ export function Home({
 }) {
   const chatInput = useRef<HTMLInputElement>(null);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [registryLoaded, setRegistryLoaded] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -117,7 +118,11 @@ export function Home({
     const load = () =>
       window.aetheris
         .listRepositories()
-        .then((list) => !disposed && setRepositories(list))
+        .then((list) => {
+          if (disposed) return;
+          setRepositories(list);
+          setRegistryLoaded(true);
+        })
         .catch(() => {});
     load();
     const off = window.aetheris.onTasksChanged(load);
@@ -139,10 +144,22 @@ export function Home({
     onPanels({ ...panels, railsHidden: !panels.railsHidden });
   }, [panels, onPanels]);
 
+  const firstRun = registryLoaded && repositories.length === 0 && tasks?.length === 0 && !failed;
+  const register = useCallback(() => {
+    window.aetheris
+      .registerRepository()
+      .then(() => window.aetheris.listRepositories())
+      .then(setRepositories)
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key === ".") {
+      if (event.key.toLowerCase() === "o" && firstRun) {
+        event.preventDefault();
+        register();
+      } else if (event.key === ".") {
         event.preventDefault();
         toggleRails();
       } else if (event.key.toLowerCase() === "k") {
@@ -152,7 +169,7 @@ export function Home({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleRails]);
+  }, [toggleRails, firstRun, register]);
 
   const addProposal = useCallback(
     async (found: Omit<Proposal, "id" | "question">, question: string) => {
@@ -198,7 +215,7 @@ export function Home({
       })),
     [live, focus],
   );
-  const showRails = !panels.railsHidden;
+  const showRails = !panels.railsHidden && !firstRun;
   // A panel's scope is a repository id; one that left the registry means all repositories.
   const scoped = <T,>(id: PanelId, items: readonly T[], repository: (item: T) => string) => {
     const name = repositories.find((r) => r.id === panels.scope[id])?.name;
@@ -361,7 +378,7 @@ export function Home({
         elsewhere={elsewhere}
         onFocus={changeFocus}
         onSettings={() => onSettings()}
-        onNewTask={live ? () => onNewTask() : undefined}
+        onNewTask={live && !firstRun ? () => onNewTask() : undefined}
         onFocusChat={() => chatInput.current?.focus()}
       />
       <div className="hm-body">
@@ -394,6 +411,23 @@ export function Home({
                   dim={unavailable}
                   onOpen={openCrew}
                 />
+              </div>
+            )}
+            {firstRun && (
+              <div className="hm-firstrun">
+                <h2>What should the crew work on?</h2>
+                <p>
+                  Register a repository and Xenon can start work in it. Xenon only ever sees its
+                  name, never its path.
+                </p>
+                <div className="hm-firstrun-actions">
+                  <button type="button" className="hm-btn hm-btn-accent" onClick={register}>
+                    Register a repository <span className="hm-mono">⌘O</span>
+                  </button>
+                  <button type="button" className="hm-btn" onClick={() => onNewTask()}>
+                    New task by hand
+                  </button>
+                </div>
               </div>
             )}
             {!shown && asideCount > 0 && (
@@ -442,6 +476,7 @@ export function Home({
               onProposal={addProposal}
               onChooseModel={() => onSettings("repositories")}
               rev={rev}
+              firstRun={firstRun}
             />
           )}
         </div>
