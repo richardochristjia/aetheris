@@ -24,12 +24,20 @@ export interface CardApi {
 
 const PR_MODES = ["pr", "draft-pr"];
 
-export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
+export function CardBody({
+  card,
+  api,
+  chat,
+}: {
+  card: TaskCard;
+  api: CardApi;
+  /** The Chat thread is open; CardStack owns the toggle in the item header. */
+  chat: boolean;
+}) {
   const replyId = useId();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [chat, setChat] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   // The tab belongs to one offer stamp: a revised plan opens on Plan again.
   const [picked, setPicked] = useState({ stamp: "", id: "plan" });
@@ -374,14 +382,6 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
             {error && <p role="alert">{error}</p>}
           </>
         )}
-        <button
-          type="button"
-          className="hm-link hm-chat"
-          aria-expanded={chat}
-          onClick={() => setChat(!chat)}
-        >
-          Chat
-        </button>
       </article>
       {chat && <CardThread card={card} thread={api.thread} revised={api.revised} />}
     </div>

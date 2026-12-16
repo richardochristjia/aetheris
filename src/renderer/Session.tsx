@@ -144,7 +144,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
             </button>
             <button
               type="button"
-              className="btn btn-amber"
+              className="btn btn-primary"
               disabled={busy}
               onClick={() => respond({ id, revision, kind: "plan", approve: true })}
             >
@@ -232,34 +232,6 @@ function Controls({
   }
   return (
     <fieldset className="controls" disabled={busy}>
-      {interventions.length > 0 && (
-        <>
-          <label>
-            Message the worker
-            <textarea
-              rows={2}
-              maxLength={8000}
-              disabled={busy}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </label>
-          <div className="actions">
-            {interventions.map((action) => (
-              <button
-                type="button"
-                className="btn btn-well"
-                key={action}
-                disabled={busy || !text.trim()}
-                onClick={() => intervene(action)}
-              >
-                {action === "steer" ? "Steer now" : "Queue follow-up"}
-              </button>
-            ))}
-          </div>
-          {notice && <p role="status">{notice}</p>}
-        </>
-      )}
       {confirm ? (
         <>
           <p>Stop this task? Its worktree and changes will be kept.</p>
@@ -283,15 +255,44 @@ function Controls({
           </div>
         </>
       ) : (
-        <button
-          type="button"
-          disabled={busy}
-          className="btn btn-danger"
-          onClick={() => setConfirm(true)}
-        >
-          Stop task
-        </button>
+        <div className="actions">
+          <button
+            type="button"
+            disabled={busy}
+            className="btn btn-danger"
+            onClick={() => setConfirm(true)}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <rect x="1" y="1" width="8" height="8" rx="2" fill="currentColor" />
+            </svg>
+            Stop task
+          </button>
+        </div>
       )}
+      {interventions.length > 0 && (
+        <div className="session-message">
+          <input
+            aria-label="Message the worker"
+            placeholder="Message the worker"
+            maxLength={8000}
+            disabled={busy}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+          {interventions.map((action) => (
+            <button
+              type="button"
+              className="btn btn-well"
+              key={action}
+              disabled={busy || !text.trim()}
+              onClick={() => intervene(action)}
+            >
+              {action === "steer" ? "Steer now" : "Queue follow-up"}
+            </button>
+          ))}
+        </div>
+      )}
+      {notice && <p role="status">{notice}</p>}
       {error}
     </fieldset>
   );

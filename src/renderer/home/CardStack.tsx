@@ -1,8 +1,35 @@
-import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ageLabel, FOCUS_DIM, type StackItem, type Turn } from "./model";
 import { type StackDisplay, useStackMotion } from "./useStackMotion";
 
 export type CardView = "stack" | "list" | "conversation";
+const icon = (...paths: string[]) => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 14 14"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    {paths.map((d) => (
+      <path key={d} d={d} />
+    ))}
+  </svg>
+);
+const ICONS = {
+  chat: icon(
+    "M2 3.5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 12 3.5v5A1.5 1.5 0 0 1 10.5 10H6l-3 2.5V10h0A1.5 1.5 0 0 1 2 8.5z",
+  ),
+  expand: icon("M8.5 2H12v3.5M5.5 12H2V8.5M12 2 8 6M2 12l4-4"),
+  restore: icon("M12 5.5H8.5V2M2 8.5h3.5V12M8.5 5.5 12 2M5.5 8.5 2 12"),
+  aside: icon("M3 7h8"),
+  close: icon("M3.5 3.5l7 7M10.5 3.5l-7 7"),
+};
+
 const VIEWS: { id: CardView; label: string }[] = [
   { id: "stack", label: "Stack" },
   { id: "list", label: "List" },
@@ -37,7 +64,7 @@ export function CardStack({
   seen: ReadonlyMap<string, number>;
   now: number;
   asideCount: number;
-  renderCard: (card: StackItem) => ReactNode;
+  renderCard: (card: StackItem, chat: boolean) => ReactNode;
   dimmed?: ReadonlySet<string>;
   onCurrent: (id: string) => void;
   onView: (view: CardView) => void;
@@ -55,6 +82,10 @@ export function CardStack({
   const expanded = display === "expanded";
   const closed = display === "closed";
   const { stack, capture } = useStackMotion(display);
+  const [chatId, setChatId] = useState<string>();
+  const chatCard = !entry && card.kind !== "proposal";
+  const chat = chatCard && chatId === card.id;
+  const behind = Math.min(2, cards.length - 1);
   const body = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const busy = () => body.current?.querySelector('fieldset:disabled, [aria-busy="true"]');
@@ -156,18 +187,10 @@ export function CardStack({
               aria-label="Put every card aside"
               onClick={onAsideAll}
             >
-              –
+              {ICONS.aside}
             </button>
           )}
-          <button
-            type="button"
-            className="hm-iconbtn"
-            aria-label={expanded ? "Restore cards" : "Expand cards"}
-            title={expanded ? "Restore cards" : "Expand cards"}
-            onClick={toggleSize}
-          >
-            {expanded ? "⤡" : "⤢"}
-          </button>
+          <span className="hm-divider" aria-hidden />
           <button
             type="button"
             className="hm-iconbtn"
@@ -175,7 +198,7 @@ export function CardStack({
             title="Close cards"
             onClick={close}
           >
-            ×
+            {ICONS.close}
           </button>
         </div>
       </div>
@@ -222,6 +245,8 @@ export function CardStack({
           )}
         </div>
       )}
+      {view === "stack" && behind > 1 && <span className="hm-peek hm-peek-2" aria-hidden />}
+      {view === "stack" && behind > 0 && <span className="hm-peek hm-peek-1" aria-hidden />}
       <div
         className={
           entry ? `hm-stack-card hm-stack-entry hm-entry-${card.kind} glass` : "hm-stack-card"
@@ -232,18 +257,43 @@ export function CardStack({
         ref={body}
         tabIndex={entry ? -1 : undefined}
         role={entry ? "group" : undefined}
+        data-chat={chat || undefined}
       >
-        {renderCard(card)}
-        <button
-          type="button"
-          className="hm-iconbtn hm-aside"
-          aria-label={entry ? "Hide" : "Put aside"}
-          onClick={() => {
-            if (!busy()) onAside(card.id);
-          }}
-        >
-          –
-        </button>
+        {renderCard(card, chat)}
+        <div className="hm-item-tools">
+          {chatCard && (
+            <button
+              type="button"
+              className="hm-iconbtn"
+              aria-label="Chat"
+              title="Chat"
+              aria-pressed={chat}
+              onClick={() => setChatId(chat ? undefined : card.id)}
+            >
+              {ICONS.chat}
+            </button>
+          )}
+          <button
+            type="button"
+            className="hm-iconbtn"
+            aria-label={expanded ? "Restore cards" : "Expand cards"}
+            title={expanded ? "Restore cards" : "Expand cards"}
+            onClick={toggleSize}
+          >
+            {expanded ? ICONS.restore : ICONS.expand}
+          </button>
+          <button
+            type="button"
+            className="hm-iconbtn"
+            aria-label={entry ? "Hide" : "Put aside"}
+            title={entry ? "Hide" : "Put aside"}
+            onClick={() => {
+              if (!busy()) onAside(card.id);
+            }}
+          >
+            {ICONS.aside}
+          </button>
+        </div>
       </div>
     </section>
   );
