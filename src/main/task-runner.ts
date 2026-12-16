@@ -1,4 +1,3 @@
-import { realpath } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import {
   briefingRequest,
@@ -37,7 +36,14 @@ import {
 import { evidenceBaseline } from "./evidence";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, TaskStore } from "./storage";
-import { type Preparation, diffSummary, prepareTask, hasOriginalWorktree } from "./worktrees";
+import {
+  assertRepositoryRoot,
+  type Preparation,
+  PreparationError,
+  diffSummary,
+  prepareTask,
+  hasOriginalWorktree,
+} from "./worktrees";
 
 function failure(error: unknown) {
   return error instanceof SessionError
@@ -348,10 +354,10 @@ export class TaskRunner {
     return this.store.repositories();
   }
 
-  // Resolve first: a symlinked folder must register the same repository `prepareTask` stores.
+  // The same root check as `prepareTask`, so a symlinked folder registers the path a task stores.
   async registerRepository(path: string): Promise<Repository> {
-    const resolved = await realpath(path).catch(() => {
-      throw new SessionError("Choose an existing folder.");
+    const resolved = await assertRepositoryRoot(path).catch((error) => {
+      throw error instanceof PreparationError ? new SessionError(error.message) : error;
     });
     return this.store.registerRepository(resolved);
   }

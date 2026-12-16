@@ -67,8 +67,9 @@ export async function diffSummary(worktree: string, base: string): Promise<TaskD
 
 export type Preparation = Omit<NewTask, "repositoryId"> & { project: string };
 
-export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
-  const project = await realpath(input.project).catch(() => {
+// Returns the resolved root, so the registry and a task store the same path.
+export async function assertRepositoryRoot(path: string): Promise<string> {
+  const project = await realpath(path).catch(() => {
     throw new PreparationError("Choose an existing Git repository.");
   });
   const top = await git(project, "rev-parse", "--show-toplevel").catch(() => {
@@ -77,6 +78,11 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
   if ((await realpath(top)) !== project) {
     throw new PreparationError("Select the root folder of the repository.");
   }
+  return project;
+}
+
+export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
+  const project = await assertRepositoryRoot(input.project);
   const base = await git(
     project,
     "rev-parse",

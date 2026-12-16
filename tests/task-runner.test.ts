@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -338,6 +338,20 @@ test("repository actions reach the renderer as session errors and start resolves
   runner.setSetting({ key: "focus", value: { repository: repository.id } });
   assert.deepEqual(runner.setting("focus"), { repository: repository.id });
   assert.throws(() => runner.setSetting({ key: "panels", value: "x".repeat(20_000) }));
+  await runner.shutdown();
+});
+
+test("registering a folder that is not a repository root is refused", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const runner = new TaskRunner(profile, [offlineAdapter("pi", async () => {})]);
+  await runner.discover();
+  const plain = join(profile, "plain");
+  const nested = join(project, "nested");
+  mkdirSync(plain);
+  mkdirSync(nested);
+  await assert.rejects(runner.registerRepository(plain), SessionError);
+  await assert.rejects(runner.registerRepository(nested), /root folder/);
+  assert.equal(runner.repositories().length, 0);
   await runner.shutdown();
 });
 
