@@ -536,6 +536,121 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await app.close();
 });
 
+test("desktop: Xenon starts one read-only question after prior work, with the assigned crew and answer", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.locator(".hm-input:enabled").waitFor();
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.evaluate(async (repositoryId) => {
+    await window.aetheris.discover();
+    await window.aetheris.startTask({
+      repositoryId,
+      brief: "Earlier",
+      backend: "pi",
+      provider: "offline",
+      account: "fixture",
+      model: "demo",
+      base: "HEAD",
+    });
+  }, repository.id);
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("What does this app do?");
+  await button("Send").click();
+  const key = `${repository.prefix}-2`;
+  await page
+    .locator(".hm-reply", { hasText: `Neon is reading ${repository.name} (${key})` })
+    .waitFor();
+  const answer = page.getByRole("article", { name: `${key} check-in` });
+  await answer.getByRole("heading", { name: "Neon answered" }).waitFor();
+  await answer.getByText("This fixture stores notes in notes.txt.").waitFor();
+  assert.equal(await page.getByLabel("Proposal from Xenon").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Start", exact: true }).count(), 0);
+  const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  assert.deepEqual(
+    tasks.map((t) => [t.key, t.crew, t.readOnly, t.mode]),
+    [
+      [key, "ne", true, "ordinary"],
+      [`${repository.prefix}-1`, "he", false, "ordinary"],
+    ],
+  );
+  assert.deepEqual(tasks[0].conversation?.offers, []);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 3);
+  await app.close();
+});
+
+test("desktop: stopped discovery cannot launch a question and failed launches show the cause", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.locator(".hm-input:enabled").waitFor();
+  await page.evaluate(() => window.aetheris.registerRepository());
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("connections:discover");
+    ipcMain.removeHandler("tasks:start");
+    const state = Object.assign(globalThis, { starts: 0 });
+    const connections = [
+      {
+        options: [
+          {
+            backend: "pi",
+            roles: ["worker"],
+            model: "demo",
+            provider: "offline",
+            account: "fixture",
+          },
+        ],
+      },
+    ];
+    const discovering = new Promise<void>((ready) => {
+      const gate = new Promise<void>((resolve) =>
+        Object.assign(globalThis, { releaseDiscovery: resolve }),
+      );
+      ipcMain.handle("connections:discover", async () => {
+        ready();
+        await gate;
+        return connections;
+      });
+    });
+    Object.assign(globalThis, { discovering });
+    ipcMain.handle("tasks:start", () => {
+      state.starts++;
+      throw new Error("Reconnect the worker.");
+    });
+  });
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("What does this app do?");
+  await input.press("Enter");
+  await app.evaluate("globalThis.discovering");
+  await button("Stop Xenon").click();
+  await app.evaluate("globalThis.releaseDiscovery()");
+  await input.fill("What does this app do?");
+  await input.press("Enter");
+  await page.locator(".hm-reply[role=alert]", { hasText: "Reconnect the worker." }).waitFor();
+  assert.equal(await app.evaluate("globalThis.starts"), 1);
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 0);
+});
+
+test("desktop: a Forge proposal waits for Start and keeps workflow mode", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile);
+  await page.locator(".hm-input:enabled").waitFor();
+  await page.evaluate(() => window.aetheris.registerRepository());
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("Add notes with Forge");
+  await input.press("Enter");
+  const card = page.getByLabel("Proposal from Xenon");
+  await card.waitFor();
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 0);
+  await card.getByRole("button", { name: "Start", exact: true }).click();
+  await card.waitFor({ state: "hidden" });
+  const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  assert.deepEqual(
+    tasks.map((t) => [t.backend, t.mode, t.readOnly]),
+    [["claude", "forge", false]],
+  );
+  await app.close();
+});
+
 const homeSizes = [
   { width: 1440, height: 900 },
   { width: 1100, height: 760 },

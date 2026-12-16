@@ -10,13 +10,24 @@ function taskReply(facts: Record<string, string>) {
 
 function homeReply(question: string, facts: Record<string, string>) {
   const names = facts.repositories.split(", ");
+  if (/^what does this app do\?$/i.test(question)) {
+    return {
+      answer: "Checking the code.",
+      citations: [],
+      proposal: { repository: facts.focus ?? names[0], brief: question, mode: "question" },
+    };
+  }
   if (/\badd\b/i.test(question)) {
     const named = names.find((name) => question.toLowerCase().includes(name.toLowerCase()));
     const repository = named ?? facts.focus ?? names[0];
     return {
       answer: `I can start that in ${repository}.`,
       citations: [],
-      proposal: { repository, brief: question, mode: "ordinary" },
+      proposal: {
+        repository,
+        brief: question,
+        mode: /\bforge\b/i.test(question) ? "forge" : "ordinary",
+      },
     };
   }
   const key = Object.keys(facts).find((k) => k !== "repositories" && k !== "focus");
@@ -29,6 +40,10 @@ export async function working(spec: SessionSpec, context: SessionContext, text: 
     // A Home turn carries the registered repositories; a per-task turn carries `session`.
     const reply = facts.repositories === undefined ? taskReply(facts) : homeReply(question, facts);
     context.emit({ type: "text", text: JSON.stringify(reply) });
+    return;
+  }
+  if (spec.readOnly) {
+    context.emit({ type: "text", text: "This fixture stores notes in notes.txt." });
     return;
   }
   context.emit({ type: "text", text: "Reviewing the fixture." });

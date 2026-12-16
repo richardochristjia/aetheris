@@ -175,10 +175,15 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
     }
     case "check-in":
       body = (
-        <form className="hm-card-reply" onSubmit={sendReply}>
-          {field()}
-          {send}
-        </form>
+        <>
+          {card.task.readOnly && conversation?.text && (
+            <div className="hm-card-text">{conversation.text}</div>
+          )}
+          <form className="hm-card-reply" onSubmit={sendReply}>
+            {field()}
+            {send}
+          </form>
+        </>
       );
       break;
     case "result": {
