@@ -1056,3 +1056,16 @@ test("planTabs matches heading variants and keeps other sections in Plan", () =>
   assert.equal(tabs[2]?.body, "**Acceptance Criteria:**\nC");
   assert.equal(planTabs("**tests:**\nT").at(-1)?.id, "tests");
 });
+
+test("planTabs keeps fenced lines and deeper headings inside their section", () => {
+  const phases = "## Phases\n### Phase 1\n```bash\n# comment\nnpm i\n```\n### Phase 2\nB";
+  const tabs = planTabs(`## Problem\nA\n${phases}\n## Test cases\nT\n## Risks\nR`);
+  assert.deepEqual(
+    tabs.map((t) => [t.id, t.body]),
+    [
+      ["plan", "## Problem\nA\n## Risks\nR"],
+      ["phases", phases],
+      ["tests", "## Test cases\nT"],
+    ],
+  );
+});
