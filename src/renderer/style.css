@@ -42,7 +42,6 @@
   --text-2: #9aa5bb;
   --text-3: #76829a;
   --amber: #f5b34a;
-  --amber-hover: #f8c062;
   --glass: rgba(14, 19, 29, 0.42);
   --glass-line: rgba(148, 170, 214, 0.16);
   --well: rgba(255, 255, 255, 0.045);
@@ -240,6 +239,19 @@ form fieldset p {
 .decision .actions,
 .controls .actions {
   margin-block: 10px;
+}
+.session-message {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.session-message input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
 }
 .steps li {
   display: flex;
@@ -1046,7 +1058,7 @@ main.hm-home {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: 26px;
   padding: 0 8px;
   border-radius: 7px;
   color: var(--text-3);
@@ -1343,10 +1355,10 @@ main.hm-home {
   width: auto;
   max-width: min(150px, 30%);
   margin: 0;
-  height: 28px;
+  height: 26px;
   padding: 0 9px;
   border: 1px solid var(--hairline);
-  border-radius: 14px;
+  border-radius: 13px;
   background: transparent;
   color: var(--text-2);
   font-size: 12px;
@@ -1722,11 +1734,11 @@ main.hm-home {
   font: 11px var(--mono);
 }
 .hm-home .hm-iconbtn {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   box-shadow: none;
   color: var(--text-3);
@@ -1738,13 +1750,64 @@ main.hm-home {
 .hm-stack-card {
   position: relative;
 }
-.hm-stack-card .hm-aside {
+.hm-item-tools {
   position: absolute;
   top: 14px;
   right: 14px;
+  display: flex;
+  gap: 2px;
+}
+.hm-stack-entry .hm-item-tools {
+  top: 16px;
+  right: 16px;
+}
+/* With Chat open the thread takes the right side, so the cluster stays on the card's own corner. */
+.hm-stack-card[data-chat] .hm-item-tools {
+  right: auto;
+  left: 506px;
+  transform: translateX(-100%);
 }
 .hm-stack-card .hm-card-head {
-  padding-right: 28px;
+  padding-right: 88px;
+}
+.hm-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: 4px;
+  background: var(--hairline);
+}
+.hm-peek {
+  height: 16px;
+  border: 1px solid rgba(148, 170, 214, 0.11);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: rgba(14, 19, 29, 0.3);
+  backdrop-filter: blur(24px);
+  pointer-events: none;
+}
+.hm-peek-1 {
+  margin-inline: 20px;
+}
+.hm-peek-2 {
+  margin-inline: 40px;
+  border-color: rgba(148, 170, 214, 0.07);
+  background: rgba(14, 19, 29, 0.2);
+}
+/* Each edge shows 7px: pull the next one up over the 16px height and the stack gap. */
+.hm-peek + .hm-peek,
+.hm-peek ~ .hm-stack-card {
+  margin-top: -19px;
+}
+[data-display="expanded"] .hm-peek {
+  display: none;
+}
+[data-display="expanded"] .hm-stack-card[data-chat] .hm-item-tools {
+  right: 14px;
+  left: auto;
+  transform: none;
+}
+[data-display="expanded"] .hm-peek ~ .hm-stack-card {
+  margin-top: 0;
 }
 .hm-list {
   gap: 0;
@@ -1869,6 +1932,9 @@ main.hm-home {
   flex: 0 1 520px;
   min-width: 0;
 }
+.hm-pair:not(.hm-pair-open) .hm-card {
+  flex-grow: 1;
+}
 .hm-stack:has(.hm-pair-open) {
   max-width: 920px;
 }
@@ -1941,6 +2007,11 @@ main.hm-home {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
+  .hm-card-slot:not([data-display="expanded"]) .hm-stack-card[data-chat] .hm-item-tools {
+    right: 14px;
+    left: auto;
+    transform: none;
+  }
 }
 [data-display="expanded"] .hm-stack {
   max-width: none;
@@ -1989,7 +2060,6 @@ main.hm-home {
     .hm-card-actions,
     .hm-card-ask,
     .hm-card-crew,
-    .hm-card > .hm-chat,
     .record,
     .new-task
   ) {
@@ -2499,10 +2569,6 @@ pre.hm-card-text {
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.hm-stack-entry .hm-aside {
-  top: 16px;
-  right: 16px;
-}
 .hm-entry-draft {
   max-width: 600px;
 }
@@ -2511,7 +2577,7 @@ pre.hm-card-text {
 }
 .new-task h2 {
   margin: 0 0 14px;
-  padding-right: 32px;
+  padding-right: 64px;
   font-size: 15px;
   font-weight: 600;
 }
@@ -2576,7 +2642,7 @@ pre.hm-card-text {
   font-size: 13px;
 }
 .record-head {
-  padding-right: 32px;
+  padding-right: 64px;
 }
 .record-meta {
   display: flex;
@@ -2775,16 +2841,6 @@ button.btn-primary:enabled:hover {
 button.btn-primary:enabled:active {
   background: #7dbdf5;
 }
-button.btn-amber {
-  background: var(--amber);
-  color: var(--void);
-}
-button.btn-amber:enabled:hover {
-  background: var(--amber-hover);
-}
-button.btn-amber:enabled:active {
-  background: #e9a63d;
-}
 button.btn-well {
   background: rgba(255, 255, 255, 0.06);
   border-color: var(--well-line);
@@ -2800,6 +2856,10 @@ button.btn-ghost:enabled:hover {
   color: var(--text);
 }
 button.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
   color: var(--danger);
 }
 button.btn-danger:enabled:hover {

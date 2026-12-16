@@ -1181,13 +1181,49 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   await plan.getByRole("button", { name: "Request changes" }).click();
   const revised = page.getByRole("article").filter({ hasText: "Prompt: Use ISO dates" });
   await revised.getByText(/revised/).waitFor();
-  await revised.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Chat" }).click();
   await page
     .getByRole("complementary", { name: /^Thread with / })
     .getByText("Use ISO dates", { exact: true })
     .waitFor();
   await app.close();
 });
+
+const textLike =
+  ".hm-tab, .hm-link, .hm-rail-link, .hm-crew-btn, .hm-chip-label, .hm-row, .hm-list-row, .hm-option, .hm-ptab, .hm-send, .hm-stop, .switcher button, [role=tab], [role=radio], [role=checkbox]";
+
+// Every filled control is 26 or 30 px tall (the chat bar's send and stop are 32) and every card is glass.
+async function auditControls(page: Page) {
+  const found = {
+    heights: await page.locator("button").evaluateAll(
+      (els, skip) =>
+        els
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && !el.matches(skip);
+          })
+          .map((el) => [
+            el.textContent?.trim() || el.getAttribute("aria-label"),
+            el.getBoundingClientRect().height,
+          ]),
+      textLike,
+    ),
+    glass: await page
+      .locator(".hm-card, .hm-list, .hm-thread")
+      .evaluateAll((els) =>
+        els
+          .filter((el) => el.getBoundingClientRect().width > 0)
+          .map((el) => getComputedStyle(el).backdropFilter),
+      ),
+  };
+  assert.ok(found.heights.length > 3);
+  assert.deepEqual(
+    found.heights.filter(([, h]) => h !== 26 && h !== 30),
+    [],
+    "every control is 26 or 30 px tall",
+  );
+  assert.ok(found.glass.every((f) => f.includes("blur(24px)")));
+}
 
 test("desktop: an ask forge task walks option and plan cards", async (t) => {
   const { profile, project } = gitFixture(t);
@@ -1211,6 +1247,18 @@ test("desktop: an ask forge task walks option and plan cards", async (t) => {
   assert.equal(await first.getByText("Keep the dates?", { exact: true }).count(), 1);
   assert.equal(await first.locator('[aria-checked="true"]').count(), 0);
   await first.getByRole("radio", { name: /Keep/ }).click();
+  await auditControls(page);
+  assert.ok(await page.locator(".hm-card").count());
+  // The header cluster sits inside the item, Chat is no longer a link, and one item has no peek edges.
+  const item = await page.locator(".hm-stack-card").boundingBox();
+  for (const name of ["Chat", "Expand cards", "Put aside"]) {
+    const box = await page.getByRole("button", { name, exact: true }).boundingBox();
+    assert.ok(
+      item && box && box.x >= item.x && box.x + box.width <= item.x + item.width,
+      `${name} lies inside the item`,
+    );
+  }
+  assert.equal(await page.locator(".hm-link.hm-chat, .hm-peek").count(), 0);
   await first.getByText("2026-12-16 → 2026-12-16").waitFor();
   await first.getByRole("button", { name: "Answer", exact: true }).click();
   const second = page.getByRole("article").filter({ hasText: "Question 2 of 2" });
@@ -1226,6 +1274,7 @@ test("desktop: an ask forge task walks option and plan cards", async (t) => {
   }
   await plan.getByRole("tab", { name: "Criteria" }).click();
   await plan.getByText("Dates retained").waitFor();
+  await auditControls(page);
   await plan.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();
   await app.close();
@@ -1289,6 +1338,7 @@ test("desktop: result cards read the delivery and offer the matching action", as
     await page.getByRole("button", { name: "Allow", exact: true }).click();
     const result = page.getByRole("article").filter({ hasText: words });
     await result.waitFor();
+    await auditControls(page);
     await result.getByRole("button", { name: action }).waitFor();
     assert.equal(await page.getByRole("button", { name: /merge/i }).count(), 0);
     await app.close();
@@ -1435,6 +1485,7 @@ test("desktop: a task record opens on top of an empty stack, hit-tests as the to
     .click();
   const record = recordOf(page);
   await record.waitFor();
+  await auditControls(page);
   assert.ok(await hitsInside(page, await centre(record), '[aria-label="Task details"]'));
   await record.getByRole("heading", { name: "Check the repository" }).click();
   await page.keyboard.press("Escape");
@@ -1490,6 +1541,12 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
     .getByRole("button", { name: /Check the repository/ })
     .click();
   await record.waitFor();
+  await auditControls(page);
+  const total = Number(
+    (await page.locator(".hm-pager span:not(.hm-divider)").innerText()).split(" / ")[1],
+  );
+  assert.ok(total >= 2);
+  assert.equal(await page.locator(".hm-peek").count(), Math.min(2, total - 1));
   for (const name of ["Workflow", "Graph", "Session", "First Mate"]) {
     await record.getByRole("button", { name, exact: true }).click();
     assert.equal(
@@ -1523,7 +1580,6 @@ test("desktop: Esc does nothing while a worker message is being sent", async (t)
     .getByRole("button", { name: /Check the repository/ })
     .click();
   await button(/^Session$/).click();
-  await checkTextarea(page.getByLabel("Message the worker"));
   await page.getByLabel("Message the worker").fill("Keep the notes");
   await button("Steer now").click();
   await page.locator("fieldset.controls:disabled").waitFor();

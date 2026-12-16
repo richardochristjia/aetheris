@@ -378,7 +378,7 @@ export function Home({
     setView("stack");
   }
 
-  function renderCard(card: StackItem) {
+  function renderCard(card: StackItem, chat: boolean) {
     if (card.kind === "draft") {
       const { id } = card;
       return (
@@ -418,6 +418,7 @@ export function Home({
     return (
       <CardBody
         card={card}
+        chat={chat}
         api={{
           sent: sent.has(card.id),
           revised: first !== undefined && first !== card.stamp,
