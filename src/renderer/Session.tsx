@@ -160,9 +160,9 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
           }}
         >
           {offer.text && <div className="message">{offer.text}</div>}
-          {offer.choices?.length ? (
+          {offer.options?.length ? (
             <div className="actions">
-              {offer.choices.map((choice) => (
+              {offer.options.map(({ label: choice }) => (
                 <button
                   type="button"
                   className="btn btn-well"

@@ -180,7 +180,15 @@ test("permissions cannot approve plans, and superseded or withdrawn provider req
         }),
       );
       answers.push(
-        await context.request({ kind: "question", id: "q", revision: 1, text: "Keep?" }),
+        await context.request({
+          kind: "question",
+          id: "q",
+          revision: 1,
+          text: "Keep?",
+          options: [
+            { label: "Keep", description: "password=sensitive", preview: "api_key: fixturevalue" },
+          ],
+        }),
       );
     }),
   ]);
