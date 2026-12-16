@@ -2,12 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TaskState, TaskSummary } from "../src/shared/contracts";
 import { AGENTS } from "../src/renderer/home/Avatar";
-import { parsePanels } from "../src/renderer/home/panels";
+import {
+  modelKey,
+  movePanel,
+  parseFocus,
+  parseLabels,
+  parsePanels,
+  pickModel,
+  railPanels,
+  setHidden,
+} from "../src/renderer/home/panels";
 import {
   activityFrom,
   activityOpacity,
   ageLabel,
   appendActivity,
+  countTasks,
+  focusFirst,
+  isDimmed,
   cardsFrom,
   deliveryWords,
   markSeen,
@@ -346,7 +358,14 @@ test("activity lines carry no worker text", () => {
 });
 
 test("the feed keeps the last 20 lines and fades older ones", () => {
-  const line = (n: number) => ({ id: String(n), key: "A-1", text: "x", at: n, waiting: false });
+  const line = (n: number) => ({
+    id: String(n),
+    key: "A-1",
+    text: "x",
+    at: n,
+    waiting: false,
+    repository: "alpha",
+  });
   const lines = appendActivity(
     Array.from({ length: 19 }, (_, i) => line(i)),
     [line(19), line(20), line(21)],
@@ -489,6 +508,22 @@ test("stored panel settings parse with defaults and fall back when malformed", (
   assert.deepEqual(parsePanels("junk"), defaults);
 });
 
+test("panels move between rails without duplicating, hide in place, and the stored model wins", () => {
+  const base = parsePanels(null);
+  const moved = movePanel(base, "tasks", "left", 0);
+  assert.deepEqual([moved.left, moved.right], [["tasks", "activity"], []]);
+  assert.deepEqual(movePanel(moved, "tasks", "left", 9).left, ["activity", "tasks"]);
+  const hidden = setHidden(moved, "tasks", true);
+  assert.deepEqual(railPanels(hidden, "left"), ["activity"]);
+  assert.deepEqual(hidden.left, ["tasks", "activity"]);
+  assert.deepEqual(setHidden(hidden, "tasks", false).hidden, []);
+  const a = { backend: "pi", provider: "p", model: "m1", account: "x" };
+  const b = { ...a, model: "m2" };
+  assert.equal(pickModel([a, b], modelKey(b)), b);
+  assert.equal(pickModel([a, b], "gone"), a);
+  assert.equal(pickModel([], "gone"), undefined);
+});
+
 const option = (
   backend: ModelOption["backend"],
   patch: Partial<ModelOption> = {},
@@ -565,12 +600,13 @@ test("proposed rows carry the next key and crewmate and skip a repository that l
 });
 
 test("a drafted line names the key and carries no proposal text", () => {
-  assert.deepEqual(draftedLine("PAY-3", 4, 1000), {
+  assert.deepEqual(draftedLine("PAY-3", "payroll", 4, 1000), {
     id: "1000:draft:4",
     key: "Xe",
     text: "drafted PAY-3",
     at: 1000,
     waiting: false,
+    repository: "payroll",
   });
 });
 
@@ -788,4 +824,52 @@ test("ages round down and never run from a timer", () => {
   assert.equal(ageLabel(3 * 3_600_000), "3h");
   assert.equal(ageLabel(49 * 3_600_000), "2d");
   assert.equal(ageLabel(-5), "now");
+});
+
+// ---- Focus and settings ------------------------------------------------------------------------
+
+test("focusFirst keeps order inside each side and never drops items", () => {
+  const items = [
+    { n: 1, r: "a" },
+    { n: 2, r: "b" },
+    { n: 3, r: "a" },
+    { n: 4, r: "c" },
+  ];
+  assert.deepEqual(
+    focusFirst(items, "b", (i) => i.r).map((i) => i.n),
+    [2, 1, 3, 4],
+  );
+  assert.deepEqual(
+    focusFirst(items, null, (i) => i.r).map((i) => i.n),
+    [1, 2, 3, 4],
+  );
+  assert.deepEqual(
+    focusFirst(items, "zzz", (i) => i.r).map((i) => i.n),
+    [1, 2, 3, 4],
+  );
+});
+
+test("only another repository dims, and only while a focus is set", () => {
+  assert.equal(isDimmed(null, "alpha"), false);
+  assert.equal(isDimmed("alpha", "alpha"), false);
+  assert.equal(isDimmed("alpha", "beta"), true);
+});
+
+test("countTasks splits waiting, working and idle", () => {
+  const waiting = summary({
+    conversation: { offers: [{ id: "o", kind: "question", revision: 1 }] } as never,
+  });
+  const counts = countTasks([summary(), summary({ state: "completed" }), waiting]);
+  assert.equal(counts.waiting + counts.working + counts.idle, 3);
+  assert.equal(counts.idle, 1);
+});
+
+test("settings parse to safe values", () => {
+  assert.equal(parseLabels("key"), "key");
+  assert.equal(parseLabels("off"), "off");
+  assert.equal(parseLabels("nope"), "model");
+  assert.equal(parseLabels(undefined), "model");
+  assert.equal(parseFocus("abc"), "abc");
+  assert.equal(parseFocus(null), null);
+  assert.equal(parseFocus(7), null);
 });

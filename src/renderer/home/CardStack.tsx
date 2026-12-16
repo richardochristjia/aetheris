@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ageLabel, type Card, type Turn } from "./model";
+import { ageLabel, type Card, FOCUS_DIM, type Turn } from "./model";
 
 export type CardView = "stack" | "list" | "conversation";
 const VIEWS: { id: CardView; label: string }[] = [
@@ -22,6 +22,7 @@ export function CardStack({
   now,
   asideCount,
   renderCard,
+  dimmed,
   onCurrent,
   onView,
   onAside,
@@ -40,6 +41,8 @@ export function CardStack({
   /** Cards put aside, for the List footer. */
   asideCount: number;
   renderCard: (card: Card) => ReactNode;
+  /** Card ids of other repositories while a repository is focused. */
+  dimmed?: ReadonlySet<string>;
   onCurrent: (id: string) => void;
   onView: (view: CardView) => void;
   onAside: (id: string) => void;
@@ -90,6 +93,7 @@ export function CardStack({
               <button
                 type="button"
                 className="hm-list-row"
+                style={dimmed?.has(row.id) ? { opacity: FOCUS_DIM } : undefined}
                 onClick={() => {
                   onCurrent(row.id);
                   onView("stack");
@@ -157,7 +161,11 @@ export function CardStack({
         </div>
       ) : (
         card && (
-          <div className="hm-stack-card" key={card.id}>
+          <div
+            className="hm-stack-card"
+            key={card.id}
+            style={dimmed?.has(card.id) ? { opacity: FOCUS_DIM } : undefined}
+          >
             {renderCard(card)}
             <button
               type="button"

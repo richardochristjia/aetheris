@@ -3,7 +3,6 @@ import {
   type RefObject,
   type SetStateAction,
   type SubmitEvent,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -12,6 +11,7 @@ import type { BriefingModel, HomeBriefing, Repository, TaskSummary } from "../..
 import { attention } from "../task-labels";
 import { CoreTile } from "./CoreTile";
 import type { Turn } from "./model";
+import { pickModel } from "./panels";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
 const KEPT_TURNS = 3;
@@ -27,6 +27,8 @@ export function ChatBar({
   onThinking,
   onUnavailable,
   onProposal,
+  onChooseModel,
+  rev,
 }: {
   /** Newest first. */
   tasks: readonly TaskSummary[];
@@ -42,14 +44,19 @@ export function ChatBar({
   onUnavailable: (unavailable: boolean) => void;
   /** Xenon drafted work. Nothing starts until the user accepts it. */
   onProposal: (proposal: NonNullable<HomeBriefing["proposal"]>, question: string) => void;
+  /** Opens Settings → Repositories, where the First Mate model is chosen. */
+  onChooseModel: () => void;
+  /** Changes when Settings closes: re-read the models and the stored choice. */
+  rev: number;
 }) {
   const [models, setModels] = useState<BriefingModel[]>();
+  const [stored, setStored] = useState<unknown>();
   const [chosen, setChosen] = useState<string>();
   const [question, setQuestion] = useState("");
   const nextId = useRef(1);
   // The ask whose result may still land; Stop and a newer ask make an older result stale.
   const live = useRef(0);
-  const model = models?.[0];
+  const model = models && pickModel(models, stored);
   const chip = repositories.find((r) => r.id === (chosen ?? repositoryId));
   const pending = turns.some((turn) => turn.reply === null);
   const ready = Boolean(model);
@@ -59,21 +66,23 @@ export function ChatBar({
     .slice(0, 2)
     .map((t) => t.key);
 
-  // Settings arrive in Phase 5; until then "Choose a model" re-reads the signed-in models.
-  const loadModels = useCallback(async () => {
-    try {
-      setModels(await window.aetheris.briefingModels());
-    } catch {
-      setModels([]);
-    }
-  }, []);
-
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `rev` only forces a re-read
   useEffect(() => {
-    void loadModels();
-  }, [loadModels]);
+    window.aetheris
+      .getSetting("firstMateModel")
+      .then(setStored)
+      .catch(() => {});
+    window.aetheris
+      .briefingModels()
+      .then(setModels)
+      .catch(() => setModels([]));
+  }, [rev]);
 
   const unavailable = Boolean(models) && !model;
   useEffect(() => onUnavailable(unavailable), [unavailable, onUnavailable]);
+  // A new default (project focus changed) wins over an earlier pick.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the default is the trigger, not a read
+  useEffect(() => setChosen(undefined), [repositoryId]);
 
   useEffect(() => onThinking(pending), [pending, onThinking]);
 
@@ -144,7 +153,7 @@ export function ChatBar({
       {models && !model && (
         <p className="hm-notice" role="status">
           Xenon can’t answer: no First Mate model is signed in. Running work carries on.
-          <button type="button" className="hm-link" onClick={() => void loadModels()}>
+          <button type="button" className="hm-link" onClick={onChooseModel}>
             Choose a model
           </button>
         </p>

@@ -1,7 +1,14 @@
-import { type ActivityLine, activityOpacity, clockTime } from "./model";
+import { type ActivityLine, activityOpacity, clockTime, FOCUS_DIM, isDimmed } from "./model";
 
 /** Oldest line first, fading with rank; the newest line sits at the bottom. */
-export function ActivityPanel({ lines }: { lines: readonly ActivityLine[] }) {
+export function ActivityPanel({
+  lines,
+  focus = null,
+}: {
+  lines: readonly ActivityLine[];
+  /** Repository name kept lit; lines of the others dim. */
+  focus?: string | null;
+}) {
   return (
     <section className="hm-panel" aria-label="Activity">
       <h2 className="hm-panel-title">Activity</h2>
@@ -10,7 +17,11 @@ export function ActivityPanel({ lines }: { lines: readonly ActivityLine[] }) {
           <li
             key={line.id}
             className="hm-activity-line"
-            style={{ opacity: activityOpacity(rank, lines.length) }}
+            style={{
+              opacity:
+                activityOpacity(rank, lines.length) *
+                (isDimmed(focus, line.repository) ? FOCUS_DIM : 1),
+            }}
           >
             <span className="hm-activity-time">{clockTime(line.at)}</span>
             <span className={line.waiting ? "hm-activity-text hm-amber" : "hm-activity-text"}>

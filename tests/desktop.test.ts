@@ -533,8 +533,63 @@ test("desktop: without a First Mate model the chat bar is disabled and offers Ch
   });
   await page.getByText(/no First Mate model is signed in/).waitFor();
   assert.equal(await page.getByLabel("Message Xenon").isDisabled(), true);
-  await page.getByRole("button", { name: "Choose a model" }).waitFor();
+  await page.getByRole("button", { name: "Choose a model" }).click();
+  await page.getByRole("combobox", { name: "First Mate model" }).waitFor();
   await app.close();
+});
+
+test("desktop: focus, labels Off and panel order survive an app restart", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const first = await launchWorkflow(t, projects[0], profile);
+  const { app, page } = first;
+  await page.getByRole("button", { name: "New task" }).waitFor();
+  await page.evaluate(() => window.aetheris.discover());
+  const ids: string[] = [];
+  for (const project of projects.slice(0, 2)) {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, project);
+    const repository = await page.evaluate(() => window.aetheris.registerRepository());
+    assert.ok(repository);
+    ids.push(repository.id);
+  }
+  for (const [brief, repositoryId] of [
+    ["Alpha one", ids[0]],
+    ["Beta one", ids[1]],
+  ]) {
+    await page.evaluate((details) => window.aetheris.startTask(details), {
+      account: "fixture",
+      provider: "offline",
+      model: "demo",
+      base: "main",
+      backend: "pi",
+      brief,
+      repositoryId,
+    } as const);
+  }
+  const labels = page.locator(".hm-crew-lbl");
+  await labels.first().waitFor({ state: "attached" });
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("button", { name: "Off", exact: true }).click();
+  await settings.getByRole("button", { name: "Panels" }).click();
+  await settings.getByRole("button", { name: "Move Tasks to the left rail" }).click();
+  await settings.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: /^All projects:/ }).click();
+  await page.getByRole("button", { name: /^beta:/ }).click();
+  await labels.first().waitFor({ state: "detached" });
+  await app.close();
+
+  const { page: again } = await launchWorkflow(t, projects[0], profile);
+  await again.getByRole("button", { name: "New task" }).waitFor();
+  await again.getByRole("button", { name: /^beta:/, pressed: true }).waitFor();
+  const left = again.getByRole("complementary", { name: "Left rail" });
+  await left.getByRole("region", { name: "Tasks" }).waitFor();
+  assert.equal(await again.locator(".hm-crew-lbl").count(), 0);
+  await again.getByRole("button", { name: "Settings", exact: true }).click();
+  await again.getByRole("button", { name: "Panels" }).click();
+  await again.getByRole("button", { name: "Move Tasks to the right rail" }).waitFor();
 });
 
 async function startFrom(
