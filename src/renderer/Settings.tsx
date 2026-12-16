@@ -56,74 +56,73 @@ export function Settings({
 
   return (
     <section className="st fx" aria-label="Settings">
-      <div className="st-sheet">
-        <header className="st-top">
-          <button ref={back} type="button" className="st-btn st-back" onClick={onBack}>
-            ‹ Back <span className="st-esc">esc</span>
-          </button>
-          <h1 className="st-title">Settings</h1>
-          <span />
-        </header>
-        <div className="st-body">
-          <nav className="st-nav" aria-label="Settings sections">
-            {SECTIONS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className="st-btn st-nav-item"
-                aria-current={s.id === section ? "page" : undefined}
-                onClick={() => onSection(s.id)}
-              >
-                <FormIcon name={s.id} />
-                {s.label}
-              </button>
-            ))}
-          </nav>
-          <div className="st-main" key={section}>
-            {section === "appearance" && (
-              <>
-                <h2>Appearance</h2>
-                <p>Choose what appears beneath each crewmate on Home.</p>
-                <div className="st-preview" aria-hidden="true">
-                  <svg aria-hidden="true" viewBox="0 0 550 200" preserveAspectRatio="none">
-                    <ellipse cx="275" cy="100" rx="205" ry="70" />
-                    <ellipse cx="275" cy="100" rx="140" ry="50" transform="rotate(-24 275 100)" />
-                  </svg>
-                  <span className="st-core">Xe</span>
-                  {(
-                    [
-                      ["ar", "Sonnet 4.5", "PAY-3"],
-                      ["he", "Opus 4.5", "AET-6"],
-                      ["kr", "Gemini 3 Pro", "XEN-2"],
-                    ] as const
-                  ).map(([agent, model, key]) => (
-                    <span key={agent} className="st-sample">
-                      <Avatar agent={agent} size={32} />
-                      {labels === "model" ? model : labels === "key" ? key : null}
-                    </span>
+      <button
+        ref={back}
+        type="button"
+        className="btn btn-ghost st-back"
+        aria-label="Back to Home"
+        onClick={onBack}
+      >
+        ‹ Home <span className="st-esc">esc</span>
+      </button>
+      <div className="st-sheet glass">
+        <h1 className="st-title">Settings</h1>
+        <div role="tablist" aria-label="Settings sections" className="st-tabs">
+          {SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="tab"
+              aria-selected={s.id === section}
+              onClick={() => onSection(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <div className="st-main" key={section}>
+          {section === "appearance" && (
+            <>
+              <h2>Appearance</h2>
+              <p>Choose what appears beneath each crewmate on Home.</p>
+              <div className="st-preview" aria-hidden="true">
+                <svg aria-hidden="true" viewBox="0 0 550 200" preserveAspectRatio="none">
+                  <ellipse cx="275" cy="100" rx="205" ry="70" />
+                  <ellipse cx="275" cy="100" rx="140" ry="50" transform="rotate(-24 275 100)" />
+                </svg>
+                <span className="st-core">Xe</span>
+                {(
+                  [
+                    ["ar", "Sonnet 4.5", "PAY-3"],
+                    ["he", "Opus 4.5", "AET-6"],
+                    ["kr", "Gemini 3 Pro", "XEN-2"],
+                  ] as const
+                ).map(([agent, model, key]) => (
+                  <span key={agent} className="st-sample">
+                    <Avatar agent={agent} size={32} />
+                    {labels === "model" ? model : labels === "key" ? key : null}
+                  </span>
+                ))}
+              </div>
+              <div className="section-heading">
+                <h3>Crew labels</h3>
+                <fieldset aria-label="Crew labels" className="seg">
+                  {LABEL_CHOICES.map((choice) => (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      aria-pressed={labels === choice.id}
+                      onClick={() => onLabels(choice.id)}
+                    >
+                      {choice.label}
+                    </button>
                   ))}
-                </div>
-                <div className="section-heading">
-                  <h3>Crew labels</h3>
-                  <fieldset aria-label="Crew labels" className="st-seg">
-                    {LABEL_CHOICES.map((choice) => (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        className="st-btn st-seg-item"
-                        aria-pressed={labels === choice.id}
-                        onClick={() => onLabels(choice.id)}
-                      >
-                        {choice.label}
-                      </button>
-                    ))}
-                  </fieldset>
-                </div>
-              </>
-            )}
-            {section === "panels" && <PanelsSection panels={panels} onPanels={onPanels} />}
-            {section === "repositories" && <RepositoriesSection />}
-          </div>
+                </fieldset>
+              </div>
+            </>
+          )}
+          {section === "panels" && <PanelsSection panels={panels} onPanels={onPanels} />}
+          {section === "repositories" && <RepositoriesSection />}
         </div>
       </div>
     </section>
@@ -198,7 +197,7 @@ function PanelsSection({
                 </select>
                 <button
                   type="button"
-                  className="st-btn st-mini"
+                  className="btn btn-well btn-sm"
                   aria-label={`Move ${label(id)} up`}
                   disabled={index === 0}
                   onClick={() => onPanels(movePanel(panels, id, rail, index - 1))}
@@ -207,7 +206,7 @@ function PanelsSection({
                 </button>
                 <button
                   type="button"
-                  className="st-btn st-mini"
+                  className="btn btn-well btn-sm"
                   aria-label={`Move ${label(id)} down`}
                   disabled={index === panels[rail].length - 1}
                   onClick={() => onPanels(movePanel(panels, id, rail, index + 1))}
@@ -216,7 +215,7 @@ function PanelsSection({
                 </button>
                 <button
                   type="button"
-                  className="st-btn st-mini"
+                  className="btn btn-well btn-sm"
                   aria-label={`Move ${label(id)} to the ${rail === "left" ? "right" : "left"} rail`}
                   onClick={() =>
                     onPanels(movePanel(panels, id, rail === "left" ? "right" : "left", 0))
@@ -282,7 +281,7 @@ function RepositoriesSection() {
         <h2>Repositories</h2>
         <button
           type="button"
-          className="primary"
+          className="btn btn-primary"
           onClick={() => run(() => window.aetheris.registerRepository())}
         >
           <FormIcon name="plus" />
@@ -318,7 +317,7 @@ function RepositoriesSection() {
               />
               <button
                 type="button"
-                className="st-btn st-mini"
+                className="btn btn-well btn-sm"
                 aria-label={`Rename prefix of ${r.name}`}
                 disabled={draft === r.prefix}
                 onClick={() =>
@@ -331,7 +330,7 @@ function RepositoriesSection() {
               </button>
               <button
                 type="button"
-                className="st-btn st-mini danger"
+                className="btn btn-danger btn-sm"
                 aria-label={`Remove ${r.name}`}
                 disabled={r.tasks > 0}
                 title={r.tasks > 0 ? "Repositories with tasks cannot be removed" : undefined}
