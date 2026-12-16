@@ -1104,19 +1104,27 @@ test("desktop: Settings sits in front of the orbit, switches tabs, persists the 
   await crew.waitFor({ state: "attached" });
   const former = await crew.boundingBox();
   assert.ok(former);
+  // An entry on the stack, so the card slot is drawn too.
+  await page.getByRole("button", { name: "New task" }).click();
+  await draftForm(page).waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings" });
   const inside = 'section[aria-label="Settings"]';
   const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   assert.ok(await hitsInside(page, { x: size.width / 2, y: size.height / 2 }, inside));
-  if (former) {
-    assert.ok(
-      await hitsInside(
-        page,
-        { x: former.x + former.width / 2, y: former.y + former.height / 2 },
-        inside,
-      ),
-    );
+  assert.ok(
+    await hitsInside(
+      page,
+      { x: former.x + former.width / 2, y: former.y + former.height / 2 },
+      inside,
+    ),
+  );
+  for (const layer of [".hm-stage-layer", ".hm-card-slot"]) {
+    const visibility = await page
+      .locator(layer)
+      .first()
+      .evaluate((el) => getComputedStyle(el).visibility);
+    assert.equal(visibility, "hidden", `${layer} stays visible under Settings`);
   }
   for (const name of ["Panels", "Repositories", "Appearance"]) {
     await settings.getByRole("tab", { name }).click();
