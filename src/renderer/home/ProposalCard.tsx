@@ -66,7 +66,12 @@ export function ProposalCard({
   }
 
   return (
-    <article className="hm-card" aria-label="Proposal from Xenon" onKeyDown={onKeyDown}>
+    <article
+      className="hm-card"
+      aria-busy={busy}
+      aria-label="Proposal from Xenon"
+      onKeyDown={onKeyDown}
+    >
       <div className="hm-card-head">
         <b>{repository.prefix}</b> · first mate · <span className="hm-amber">decision</span>
       </div>
