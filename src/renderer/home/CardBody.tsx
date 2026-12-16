@@ -161,8 +161,8 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
     }
     case "question": {
       const { options, multiSelect, text: question } = card.offer;
-      const picked = [...selected].sort((x, y) => x - y).map((i) => options?.[i]?.label ?? "");
-      const chosen = typed || picked.filter(Boolean).join(", ");
+      const labels = [...selected].sort((x, y) => x - y).map((i) => options?.[i]?.label ?? "");
+      const chosen = typed || labels.filter(Boolean).join(", ");
       const choose = (index: number) =>
         setSelected(
           multiSelect
