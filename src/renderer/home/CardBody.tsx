@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
-import { errorText } from "../task-labels";
+import { errorText, overlapFiles } from "../task-labels";
 import { CardThread } from "./CardThread";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
 
@@ -207,6 +207,18 @@ export function CardBody({ card, api }: { card: TaskCard; api: CardApi }) {
                   </li>
                 ))}
                 {card.diff.more > 0 && <li>and {card.diff.more} more</li>}
+              </ul>
+            </section>
+          )}
+          {card.task.overlaps && (
+            <section className="hm-card-section" aria-label="Overlap">
+              <h3>Also changed in</h3>
+              <ul>
+                {card.task.overlaps.map((overlap) => (
+                  <li key={overlap.key}>
+                    {overlap.key}: {overlapFiles(overlap)}
+                  </li>
+                ))}
               </ul>
             </section>
           )}

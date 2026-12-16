@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { TaskSummary, WorkflowView } from "../shared/contracts";
 import { FirstMate } from "./FirstMate";
 import { Session } from "./Session";
-import { attention, stateLabel } from "./task-labels";
+import { attention, overlapFiles, stateLabel } from "./task-labels";
 
 export const workerName = { pi: "Pi", claude: "Claude", antigravity: "Antigravity" };
 const phases = {
@@ -56,6 +56,11 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
           <p className="muted">
             Saved progress from the previous session. Checkpoints and delivery have not been
             rechecked.
+          </p>
+        )}
+        {task.overlaps && (
+          <p className="muted">
+            Also changed in {task.overlaps.map((o) => `${o.key}: ${overlapFiles(o)}`).join("; ")}
           </p>
         )}
         {task.issue && <p role="alert">{task.issue}</p>}

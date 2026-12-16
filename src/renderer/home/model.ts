@@ -13,7 +13,7 @@ import {
 } from "../../shared/contracts";
 import type { Connection, ModelOption, Offer } from "../../shared/session";
 import { modelKey } from "./panels";
-import { attention, stateLabel } from "../task-labels";
+import { attention, overlapFiles, stateLabel } from "../task-labels";
 
 export const DEG = Math.PI / 180;
 
@@ -408,6 +408,16 @@ export function activityFrom(
       (task.state === "completed" || task.state === "stopped" || task.state === "failed")
     ) {
       add(task, task.state, endText[task.state]);
+    }
+    // Both tasks of a pair carry the overlap: only the one whose key sorts first speaks.
+    const known = new Set(old.overlaps?.map((o) => o.key));
+    for (const overlap of task.overlaps ?? []) {
+      if (!known.has(overlap.key) && task.key.localeCompare(overlap.key) < 0)
+        add(
+          task,
+          `overlap:${overlap.key}`,
+          `and ${overlap.key} both changed ${overlapFiles(overlap)}`,
+        );
     }
   }
   return lines;

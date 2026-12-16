@@ -1,4 +1,4 @@
-import type { TaskState, TaskSummary } from "../shared/contracts";
+import type { TaskOverlap, TaskState, TaskSummary } from "../shared/contracts";
 
 export const stateLabel: Record<TaskState, string> = {
   starting: "Starting",
@@ -30,3 +30,7 @@ export function attention(task: TaskSummary) {
 /** Electron prefixes IPC errors with "Error invoking remote method"; keep only the cause. */
 export const errorText = (reason: unknown, fallback: string) =>
   (reason instanceof Error && reason.message.split("Error: ").at(-1)) || fallback;
+
+/** "AET-7: a.ts, b.ts and 2 more": the task that changed the same files. */
+export const overlapFiles = ({ files, more }: TaskOverlap) =>
+  `${files.join(", ")}${more ? ` and ${more} more` : ""}`;
