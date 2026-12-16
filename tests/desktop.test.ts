@@ -1088,7 +1088,10 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   const form = draftForm(page);
   const formSelects = await appearances(form.locator("select"));
   assert.ok(formSelects.length >= 3);
-  assert.ok(formSelects.every((a) => a === "base-select"), formSelects.join());
+  assert.ok(
+    formSelects.every((a) => a === "base-select"),
+    formSelects.join(),
+  );
   await page.keyboard.press("Escape");
   await form.waitFor({ state: "hidden" });
   // Paging reaches the hidden draft with its brief.
