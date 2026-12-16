@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -309,6 +318,82 @@ async function setup(adapter: SessionAdapter) {
   } as const;
   return { manager, events, refs, spec };
 }
+
+test("Claude questions authorize only scoped reads, without permission offers", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "aetheris-claude-scope-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const worktree = join(root, "checkout");
+  const outside = join(root, "checkout-other");
+  await mkdir(join(worktree, "src"), { recursive: true });
+  await writeFile(outside, "fixture");
+  await writeFile(join(worktree, ".git"), "gitdir: ../metadata");
+  const file = join(worktree, "src", "notes");
+  await writeFile(file, "notes");
+  const f = mockClaude(root);
+  const { manager, spec, events, refs } = await setup(f.adapter);
+  const worker = { ...spec, worktree, readOnly: true };
+  const key = await manager.open(worker);
+  const options = f.calls.at(-1);
+  assert.deepEqual(options?.tools, ["Read", "Glob", "Grep"]);
+  assert.deepEqual(options?.settings, { permissions: { ask: options?.tools } });
+  assert.equal(options?.verbatimPrompts, true);
+  assert.deepEqual(options?.skills, []);
+  assert.deepEqual(options?.settingSources, []);
+  assert.deepEqual(options?.mcpServers, {});
+  const permit = options?.canUseTool;
+  assert.ok(permit);
+  const controller = new AbortController();
+  const ask = async (name: string, input: Record<string, unknown>) => {
+    const result = await permit(name, input, {
+      signal: controller.signal,
+      toolUseID: "test",
+      requestId: "test",
+    });
+    assert.ok(result);
+    return result;
+  };
+  assert.deepEqual(await ask("Read", { file_path: "src/notes" }), {
+    behavior: "allow",
+    updatedInput: { file_path: file },
+  });
+  for (const tool of ["Glob", "Grep"]) {
+    const result = await ask(tool, { pattern: "notes" });
+    assert.ok(result.behavior === "allow");
+    assert.equal(result.updatedInput?.path, worktree);
+  }
+  for (const bad of [outside, "../notes", "src/../*", "~/*", ".git", 7]) {
+    assert.equal((await ask("Glob", { pattern: bad, path: "src" })).behavior, "deny");
+    assert.equal((await ask("Grep", { pattern: "notes", glob: bad })).behavior, "deny");
+  }
+  await symlink(outside, join(worktree, "src", "escape"));
+  await symlink(root, join(worktree, "other"));
+  await symlink(join(root, "absent"), join(worktree, "dangling"));
+  for (const file_path of [
+    outside,
+    "../checkout-other",
+    "~/fixture",
+    "src/escape",
+    "other/checkout-other",
+    "dangling",
+    ".git",
+    ".git/config",
+    false,
+  ])
+    assert.equal((await ask("Read", { file_path })).behavior, "deny");
+  for (const tool of ["Glob", "Grep", "Write", "Edit", "Agent", "Bash", "Skill"]) {
+    assert.equal((await ask(tool, { pattern: "notes", path: "src" })).behavior, "deny");
+  }
+  assert.equal((await ask("Read", { file_path: file, extra: outside })).behavior, "deny");
+  controller.abort();
+  assert.equal((await ask("Read", { file_path: file })).behavior, "deny");
+  await manager.close(key);
+  const resumed = await manager.resume({ ...worker, generation: 2 }, refs[0]);
+  assert.deepEqual(f.calls.at(-1)?.tools, options.tools);
+  await manager.prompt(resumed, "allow");
+  assert.deepEqual(f.decisions, ["deny"]);
+  assert.ok(!events.some((e) => e.data.type === "offer"));
+  await manager.close(resumed);
+});
 
 test("Claude returns the user's denial reason to the model", async () => {
   const f = mockClaude();

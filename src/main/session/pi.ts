@@ -21,6 +21,8 @@ import {
   type SessionSpec,
 } from "./manager";
 
+import { piReadTools } from "./pi-read-tools";
+
 const opaque = (value: string) => createHash("sha256").update(value).digest("hex");
 const signIn = "Sign in with /login in Pi, then refresh connections.";
 const unavailable = "Pi history is missing or does not match this worktree. Inspect the task.";
@@ -80,7 +82,7 @@ async function history(profile: string, spec: SessionSpec, resume?: SessionResum
 // project files and executable packages. First Mate receives no project context.
 async function resources(spec: SessionSpec): Promise<ResourceLoader> {
   const agentsFiles: { path: string; content: string }[] = [];
-  if (spec.role === "worker") {
+  if (spec.role === "worker" && !spec.readOnly) {
     for (const name of ["AGENTS.md", "CLAUDE.md"]) {
       const path = join(spec.worktree, name);
       if ((await lstat(path).catch(() => undefined))?.isFile()) {
@@ -126,11 +128,17 @@ function piFailure(detail: string) {
   return "Pi could not finish the turn. Check the model, connection and sign-in.";
 }
 
-function connect(session: AgentSession, context: SessionContext, worker: boolean): ModelSession {
+function connect(
+  session: AgentSession,
+  context: SessionContext,
+  worker: boolean,
+  readTools?: string[],
+): ModelSession {
   const before = session.agent.beforeToolCall;
   session.agent.beforeToolCall = async (call, signal) => {
     const denied = { block: true, reason: "Permission not granted." };
     if (!worker || context.signal.aborted || signal?.aborted) return denied;
+    if (readTools) return readTools.includes(call.toolCall.name) ? before?.(call, signal) : denied;
     const detail = JSON.stringify(call.args);
     if (detail.length > 32000)
       return { block: true, reason: "Split this call into smaller requests for review." };
@@ -270,6 +278,10 @@ export class PiAdapter implements SessionAdapter {
       context.signal.throwIfAborted();
       const sessionManager = await history(this.profile, spec, resume);
       const worker = spec.role === "worker";
+      const customTools = spec.readOnly
+        ? await piReadTools(spec.worktree, context.signal)
+        : undefined;
+      const readTools = customTools?.map((tool) => tool.name);
       const { session } = await createAgentSession({
         modelRuntime: runtime,
         model,
@@ -281,11 +293,12 @@ export class PiAdapter implements SessionAdapter {
           cacheWarming: "off",
           retry: { enabled: false },
         }),
-        tools: worker ? tools : [],
+        customTools,
+        tools: readTools ?? (worker ? tools : []),
       });
       if (session.sessionFile)
         context.reference({ backend: this.backend, sessionFile: session.sessionFile });
-      return connect(session, context, worker);
+      return connect(session, context, worker, readTools);
     } catch (error) {
       if (error instanceof SessionError) throw error;
       throw new SessionError("Cannot open Pi. Check the account, worktree and session storage.");

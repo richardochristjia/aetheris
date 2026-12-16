@@ -38,9 +38,10 @@ export type SessionSpec = {
   | {
       role: "worker";
       worktree: string;
+      readOnly?: boolean;
       workflow?: { skillRoots: readonly string[]; commands?: Workflow["commands"] };
     }
-  | { role: "first-mate"; worktree?: never; workflow?: never }
+  | { role: "first-mate"; worktree?: never; workflow?: never; readOnly?: never }
 );
 
 export interface SessionContext {
@@ -207,6 +208,7 @@ export class SessionManager {
           run.ended ||
           run.awaitingFreshPrompt ||
           run.spec.role !== "worker" ||
+          run.spec.readOnly ||
           !Number.isSafeInteger(offer.revision) ||
           offer.revision <= (run.revisions.get(offer.id) ?? 0)
         )
@@ -247,6 +249,11 @@ export class SessionManager {
 
   private async start(spec: SessionSpec, resume?: SessionResume) {
     const chosen = selection.parse(spec.selection);
+    if (
+      spec.readOnly &&
+      (spec.workflow || chosen.backend === "antigravity" || spec.role !== "worker")
+    )
+      throw new SessionError("Read-only tasks require an ordinary Pi or Claude worker.");
     const key = sessionKey.parse({
       taskId: spec.taskId,
       generation: spec.generation,

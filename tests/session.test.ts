@@ -71,6 +71,28 @@ function fixture(overrides: Partial<ModelOption> = {}) {
   return { manager, adapter, events, references, calls, contexts };
 }
 
+test("read-only refuses workflow and Antigravity on open and resume, and never offers", async () => {
+  const { manager, calls, contexts, events } = fixture();
+  const worker = { ...spec, readOnly: true };
+  const workflow = { ...worker, workflow: { skillRoots: ["/ignored"] } };
+  const agy = { ...worker, selection: { ...chosen, backend: "antigravity" } } as const;
+  await assert.rejects(manager.open(workflow), /Read-only/);
+  await assert.rejects(
+    manager.resume(workflow, { backend: "pi", sessionFile: "history" }),
+    /Read-only/,
+  );
+  await assert.rejects(manager.open(agy), /Read-only/);
+  await assert.rejects(
+    manager.resume(agy, { backend: "antigravity", sessionId: "history" }),
+    /Read-only/,
+  );
+  assert.deepEqual(calls, []);
+  const key = await manager.open(worker);
+  assert.equal(await contexts[0].request(permission), undefined);
+  assert.ok(!events.some((e) => e.data.type === "offer"));
+  await manager.close(key);
+});
+
 test("a turn may finish without finishing the task; only advertised interventions run", async () => {
   const { manager, events, contexts, calls } = fixture();
   const opening = manager.open(spec);

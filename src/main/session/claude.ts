@@ -29,6 +29,8 @@ import {
   type SessionSpec,
 } from "./manager";
 
+import { checkGlob, grepGlob, worktreeScope } from "./worktree-scope";
+
 const signIn = "Sign in to Claude Code with /login, then refresh connections.";
 const failed =
   "Could not reach Claude Code. Check the installed client, account and selected model.";
@@ -36,10 +38,9 @@ const missing = "Claude history is missing or does not match this worktree. Insp
 const workflowUnavailable =
   "Check the selected workflow skills and Claude helper support, or start an ordinary task.";
 const denied = { behavior: "deny", message: "Permission not granted." } as const;
+const readTools = ["Read", "Glob", "Grep"];
 const tools = [
-  "Read",
-  "Glob",
-  "Grep",
+  ...readTools,
   "Write",
   "Edit",
   "Bash",
@@ -55,6 +56,67 @@ const question = z.object({
     .max(4),
   multiSelect: z.boolean().optional(),
 });
+
+const readInput = z.strictObject({
+  file_path: z.string(),
+  offset: z.int().optional(),
+  limit: z.int().optional(),
+  pages: z
+    .string()
+    .regex(/^[0-9-]+$/)
+    .optional(),
+  allow_large: z.boolean().optional(),
+});
+const globInput = z.strictObject({ path: z.string().optional(), pattern: z.string().min(1) });
+const grepInput = globInput.extend({
+  glob: z.string().optional(),
+  output_mode: z.enum(["content", "files_with_matches", "count"]).optional(),
+  "-A": z.int().optional(),
+  "-B": z.int().optional(),
+  "-C": z.int().optional(),
+  context: z.int().optional(),
+  "-n": z.boolean().optional(),
+  "-i": z.boolean().optional(),
+  "-o": z.boolean().optional(),
+  type: z
+    .string()
+    .regex(/^[\w-]+$/)
+    .optional(),
+  head_limit: z.int().optional(),
+  offset: z.int().optional(),
+  multiline: z.boolean().optional(),
+});
+
+async function readPermissions(worktree: string, context: SessionContext): Promise<CanUseTool> {
+  const scope = await worktreeScope(worktree);
+  return async (tool, input, { signal }) => {
+    if (context.signal.aborted || signal.aborted) return denied;
+    try {
+      let updatedInput: Record<string, unknown>;
+      if (tool === "Read") {
+        const args = readInput.parse(input);
+        const file = await scope.path(args.file_path);
+        if (!file.stat.isFile()) return denied;
+        updatedInput = { ...args, file_path: file.path };
+      } else if (tool === "Glob") {
+        const args = globInput.parse(input);
+        checkGlob(args.pattern);
+        const dir = await scope.search(args.path ?? scope.root, signal);
+        if (!dir.stat.isDirectory()) return denied;
+        updatedInput = { ...args, path: dir.path };
+      } else if (tool === "Grep") {
+        const args = grepInput.parse(input);
+        const glob = grepGlob(args.glob);
+        const target = await scope.search(args.path ?? scope.root, signal);
+        updatedInput = { ...args, path: target.path, glob };
+      } else return denied;
+      if (!context.signal.aborted && !signal.aborted) return { behavior: "allow", updatedInput };
+    } catch {
+      // Never pass paths or native errors back to the model.
+    }
+    return denied;
+  };
+}
 
 function permissions(context: SessionContext): CanUseTool {
   return async (tool, input, { toolUseID, signal }) => {
@@ -550,8 +612,17 @@ export class ClaudeAdapter implements SessionAdapter {
         throw new SessionError(missing);
     }
     const id = resume?.sessionId ?? randomUUID();
-    const options: Options =
-      spec.role === "worker"
+    const options: Options = spec.readOnly
+      ? {
+          cwd: spec.worktree,
+          persistSession: true,
+          verbatimPrompts: true,
+          tools: readTools,
+          permissionMode: "default",
+          canUseTool: await readPermissions(spec.worktree, context),
+          settings: { permissions: { ask: readTools } },
+        }
+      : spec.role === "worker"
         ? {
             cwd: spec.worktree,
             persistSession: true,

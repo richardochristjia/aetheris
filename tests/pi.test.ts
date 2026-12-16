@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -143,6 +153,79 @@ test("Pi routes only configured chat models to the selected profile and gates re
   );
   assert.equal(events.at(-1)?.data.type, "turn-end");
   assert.equal(refs.length, 1);
+  await manager.close(key);
+});
+
+test("Pi question tools are scoped on real calls, including after resume", {
+  timeout: 15000,
+}, async (t) => {
+  const { manager, spec, client, events, refs, root } = await fixture(t);
+  const worker = { ...spec, readOnly: true };
+  const outside = join(root, "outside");
+  await writeFile(outside, "OUTSIDE_FIXTURE");
+  await writeFile(join(spec.worktree, ".git"), "gitdir: OUTSIDE_FIXTURE");
+  await mkdir(join(spec.worktree, "src"));
+  await writeFile(join(spec.worktree, "src", "code.ts"), "INSIDE_FIXTURE");
+  let key = await manager.open(worker);
+  const run = async (calls: ReturnType<typeof fauxToolCall>[]) => {
+    let tools: string[] = [];
+    let results: string[] = [];
+    client.setResponses([
+      (ctx) => {
+        tools = ctx.messages
+          .flatMap((m) =>
+            m.role === "system" ? (m.toolsAdded?.map((tool) => tool.name) ?? []) : [],
+          )
+          .sort();
+        return assistant(calls, { stopReason: "toolUse" });
+      },
+      (ctx) => {
+        results = ctx.messages
+          .slice(-calls.length)
+          .map((message) => JSON.stringify(message.content));
+        return assistant("done");
+      },
+    ]);
+    await manager.prompt(key, "explain");
+    assert.deepEqual(tools, ["find", "grep", "ls", "read"]);
+    assert.doesNotMatch(results.join(""), /OUTSIDE_FIXTURE/);
+    return results;
+  };
+  const results = await run([
+    fauxToolCall("read", { path: "@src/code.ts" }),
+    fauxToolCall("find", { pattern: "*.ts" }),
+    fauxToolCall("ls", {}),
+    fauxToolCall("grep", { pattern: "FIXTURE" }),
+  ]);
+  assert.match(results[0], /INSIDE_FIXTURE/);
+  assert.match(results[1], /src\/code.ts/);
+  assert.match(results[2], /src\//);
+  assert.match(results[3], /INSIDE_FIXTURE/);
+  await manager.close(key);
+  await symlink(outside, join(spec.worktree, "src", "escape"));
+  await symlink(root, join(spec.worktree, "other"));
+  key = await manager.resume({ ...worker, generation: 2 }, refs[0]);
+  const failures = await run([
+    ...[
+      outside,
+      `@${outside}`,
+      "../outside",
+      "@../outside",
+      "~/aetheris-missing-fixture",
+      "src/escape",
+      "other/outside",
+      ".git",
+      ".git/config",
+    ].map((path) => fauxToolCall("read", { path })),
+    fauxToolCall("ls", { path: "@.." }),
+    fauxToolCall("find", { path: "other", pattern: "*" }),
+    fauxToolCall("find", { pattern: "../*" }),
+    fauxToolCall("grep", { path: "@..", pattern: "FIXTURE" }),
+    fauxToolCall("grep", { pattern: "FIXTURE", glob: "../outside" }),
+    fauxToolCall("grep", { pattern: "FIXTURE" }),
+  ]);
+  for (const result of failures) assert.match(result, /Read failed/);
+  assert.ok(!events.some((event) => event.data.type === "offer"));
   await manager.close(key);
 });
 
