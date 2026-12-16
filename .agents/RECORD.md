@@ -68,3 +68,5 @@ Entries are added or amended **only with human approval**.
 - (design) Form fields share one glass-well style, and every dropdown uses the customizable select's glass menu.
 - (tasks) Aetheris flags two editing tasks in the same repository that change the same file while at least one of them is running.
 - (delivery) Claude and Pi editing workers are told to merge the branch they target and rerun tests before they push or open a pull request.
+- (home) Agent questions and plans show on Home's cards, not on Lavish pages.
+- (sessions) Claude and Pi editing workers are told to ask questions and present plans through Aetheris, keeping Lavish for visual mocks.
