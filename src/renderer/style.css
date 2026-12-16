@@ -1343,10 +1343,16 @@ main.hm-home {
 .hm-turns {
   max-height: min(240px, 24vh);
   overflow: auto;
+  padding: 0 4px;
+  /* Keep the scroll origin at the bottom as the viewport changes. */
+  display: flex;
+  flex-direction: column-reverse;
+}
+.hm-transcript {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 0 4px;
 }
 .hm-turn {
   display: flex;
