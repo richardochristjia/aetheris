@@ -297,7 +297,15 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Invalid session control/,
   );
+  // Stop task sits above the message row and the confirm buttons replace it in the same row.
+  const stop = await button("Stop task").boundingBox();
+  const messageRow = await page.getByLabel("Message the worker").boundingBox();
+  assert.ok(stop && messageRow && stop.y + stop.height <= messageRow.y, "Stop task row");
   await button("Stop task").click();
+  const keep = await button("Keep running").boundingBox();
+  const confirm = await button("Confirm stop").boundingBox();
+  assert.ok(keep && confirm, "confirm buttons render");
+  assert.ok(Math.abs(confirm.x + confirm.width - (stop.x + stop.width)) <= 1, "same row end");
   await button("Keep running").click();
   await button("Stop task").click();
   await button("Confirm stop").click();
@@ -1361,6 +1369,31 @@ test("desktop: an arrival comes to the front of a record", async (t) => {
   await app.close();
 });
 
+test("desktop: an arrival waits behind a record while a field in it has focus", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
+  await page.getByRole("article").filter({ hasText: "Question 1 of 2" }).waitFor();
+  await showRecord(page);
+  const record = recordOf(page);
+  await record.waitFor();
+  await record.getByRole("button", { name: "First Mate", exact: true }).click();
+  const field = record.getByLabel("Ask about this task");
+  await field.focus();
+  await answerFirstQuestion(page);
+  // The answered card leaves and Question 2 arrives behind the record, so the pager stays at 2.
+  await page.waitForFunction(async () =>
+    JSON.stringify(await window.aetheris.listTasks()).includes("Question 2 of 2"),
+  );
+  await page.waitForTimeout(500);
+  assert.equal(await record.isVisible(), true);
+  assert.ok(await field.evaluate((el) => el === document.activeElement));
+  await button("Next card").click();
+  await page.getByRole("article").filter({ hasText: "Question 2 of 2" }).waitFor();
+  await app.close();
+});
+
 test("desktop: the card stack resizes from its corner, remembers the size and resets", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -1706,6 +1739,16 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   );
   assert.ok(total >= 2);
   assert.equal(await page.locator(".hm-peek").count(), Math.min(2, total - 1));
+  // No peek edge shows in Expanded display or in List view.
+  await button("Expand cards").click();
+  assert.equal(await page.locator(".hm-peek:visible").count(), 0);
+  await button("Restore cards").click();
+  assert.equal(await page.locator(".hm-peek:visible").count(), Math.min(2, total - 1));
+  await page.getByRole("tab", { name: "List" }).click();
+  await page.getByRole("tab", { name: "List", selected: true }).waitFor();
+  assert.equal(await page.locator(".hm-peek:visible").count(), 0);
+  await page.getByRole("tab", { name: "Stack" }).click();
+  await record.waitFor();
   for (const name of ["Workflow", "Graph", "Session", "First Mate"]) {
     await record.getByRole("button", { name, exact: true }).click();
     assert.equal(
