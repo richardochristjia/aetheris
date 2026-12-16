@@ -227,6 +227,10 @@ form fieldset p {
   background: var(--canvas);
   border-radius: 9px;
 }
+.decision,
+.controls {
+  display: block;
+}
 .decision + .decision,
 .controls {
   margin-top: 18px;

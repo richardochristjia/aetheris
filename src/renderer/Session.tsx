@@ -104,7 +104,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
   const { id, revision } = offer;
   const respond = (answer: Answer) => send(() => window.aetheris.respond({ session, answer }));
   return (
-    <div className="decision">
+    <fieldset className="decision" disabled={busy}>
       {offer.kind === "permission" ? (
         <>
           <h3>Allow {offer.tool}?</h3>
@@ -193,7 +193,7 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
         </form>
       )}
       {error}
-    </div>
+    </fieldset>
   );
 }
 
@@ -216,7 +216,7 @@ function Controls({
     }
   }
   return (
-    <div className="controls">
+    <fieldset className="controls" disabled={busy}>
       {interventions.length > 0 && (
         <>
           <label>
@@ -278,6 +278,6 @@ function Controls({
         </button>
       )}
       {error}
-    </div>
+    </fieldset>
   );
 }
