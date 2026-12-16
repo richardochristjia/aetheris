@@ -14,7 +14,8 @@ async function git(cwd: string, ...args: string[]) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
   );
-  const { stdout } = await execute("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+  const overrides = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+  const { stdout } = await execute("git", [...overrides, ...args], {
     cwd,
     env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
     timeout: 120000,
