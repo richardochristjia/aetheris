@@ -1,3 +1,4 @@
+import { FormIcon } from "./FormIcon";
 import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 import type { Briefing, BriefingModel, TaskSummary } from "../shared/contracts";
 import { errorText } from "./task-labels";
@@ -52,10 +53,17 @@ export function FirstMate({ task }: { task: TaskSummary }) {
 
   if (!models) return <p role="status">Checking Pi and Claude connections…</p>;
   return (
-    <section aria-label="First Mate">
+    <section className="fx" aria-label="First Mate">
       {model ? (
         <form onSubmit={ask}>
           <fieldset>
+            <div className="section-heading">
+              <h3>First Mate</h3>
+              <button type="button" className="quiet" onClick={refresh} disabled={pending}>
+                <FormIcon name="refresh" />
+                Refresh connections
+              </button>
+            </div>
             <label>
               Account and model
               <select
@@ -95,9 +103,6 @@ export function FirstMate({ task }: { task: TaskSummary }) {
               your question. Usage may incur charges. First Mate can’t run tools or approve work.
             </p>
             <div className="actions">
-              <button type="button" onClick={refresh} disabled={pending}>
-                Refresh connections
-              </button>
               <button type="submit" className="primary" disabled={pending || !question.trim()}>
                 Ask First Mate
               </button>

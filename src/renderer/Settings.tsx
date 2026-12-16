@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BriefingModel, Repository } from "../shared/contracts";
+import { FormIcon } from "./FormIcon";
+import { Avatar } from "./home/Avatar";
 import type { LabelMode } from "./home/model";
 import {
   movePanel,
@@ -53,50 +55,75 @@ export function Settings({
   }, [onBack]);
 
   return (
-    <section className="st" aria-label="Settings">
-      <header className="st-top">
-        <button ref={back} type="button" className="st-btn st-back" onClick={onBack}>
-          ‹ Back <span className="st-esc">esc</span>
-        </button>
-        <h1 className="st-title">Settings</h1>
-        <span />
-      </header>
-      <div className="st-body">
-        <nav className="st-nav" aria-label="Settings sections">
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className="st-btn st-nav-item"
-              aria-current={s.id === section ? "page" : undefined}
-              onClick={() => onSection(s.id)}
-            >
-              {s.label}
-            </button>
-          ))}
-        </nav>
-        <div className="st-main">
-          {section === "appearance" && (
-            <>
-              <h2>Appearance</h2>
-              <p>What each crewmate shows under its avatar on Home.</p>
-              <fieldset aria-label="Crew labels" className="st-seg">
-                {LABEL_CHOICES.map((choice) => (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    className="st-btn st-seg-item"
-                    aria-pressed={labels === choice.id}
-                    onClick={() => onLabels(choice.id)}
-                  >
-                    {choice.label}
-                  </button>
-                ))}
-              </fieldset>
-            </>
-          )}
-          {section === "panels" && <PanelsSection panels={panels} onPanels={onPanels} />}
-          {section === "repositories" && <RepositoriesSection />}
+    <section className="st fx" aria-label="Settings">
+      <div className="st-sheet">
+        <header className="st-top">
+          <button ref={back} type="button" className="st-btn st-back" onClick={onBack}>
+            ‹ Back <span className="st-esc">esc</span>
+          </button>
+          <h1 className="st-title">Settings</h1>
+          <span />
+        </header>
+        <div className="st-body">
+          <nav className="st-nav" aria-label="Settings sections">
+            {SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="st-btn st-nav-item"
+                aria-current={s.id === section ? "page" : undefined}
+                onClick={() => onSection(s.id)}
+              >
+                <FormIcon name={s.id} />
+                {s.label}
+              </button>
+            ))}
+          </nav>
+          <div className="st-main" key={section}>
+            {section === "appearance" && (
+              <>
+                <h2>Appearance</h2>
+                <p>Choose what appears beneath each crewmate on Home.</p>
+                <div className="st-preview" aria-hidden="true">
+                  <svg aria-hidden="true" viewBox="0 0 550 200" preserveAspectRatio="none">
+                    <ellipse cx="275" cy="100" rx="205" ry="70" />
+                    <ellipse cx="275" cy="100" rx="140" ry="50" transform="rotate(-24 275 100)" />
+                  </svg>
+                  <span className="st-core">Xe</span>
+                  {(
+                    [
+                      ["ar", "Sonnet 4.5", "PAY-3"],
+                      ["he", "Opus 4.5", "AET-6"],
+                      ["kr", "Gemini 3 Pro", "XEN-2"],
+                    ] as const
+                  ).map(([agent, model, key]) => (
+                    <span key={agent} className="st-sample">
+                      <Avatar agent={agent} size={32} />
+                      {labels === "model" ? model : labels === "key" ? key : null}
+                    </span>
+                  ))}
+                </div>
+                <div className="section-heading">
+                  <h3>Crew labels</h3>
+                  <fieldset aria-label="Crew labels" className="st-seg">
+                    {LABEL_CHOICES.map((choice) => (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        className="st-btn st-seg-item"
+                        aria-pressed={labels === choice.id}
+                        onClick={() => onLabels(choice.id)}
+                      >
+                        {choice.label}
+                      </button>
+                    ))}
+                  </fieldset>
+                </div>
+              </>
+            )}
+            {section === "panels" && <PanelsSection panels={panels} onPanels={onPanels} />}
+            {section === "repositories" && <RepositoriesSection />}
+          </div>
         </div>
       </div>
     </section>
@@ -251,16 +278,35 @@ function RepositoriesSection() {
   const chosen = pickModel(models, stored);
   return (
     <>
-      <h2>Repositories</h2>
+      <div className="section-heading">
+        <h2>Repositories</h2>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => run(() => window.aetheris.registerRepository())}
+        >
+          <FormIcon name="plus" />
+          Register…
+        </button>
+      </div>
       <p>Folders Xenon and new tasks can use. Each task key starts with the folder's prefix.</p>
       {error && <p role="alert">{error}</p>}
+      {repositories.length === 0 ? (
+        <p>Register a repository to get started.</p>
+      ) : (
+        <h3 className="st-sub">Repository / Prefix</h3>
+      )}
       <ul className="st-list">
         {repositories.map((r) => {
           const draft = drafts[r.id] ?? r.prefix;
           return (
             <li key={r.id} className="st-row">
+              <FormIcon name="repositories" />
               <span className="st-grow">
-                {r.name} <span className="st-dim">{r.tasks} tasks</span>
+                {r.name}{" "}
+                <span className="st-dim">
+                  {r.tasks} {r.tasks === 1 ? "task" : "tasks"}
+                </span>
               </span>
               <input
                 aria-label={`Prefix for ${r.name}`}
@@ -285,7 +331,7 @@ function RepositoriesSection() {
               </button>
               <button
                 type="button"
-                className="st-btn st-mini"
+                className="st-btn st-mini danger"
                 aria-label={`Remove ${r.name}`}
                 disabled={r.tasks > 0}
                 title={r.tasks > 0 ? "Repositories with tasks cannot be removed" : undefined}
@@ -297,32 +343,30 @@ function RepositoriesSection() {
           );
         })}
       </ul>
-      <button
-        type="button"
-        className="st-btn st-mini"
-        onClick={() => run(() => window.aetheris.registerRepository())}
-      >
-        Register…
-      </button>
-      <h3 className="st-sub">First Mate model</h3>
-      <select
-        aria-label="First Mate model"
-        value={chosen ? modelKey(chosen) : ""}
-        disabled={models.length === 0}
-        onChange={(event) => {
-          setStored(event.target.value);
-          window.aetheris
-            .setSetting({ key: "firstMateModel", value: event.target.value })
-            .catch(() => {});
-        }}
-      >
-        {models.length === 0 && <option value="">No model signed in</option>}
-        {models.map((m) => (
-          <option key={modelKey(m)} value={modelKey(m)}>
-            {m.label}
-          </option>
-        ))}
-      </select>
+      {repositories.some((r) => r.tasks > 0) && (
+        <p>Only repositories without tasks can be removed.</p>
+      )}
+      <div className="section-heading st-model">
+        <h3>First Mate model</h3>
+        <select
+          aria-label="First Mate model"
+          value={chosen ? modelKey(chosen) : ""}
+          disabled={models.length === 0}
+          onChange={(event) => {
+            setStored(event.target.value);
+            window.aetheris
+              .setSetting({ key: "firstMateModel", value: event.target.value })
+              .catch(() => {});
+          }}
+        >
+          {models.length === 0 && <option value="">No model signed in</option>}
+          {models.map((m) => (
+            <option key={modelKey(m)} value={modelKey(m)}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </div>
     </>
   );
 }
