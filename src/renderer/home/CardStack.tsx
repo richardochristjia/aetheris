@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 import { ageLabel, FOCUS_DIM, type StackItem, type Turn } from "./model";
+import { type StackDisplay, useStackMotion } from "./useStackMotion";
 
 export type CardView = "stack" | "list" | "conversation";
 const VIEWS: { id: CardView; label: string }[] = [
@@ -13,7 +14,7 @@ export function CardStack({
   cards,
   current,
   view,
-  closed,
+  display,
   turns,
   seen,
   now,
@@ -22,7 +23,7 @@ export function CardStack({
   dimmed,
   onCurrent,
   onView,
-  onClose,
+  onDisplay,
   onAside,
   onAsideAll,
   onRestore,
@@ -31,7 +32,7 @@ export function CardStack({
   cards: readonly StackItem[];
   current?: string;
   view: CardView;
-  closed: boolean;
+  display: StackDisplay;
   turns: readonly Turn[];
   seen: ReadonlyMap<string, number>;
   now: number;
@@ -40,7 +41,7 @@ export function CardStack({
   dimmed?: ReadonlySet<string>;
   onCurrent: (id: string) => void;
   onView: (view: CardView) => void;
-  onClose: (id: string) => void;
+  onDisplay: (id: string, mode: StackDisplay) => void;
   onAside: (id: string) => void;
   onAsideAll: () => void;
   onRestore: () => void;
@@ -51,24 +52,33 @@ export function CardStack({
   );
   const card = cards[index];
   const entry = card.kind === "draft" || card.kind === "record";
-  const stack = useRef<HTMLElement>(null);
+  const expanded = display === "expanded";
+  const closed = display === "closed";
+  const { stack, capture } = useStackMotion(display);
   const body = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const busy = () => body.current?.querySelector('fieldset:disabled, [aria-busy="true"]');
+
+  function toggleSize() {
+    capture();
+    onDisplay(card.id, expanded ? "compact" : "expanded");
+  }
 
   function close() {
     if (busy()) return;
     const active = document.activeElement;
     lastFocus.current =
       active instanceof HTMLElement && stack.current?.contains(active) ? active : null;
-    onClose(card.id);
+    if (expanded) capture();
+    onDisplay(card.id, "closed");
   }
 
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat)
       return;
     if (stack.current?.closest("[inert]") || document.querySelector("select:open")) return;
-    close();
+    if (expanded) toggleSize();
+    else close();
   });
   useEffect(() => {
     window.addEventListener("keydown", onEscape);
@@ -149,6 +159,15 @@ export function CardStack({
               –
             </button>
           )}
+          <button
+            type="button"
+            className="hm-iconbtn"
+            aria-label={expanded ? "Restore cards" : "Expand cards"}
+            title={expanded ? "Restore cards" : "Expand cards"}
+            onClick={toggleSize}
+          >
+            {expanded ? "⤡" : "⤢"}
+          </button>
           <button
             type="button"
             className="hm-iconbtn"

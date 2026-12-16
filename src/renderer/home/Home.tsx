@@ -43,6 +43,7 @@ import { type PanelId, type PanelsSetting, parseFocus, railPanels } from "./pane
 import { ProposalCard } from "./ProposalCard";
 import { TasksPanel } from "./TasksPanel";
 import { TopBar } from "./TopBar";
+import type { StackDisplay } from "./useStackMotion";
 
 // How long "Sent · X is working" may stay once an answer went through.
 const SENT_MS = 2000;
@@ -87,7 +88,9 @@ export function Home({
   // New-task drafts and task records, in front of the cards.
   const [entries, setEntries] = useState<StackEntry[]>([]);
   const [view, setView] = useState<CardView>("stack");
-  const [closed, setClosed] = useState(false);
+  const [display, setDisplay] = useState<StackDisplay>("compact");
+  const closed = display === "closed";
+  const expanded = display === "expanded";
   const reopen = useRef<HTMLButtonElement>(null);
   const [thread, setThread] = useState<Readonly<Record<string, ThreadEntry[]>>>({});
   // When each card id first appeared, the first content stamp it carried, and the stamps already
@@ -164,6 +167,7 @@ export function Home({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (expanded || document.querySelector(".under-settings")) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() === "o" && firstRun) {
         event.preventDefault();
@@ -178,7 +182,7 @@ export function Home({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleRails, firstRun, register]);
+  }, [toggleRails, firstRun, register, expanded]);
 
   const addProposal = useCallback(
     async (found: Omit<Proposal, "id" | "question">, question: string) => {
@@ -264,7 +268,7 @@ export function Home({
   const shown = hasItems && !closed;
   useEffect(() => {
     if (!hasItems) {
-      setClosed(false);
+      setDisplay("compact");
       setView("stack");
       setCurrent(undefined);
     } else if (closed) reopen.current?.focus();
@@ -272,13 +276,13 @@ export function Home({
   function open(taskId: string) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;
-    setClosed(false);
+    if (closed) setDisplay("compact");
     setEntries(openRecord(entries, task));
     setCurrent(`record:${taskId}`);
     setView("stack");
   }
   function newTask(draft?: NewTaskDraft) {
-    setClosed(false);
+    if (closed) setDisplay("compact");
     const next = openDraft(entries, draft);
     setEntries(next);
     setCurrent(next[0].id);
@@ -369,7 +373,7 @@ export function Home({
     const mine = all.filter((card) => card.kind !== "proposal" && card.task.id === taskId);
     if (mine.length === 0) return open(taskId);
     setAside((ids) => new Set([...ids].filter((id) => !mine.some((card) => card.id === id))));
-    setClosed(false);
+    setDisplay("compact");
     setCurrent(mine[0].id);
     setView("stack");
   }
@@ -431,21 +435,23 @@ export function Home({
     <main className="hm-home">
       <Backdrop />
       <h1 className="hm-sr">Home</h1>
-      <TopBar
-        firstRun={firstRun}
-        counts={countTasks(live ?? [])}
-        repositories={repositories}
-        perRepository={perRepository}
-        focus={focusRepo?.id ?? null}
-        elsewhere={elsewhere}
-        onFocus={changeFocus}
-        onSettings={() => onSettings()}
-        onNewTask={live && !firstRun ? () => newTask() : undefined}
-        onFocusChat={() => chatInput.current?.focus()}
-      />
+      <div className="hm-background" inert={expanded}>
+        <TopBar
+          firstRun={firstRun}
+          counts={countTasks(live ?? [])}
+          repositories={repositories}
+          perRepository={perRepository}
+          focus={focusRepo?.id ?? null}
+          elsewhere={elsewhere}
+          onFocus={changeFocus}
+          onSettings={() => onSettings()}
+          onNewTask={live && !firstRun ? () => newTask() : undefined}
+          onFocusChat={() => chatInput.current?.focus()}
+        />
+      </div>
       <div className="hm-body">
         {showRails && left.length > 0 && (
-          <aside className="hm-rail hm-rail-left" aria-label="Left rail">
+          <aside inert={expanded} className="hm-rail hm-rail-left" aria-label="Left rail">
             {left.map((id) => nodes[id])}
           </aside>
         )}
@@ -499,7 +505,7 @@ export function Home({
                     type="button"
                     className="hm-cbtn"
                     ref={reopen}
-                    onClick={() => setClosed(false)}
+                    onClick={() => setDisplay("compact")}
                   >
                     Reopen cards · {items.length}
                   </button>
@@ -510,7 +516,7 @@ export function Home({
                     className="hm-list-foot hm-restore"
                     aria-label="Bring back cards put aside"
                     onClick={() => {
-                      setClosed(false);
+                      setDisplay("compact");
                       setAside(new Set());
                     }}
                   >
@@ -520,12 +526,12 @@ export function Home({
               </div>
             )}
             {hasItems && (
-              <div className="hm-card-slot" inert={closed}>
+              <div className="hm-card-slot" data-display={display} inert={closed}>
                 <CardStack
-                  closed={closed}
-                  onClose={(id) => {
+                  display={display}
+                  onDisplay={(id, mode) => {
                     setCurrent(id);
-                    setClosed(true);
+                    setDisplay(mode);
                   }}
                   cards={items}
                   current={current}
@@ -546,24 +552,26 @@ export function Home({
             )}
           </div>
           {live && (
-            <ChatBar
-              tasks={live}
-              repositories={repositories}
-              repositoryId={focusRepo?.id}
-              turns={turns}
-              onTurns={setTurns}
-              inputRef={chatInput}
-              onThinking={setThinking}
-              onUnavailable={setUnavailable}
-              onProposal={addProposal}
-              onChooseModel={() => onSettings("repositories")}
-              rev={rev}
-              firstRun={firstRun}
-            />
+            <div className="hm-background" inert={expanded}>
+              <ChatBar
+                tasks={live}
+                repositories={repositories}
+                repositoryId={focusRepo?.id}
+                turns={turns}
+                onTurns={setTurns}
+                inputRef={chatInput}
+                onThinking={setThinking}
+                onUnavailable={setUnavailable}
+                onProposal={addProposal}
+                onChooseModel={() => onSettings("repositories")}
+                rev={rev}
+                firstRun={firstRun}
+              />
+            </div>
           )}
         </div>
         {showRails && right.length > 0 && (
-          <aside className="hm-rail hm-rail-right" aria-label="Right rail">
+          <aside inert={expanded} className="hm-rail hm-rail-right" aria-label="Right rail">
             {right.map((id) => nodes[id])}
             {repositories.length > 0 && (
               <button

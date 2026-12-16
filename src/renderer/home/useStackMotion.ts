@@ -1,0 +1,80 @@
+import { useLayoutEffect, useRef } from "react";
+
+function frame({ x, y, width, height }: DOMRect): Keyframe {
+  return {
+    position: "fixed",
+    overflow: "clip",
+    maxWidth: "none",
+    left: `${x}px`,
+    top: `${y}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+  };
+}
+
+// Anchor the first visible block, not a percentage of a differently wrapped document.
+function bookmark(element: HTMLElement) {
+  const top = element.getBoundingClientRect().top;
+  const block = Array.from(element.querySelectorAll(".answer-markdown > *")).find(
+    (child) => child.getBoundingClientRect().bottom > top,
+  );
+  const offset = () =>
+    block ? block.getBoundingClientRect().top - element.getBoundingClientRect().top : 0;
+  const before = offset();
+  const { scrollTop, scrollLeft } = element;
+  return () => {
+    element.scrollLeft = scrollLeft;
+    element.scrollTop = block && scrollTop ? element.scrollTop + offset() - before : scrollTop;
+  };
+}
+
+export type StackDisplay = "closed" | "compact" | "expanded";
+
+export function useStackMotion(display: StackDisplay) {
+  const stack = useRef<HTMLElement>(null);
+  const start = useRef<DOMRect | null>(null);
+  const restore = useRef<(() => void)[]>([]);
+
+  function capture() {
+    const el = stack.current;
+    if (!el) return;
+    start.current = el.getBoundingClientRect();
+    const readers = el.querySelectorAll<HTMLElement>(
+      ".hm-card > .answer-markdown, .hm-thread, .message, .hm-stack-entry, .answer-table, .answer-markdown pre",
+    );
+    restore.current = Array.from(readers, bookmark);
+  }
+
+  useLayoutEffect(() => {
+    const el = stack.current;
+    const from = start.current;
+    start.current = null;
+    if (!el || !from) return;
+    const positions = restore.current;
+    restore.current = [];
+    const settle = () => {
+      for (const restore of positions) restore();
+    };
+    if (display === "closed" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      settle();
+      return;
+    }
+    const animation = el.animate([frame(from), frame(el.getBoundingClientRect())], {
+      duration: 240,
+      easing: "ease-out",
+    });
+    const finish = () => animation.finish();
+    window.addEventListener("resize", finish, { once: true });
+    animation.onfinish = () => {
+      window.removeEventListener("resize", finish);
+      settle();
+    };
+    return () => {
+      animation.onfinish = null;
+      animation.cancel();
+      window.removeEventListener("resize", finish);
+    };
+  }, [display]);
+
+  return { stack, capture };
+}

@@ -1503,11 +1503,37 @@ main.hm-home {
   pointer-events: auto;
   background: var(--raised);
 }
+.hm-background {
+  display: contents;
+}
+.hm-card-slot::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--void);
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hm-card-slot::before {
+    transition: opacity 240ms ease-out;
+  }
+}
+.hm-card-slot[data-display="expanded"]::before {
+  opacity: 1;
+}
+.hm-card-slot[data-display="expanded"] {
+  position: fixed;
+  padding: 0;
+  overflow: hidden;
+}
 .hm-card-slot[inert] {
   visibility: hidden;
 }
 .hm-card-slot {
   position: absolute;
+  z-index: 2;
   inset: 0;
   display: flex;
   justify-content: center;
@@ -1869,6 +1895,70 @@ main.hm-home {
   padding: 8px 10px;
   vertical-align: top;
   border: 1px solid var(--hairline-strong);
+}
+@container (width < 660px) {
+  .hm-card-slot:not([data-display="expanded"]) .hm-pair-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+[data-display="expanded"] .hm-stack {
+  max-width: none;
+  height: 100%;
+  gap: 0;
+  border-radius: 0;
+}
+[data-display="expanded"] .hm-stack-bar {
+  flex: none;
+  padding: 10px 20px;
+}
+[data-display="expanded"] :is(.hm-stack-card, .hm-convo, .hm-list > ul) {
+  flex: 1;
+  overflow: auto;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+[data-display="expanded"] .hm-pair {
+  height: 100%;
+}
+[data-display="expanded"] :is(.hm-card, .hm-thread) {
+  flex-grow: 1;
+  max-width: none;
+  max-height: none;
+  min-height: 100%;
+  border-radius: 0;
+}
+[data-display="expanded"] .hm-pair :is(.hm-card, .hm-thread) {
+  height: 100%;
+  overflow: auto;
+}
+[data-display="expanded"] .hm-card > .answer-markdown {
+  max-height: none;
+  min-height: 80px;
+  flex: 1;
+  align-content: start;
+}
+[data-display="expanded"]
+  :is(
+    .answer-markdown,
+    .hm-card-reply,
+    .hm-card-title,
+    .hm-card-head,
+    .hm-card-field,
+    .hm-card-actions,
+    .hm-card-ask,
+    .hm-card-crew,
+    .hm-card > .hm-chat,
+    .record,
+    .new-task
+  ) {
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+}
+[data-display="expanded"] .message:has(:where(.answer-markdown)) {
+  max-height: 60vh;
 }
 .hm-card-text {
   max-height: 180px;
