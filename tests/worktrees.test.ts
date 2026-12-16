@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   symlinkSync,
@@ -200,6 +204,41 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
     files: [{ path: "fresh.txt", added: 2, removed: 0 }],
     more: 0,
   });
+});
+
+test("the diff summary never follows untracked symlinks or reads special and oversized files", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { worktree, base } = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi",
+    brief: "Diff",
+  });
+  const fifo = join(profile, "pipe");
+  execFileSync("mkfifo", [fifo]);
+  symlinkSync(fifo, join(worktree, "pipe"));
+  writeFileSync(join(worktree, "large.txt"), "line\n".repeat(300_000));
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const summary = await Promise.race([
+      diffSummary(worktree, base),
+      new Promise<null>((done) => (timer = setTimeout(() => done(null), 2000))),
+    ]);
+    assert.deepEqual(summary, {
+      files: [
+        { path: "large.txt", added: 0, removed: 0 },
+        { path: "pipe", added: 0, removed: 0 },
+      ],
+      more: 0,
+    });
+  } finally {
+    clearTimeout(timer);
+    // Release a reader blocked on the FIFO so a failing run does not hang the test process.
+    try {
+      closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+    } catch {}
+  }
 });
 
 test("the diff summary ignores a core.fsmonitor hook from the repository config", async (t) => {

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { NewTask, TaskDiff } from "../shared/contracts";
@@ -51,7 +51,11 @@ export async function diffSummary(worktree: string, base: string): Promise<TaskD
   const shown = files.slice(0, 3);
   // Only the files shown are read, so a build output folder costs nothing.
   for (const path of fresh.slice(0, 3 - shown.length)) {
-    const text = await readFile(join(worktree, path), "utf8").catch(() => "\0");
+    // A worker controls these paths: never follow a symlink, open a device or read a huge file.
+    const file = join(worktree, path);
+    const stat = await lstat(file).catch(() => null);
+    const readable = stat?.isFile() && stat.size <= 1024 * 1024;
+    const text = readable ? await readFile(file, "utf8").catch(() => "\0") : "\0";
     shown.push({
       path,
       added: text.includes("\0") ? 0 : text.split("\n").length - +text.endsWith("\n"),
