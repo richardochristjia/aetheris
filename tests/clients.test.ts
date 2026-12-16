@@ -162,7 +162,11 @@ function mockClaude(profile = "/fixture") {
               if (reply?.behavior === "allow" && asking)
                 assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
               if (reply?.behavior === "allow" && many)
-                assert.deepEqual(reply.updatedInput?.answers, { "Keep?": "Two", "Which?": "Two", "Why?": "Two" });
+                assert.deepEqual(reply.updatedInput?.answers, {
+                  "Keep?": "Two",
+                  "Which?": "Two",
+                  "Why?": "Two",
+                });
               if (!many) decisions.push(reply?.behavior ?? "none");
               if (reply?.behavior === "deny") denials.push(reply.message);
               yield {
