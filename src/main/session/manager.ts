@@ -55,6 +55,11 @@ export interface SessionContext {
 // Appended to editing workers' system prompts so a delivery catches up with its target branch.
 export const WORKER_DELIVERY_RULE =
   "Before you push or open a pull request, fetch the branch it targets, merge it into your work, rerun the project's tests and resolve any conflicts. Merge; never rebase or force-push a branch that is already pushed. If a conflict is not yours to settle, stop and name the files.";
+// Appended to editing workers' system prompts so questions and plans land on Aetheris cards, not Lavish pages.
+export const WORKER_CARD_RULE =
+  "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user with AskUserQuestion and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";
+export const PI_WORKER_CARD_RULE =
+  "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user in chat, ending with a question mark, and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";
 
 export interface ModelSession {
   prompt(text: string): Promise<void>;
