@@ -703,7 +703,7 @@ async function askQuestion(page: Page, button: (name: string) => Locator) {
   return `${repository.prefix}-1`;
 }
 
-test("desktop: a question's chat line follows its task, Show the card finds the card, and Done closes it", async (t) => {
+test("desktop: a question's chat line follows its task, Show the card finds the card, and Finish task closes it", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -757,7 +757,8 @@ test("desktop: a question's chat line follows its task, Show the card finds the 
   await page.getByRole("button", { name: "Show the card" }).click();
   await page
     .getByRole("article", { name: `${key} check-in` })
-    .getByRole("button", { name: "Done" })
+    .locator(".hm-frame-head")
+    .getByRole("button", { name: "Finish task", exact: true })
     .click();
   await page.getByRole("article", { name: `${key} check-in` }).waitFor({ state: "detached" });
   const [task] = await page.evaluate(() => window.aetheris.listTasks());
@@ -798,7 +799,7 @@ test("desktop: after a relaunch the saved answer shows with Reply, and Reply res
   const { app, page, button } = await launchWorkflow(t, project, profile);
   const card = page.getByRole("article", { name: `${key} check-in` });
   await card.getByText("This fixture stores notes in notes.txt.").waitFor();
-  await card.getByRole("button", { name: "Done" }).waitFor();
+  await card.locator(".hm-frame-head").getByRole("button", { name: "Finish task" }).waitFor();
   await button(`Open ${key}`).click();
   const record = recordOf(page);
   await record
@@ -810,8 +811,9 @@ test("desktop: after a relaunch the saved answer shows with Reply, and Reply res
     .getByText("This fixture stores notes in notes.txt.")
     .waitFor();
   await record.getByRole("button", { name: "Show the card" }).click();
-  await card.getByLabel("Reply").fill("Continue please");
-  await card.getByRole("button", { name: "Send", exact: true }).click();
+  const savedReply = card.getByLabel("Reply");
+  await savedReply.fill("Continue please");
+  await savedReply.press("Enter");
   await page.waitForFunction(async () => {
     const [task] = await window.aetheris.listTasks();
     return task.generation === 2 && task.state !== "interrupted";
@@ -872,7 +874,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
     ),
   );
   const draft = reply(page);
-  await article.getByText("Reply", { exact: true }).waitFor();
+  assert.equal(await draft.getAttribute("placeholder"), "Write a follow-up…");
   await draft.fill("**Keep** this draft");
   const node = await draft.elementHandle();
   await reader.evaluate((el) => {
@@ -924,7 +926,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   assert.equal(await reader.isVisible(), false);
   assert.equal(await thread.isVisible(), true);
   assert.equal(await draft.inputValue(), "**Keep** this draft");
-  assert.equal(await article.getByRole("button", { name: "Done" }).isVisible(), true);
+  assert.equal(await article.getByRole("button", { name: "Finish task" }).isVisible(), true);
   const threadTop = await thread.evaluate((el) => {
     el.scrollTop = 70;
     return el.scrollTop;
@@ -1863,6 +1865,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
   const reader = article.locator(".hm-frame-body");
   const thread = article.getByRole("complementary", { name: /Thread with/ });
   const views = article.getByRole("group", { name: "Card and Chat views" });
+  const finish = article.locator(".hm-frame-head").getByRole("button", { name: "Finish task" });
   for (const [width, height] of [
     [900, 450],
     [1100, 760],
@@ -1872,6 +1875,11 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     await article.waitFor();
     const send = await reachable(article, "Send");
     const replyField = article.getByLabel(/^Reply to /);
+    assert.equal(await send.isDisabled(), true);
+    assert.equal(await article.locator(".hm-frame-foot button").count(), 1);
+    assert.equal(await send.locator('svg[aria-hidden="true"]').count(), 1);
+    assert.equal(await finish.locator('svg[aria-hidden="true"]').count(), 1);
+    assert.ok(await hitsInside(page, await centre(finish), ".hm-answer-heading button"));
     await replyField.fill("A draft that stays put");
     await replyField.press("Tab");
     assert.ok(await send.evaluate((el) => el.matches(":focus-visible")));
@@ -1898,7 +1906,8 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
       const threadBox = await thread.boundingBox();
       assert.ok(cardBox && threadBox && threadBox.x > cardBox.x + cardBox.width);
     }
-    await reachable(article, "Done");
+    assert.ok(await hitsInside(page, await centre(finish), ".hm-answer-heading button"));
+    await reachable(article, "Send");
     assert.equal(await replyField.inputValue(), "A draft that stays put");
     assert.equal(await thread.isVisible(), true);
     await chat.click();
@@ -1947,7 +1956,8 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
   );
   await page.emulateMedia({ forcedColors: "active" });
   assert.notEqual(await gutter(), "6px");
-  await reachable(article, "Done");
+  await reachable(article, "Send");
+  assert.ok(await hitsInside(page, await centre(finish), ".hm-answer-heading button"));
   await captureCardFooter(page, "answer-forced-colors");
 });
 
@@ -2396,17 +2406,19 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   ] as const) {
     await page.setViewportSize({ width, height });
     const body = answer.locator(".hm-frame-body");
-    const done = answer.getByRole("button", { name: "Done", exact: true });
-    const before = await done.boundingBox();
+    const finish = answer.getByRole("button", { name: "Finish task", exact: true });
+    const before = await finish.boundingBox();
     assert.ok(before);
-    assert.ok(await hitsInside(page, await centre(done), ".hm-frame-foot button"));
+    assert.ok(await hitsInside(page, await centre(finish), ".hm-answer-heading button"));
+    const send = answer.locator(".hm-frame-foot").getByRole("button", { name: "Send" });
+    assert.ok(await hitsInside(page, await centre(send), ".hm-frame-foot button"));
     const thumb = gallery.getByRole("button", { name: "Enlarge Secondary PNG" });
     if (width === 900) {
       await body.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
       });
       assert.ok(await body.evaluate((element) => element.scrollTop > 0));
-      assert.deepEqual(await done.boundingBox(), before);
+      assert.deepEqual(await finish.boundingBox(), before);
     }
     await capture(`answer-${width}x${height}`);
     const thumbBox = await thumb.locator("img").boundingBox();
@@ -2440,7 +2452,7 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   assert.ok(await expandedThumb.evaluate((el) => el === document.activeElement));
   await page.getByRole("button", { name: "Restore cards" }).click();
 
-  await answer.getByRole("button", { name: "Done", exact: true }).click();
+  await answer.getByRole("button", { name: "Finish task", exact: true }).click();
   await answer.waitFor({ state: "hidden" });
   const taskRow = () =>
     page.getByRole("region", { name: "Tasks" }).getByRole("button", { name: /Image-only notes/ });

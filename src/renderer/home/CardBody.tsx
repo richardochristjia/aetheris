@@ -51,6 +51,7 @@ export function CardBody({
   const replyRef = useRef<HTMLInputElement>(null);
   const name = CREW_NAMES[card.task.crew];
   const conversation = card.task.conversation;
+  const readOnlyAnswer = card.kind === "check-in" && card.task.readOnly;
   const typed = text.trim();
 
   async function run(request: () => Promise<void>, sentText?: string, notify = true) {
@@ -114,6 +115,21 @@ export function CardBody({
       className={primary ? "hm-cbtn hm-cbtn-primary" : "hm-cbtn"}
       disabled={busy || !typed}
     >
+      {readOnlyAnswer && (
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />
+        </svg>
+      )}
       Send
     </button>
   );
@@ -314,7 +330,6 @@ export function CardBody({
     }
     case "check-in": {
       const shown = card.saved ? card.task.answer : conversation?.text;
-      const { id: taskId, generation } = card.task;
       const images = card.saved
         ? card.task.answerHasAttachments
           ? card.task.attachments
@@ -322,30 +337,13 @@ export function CardBody({
         : conversation?.attachments;
       body = (
         <>
-          {!!images?.length && <AttachmentGallery taskId={taskId} images={images} />}
+          {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
           {card.task.readOnly && shown && <AnswerMarkdown text={shown} />}
         </>
       );
-      leading = card.task.readOnly && (
-        <button
-          type="button"
-          className="hm-cbtn"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () => window.aetheris.closeTask({ taskId, generation, outcome: "done" }),
-              undefined,
-              false,
-            )
-          }
-        >
-          Done
-        </button>
-      );
       next = (
         <form className="hm-card-reply" onSubmit={sendReply}>
-          {card.task.readOnly && <label htmlFor={replyId}>Reply</label>}
-          {field()}
+          {field(readOnlyAnswer ? "Write a follow-up…" : undefined)}
           {send()}
         </form>
       );
@@ -479,7 +477,45 @@ export function CardBody({
                 )}
               </span>
             </div>
-            <h2 className="hm-card-title">{card.title}</h2>
+            {readOnlyAnswer && !api.sent ? (
+              <div className="hm-answer-heading">
+                <h2 className="hm-card-title">{card.title}</h2>
+                <button
+                  type="button"
+                  className="hm-cbtn hm-finish-task"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () =>
+                        window.aetheris.closeTask({
+                          taskId: card.task.id,
+                          generation: card.task.generation,
+                          outcome: "done",
+                        }),
+                      undefined,
+                      false,
+                    )
+                  }
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m5 12 4 4L19 6" />
+                  </svg>
+                  Finish task
+                </button>
+              </div>
+            ) : (
+              <h2 className="hm-card-title">{card.title}</h2>
+            )}
             {chat && (
               <fieldset className="hm-chat-views" aria-label="Card and Chat views">
                 {(["Card", "Chat"] as const).map((view) => (
