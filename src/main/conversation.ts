@@ -4,7 +4,7 @@ import type { Answer, ImageAttachment, Offer, SessionEvent, SessionKey } from ".
 import type { EvidenceBaseline } from "./evidence";
 import { maskCredentialFields } from "./masking";
 import { LavishReview } from "./lavish";
-import { SessionError, type SessionSpec } from "./session/manager";
+import { SessionError, type SessionSpec, type WorkflowInvocation } from "./session/manager";
 
 const textLimit = 64000;
 const expired = "This request has expired or changed.";
@@ -172,7 +172,7 @@ export class Conversation {
   }
 
   // Consume before dispatch so a second click cannot send a second prompt.
-  take(answer: Answer): string | undefined {
+  take(answer: Answer): string | WorkflowInvocation | undefined {
     const chat = this.availableChat;
     if (!chat || chat.id !== answer.id) {
       const offer = this.native.get(answer.id);
@@ -181,11 +181,11 @@ export class Conversation {
       return;
     }
     if (answer.revision !== chat.revision) throw new SessionError(expired);
-    let text: string;
+    let text: string | WorkflowInvocation;
     if (chat.kind === "plan" && answer.kind === "plan" && this.approvePlan && !this.approved) {
       this.approved = answer.approve;
       text = answer.approve
-        ? `/${this.approvePlan}`
+        ? { kind: "approvePlan" }
         : "I do not approve this plan. Ask me what to revise.";
     } else if (answer.kind === "question") {
       if (answer.text.startsWith("/")) throw new SessionError("Reply in plain text.");

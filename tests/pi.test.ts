@@ -29,6 +29,7 @@ import {
   WORKER_DELIVERY_RULE,
 } from "../src/main/session/manager";
 import { PiAdapter } from "../src/main/session/pi";
+import { workflowResources } from "../src/main/skills";
 import type { Offer, SessionEvent } from "../src/shared/session";
 
 async function backend(model: string) {
@@ -61,11 +62,17 @@ async function fixture(t: TestContext) {
   await writeFile(join(dir, "AGENTS.md"), "GLOBAL_CONTEXT");
   const first = await backend("personal");
   const second = await backend("office");
-  const adapter = new PiAdapter(root, dir, async (path) => {
-    if (path === dir) return first.runtime;
-    if (path === extra) return second.runtime;
-    throw new Error("fixture-credential");
-  });
+  const skillDirectory = join(root, "skills");
+  const adapter = new PiAdapter(
+    root,
+    dir,
+    async (path) => {
+      if (path === dir) return first.runtime;
+      if (path === extra) return second.runtime;
+      throw new Error("fixture-credential");
+    },
+    skillDirectory,
+  );
   const events: SessionEvent[] = [];
   const refs: SessionResume[] = [];
   let offer: ((value: Offer) => void) | undefined;
@@ -94,6 +101,8 @@ async function fixture(t: TestContext) {
     events,
     refs,
     connection,
+    adapter,
+    skillDirectory,
     first: first.client,
     client: second.client,
     handle: (callback: (value: Offer) => void) => {
@@ -424,6 +433,75 @@ test("Pi gives the delivery and card rules to editing workers only", async (t) =
     await sent({ role: "first-mate", taskId: "mate", generation: 1, selection: spec.selection }),
     [false, false],
   );
+});
+
+async function installWorkflow(directory: string) {
+  for (const [skill, files] of Object.entries(workflowResources)) {
+    const root = join(directory, skill);
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, "SKILL.md"),
+      `---\nname: ${skill}\ndescription: Offline fixture\n---\n\nTRUSTED ${skill}`,
+    );
+    for (const file of files) {
+      const path = join(root, file);
+      await mkdir(join(path, ".."), { recursive: true });
+      await writeFile(path, "Fixture resource");
+    }
+  }
+}
+
+test("Pi expands only explicitly dispatched skills, not ordinary, steer or follow-up input", async (t) => {
+  const { adapter, spec, client, skillDirectory } = await fixture(t);
+  await assert.rejects(adapter.preflightWorkflow(), /forge skill/);
+  await installWorkflow(skillDirectory);
+  const workflow = await adapter.preflightWorkflow();
+  assert.deepEqual(workflow.commands, {
+    forge: "forge",
+    approvePlan: "approve-plan",
+    shipPlan: "ship-plan",
+  });
+  const session = await adapter.open(
+    { ...spec, workflow },
+    {
+      signal: new AbortController().signal,
+      emit() {},
+      reference() {},
+      withdraw() {},
+      async request() {
+        return undefined;
+      },
+    },
+  );
+  t.after(() => session.close());
+  const seen: string[] = [];
+  client.setResponses([
+    async ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      await session.intervene?.("steer", "/skill:approve-plan steer");
+      await session.intervene?.("follow-up", "/skill:ship-plan follow-up");
+      return assistant("steering");
+    },
+    assistant("follow-up"),
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return assistant("done");
+    },
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return assistant("plan");
+    },
+  ]);
+  await session.prompt("/skill:forge literal");
+  await session.invokeWorkflow?.({ kind: "forge", brief: "Confirmed brief" });
+  assert.match(seen[0], /\/skill:forge literal/);
+  assert.match(seen[1], /\/skill:approve-plan steer/);
+  assert.match(seen[1], /\/skill:ship-plan follow-up/);
+  assert.doesNotMatch(seen.slice(0, 2).join(""), /TRUSTED/);
+  assert.match(seen[2], /TRUSTED forge.*Confirmed brief/);
+  assert.doesNotMatch(seen[2], /TRUSTED approve-plan|TRUSTED ship-plan/);
+  await writeFile(join(skillDirectory, "forge", "SKILL.md"), "Missing frontmatter");
+  await assert.rejects(adapter.preflightWorkflow(), /installed Pi workflow skills/);
 });
 
 test("Pi attaches only through its app tool with a bounded text receipt", async (t) => {

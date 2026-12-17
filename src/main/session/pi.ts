@@ -1,19 +1,23 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   type AgentSession,
   createAgentSession,
   createExtensionRuntime,
   defineTool,
   getAgentDir,
+  loadSkills,
   ModelRuntime,
   type ResourceLoader,
+  type Skill,
   SessionManager as PiHistory,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { Connection, ModelOption } from "../../shared/session";
+import { resolveSkillRoots } from "../skills";
 import {
   ATTACH_IMAGE_DESCRIPTION,
   ATTACH_IMAGE_TOOL,
@@ -24,6 +28,7 @@ import {
   SessionError,
   type SessionResume,
   type SessionSpec,
+  type WorkflowInvocation,
   PI_WORKER_CARD_RULE,
   WORKER_ATTACHMENT_RULE,
   WORKER_DELIVERY_RULE,
@@ -34,6 +39,37 @@ const opaque = (value: string) => createHash("sha256").update(value).digest("hex
 const signIn = "Sign in with /login in Pi, then refresh connections.";
 const unavailable = "Pi history is missing or does not match this worktree. Inspect the task.";
 const tools = ["read", "bash", "edit", "write", "find", "grep", "ls"];
+const workflowCommands = { forge: "forge", approvePlan: "approve-plan", shipPlan: "ship-plan" };
+
+async function piWorkflowResources(directory: string) {
+  const skillRoots = await resolveSkillRoots(directory);
+  const skillPaths = skillRoots.map((root) => join(root, "SKILL.md"));
+  const { skills, diagnostics } = loadSkills({
+    cwd: "/",
+    agentDir: directory,
+    skillPaths,
+    includeDefaults: false,
+  });
+  if (
+    diagnostics.length ||
+    skills.length !== skillPaths.length ||
+    skillRoots.some(
+      (root) =>
+        !skills.some(
+          (skill) => skill.name === basename(root) && skill.filePath === join(root, "SKILL.md"),
+        ),
+    )
+  )
+    throw new SessionError("Check the installed Pi workflow skills and refresh connections.");
+  return {
+    skillRoots,
+    commands: workflowCommands,
+    skills: skills.map((skill) => ({
+      ...skill,
+      disableModelInvocation: true,
+    })),
+  };
+}
 
 async function loadRuntime(dir: string) {
   const authPath = join(dir, "auth.json");
@@ -87,7 +123,11 @@ async function history(profile: string, spec: SessionSpec, resume?: SessionResum
 
 // An explicit resource set avoids implicit extensions, personal prompts, parent
 // project files and executable packages. First Mate receives no project context.
-async function resources(spec: SessionSpec, canAttach: boolean): Promise<ResourceLoader> {
+async function resources(
+  spec: SessionSpec,
+  canAttach: boolean,
+  skills: Skill[] = [],
+): Promise<ResourceLoader> {
   const agentsFiles: { path: string; content: string }[] = [];
   if (spec.role === "worker" && !spec.readOnly) {
     for (const name of ["AGENTS.md", "CLAUDE.md"]) {
@@ -102,7 +142,7 @@ async function resources(spec: SessionSpec, canAttach: boolean): Promise<Resourc
   return {
     getExtensions: () => ({ extensions: [], errors: [], runtime }),
     getAgentsFiles: () => ({ agentsFiles }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getSkills: () => ({ skills, diagnostics: [] }),
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getSystemPrompt: () =>
@@ -167,6 +207,7 @@ function connect(
   context: SessionContext,
   worker: boolean,
   readTools?: string[],
+  workflow?: (invocation: WorkflowInvocation) => Promise<void>,
 ): ModelSession {
   const before = session.agent.beforeToolCall;
   session.agent.beforeToolCall = async (call, signal) => {
@@ -205,26 +246,30 @@ function connect(
     if (event.type === "tool_execution_start" && event.toolName !== ATTACH_IMAGE_TOOL)
       context.emit({ type: "activity", text: event.toolName });
   });
+  const run = async (prompt: () => Promise<void>) => {
+    try {
+      await prompt();
+      const last = session.messages.at(-1);
+      if (
+        last?.role === "assistant" &&
+        (last.stopReason === "error" || last.stopReason === "aborted")
+      )
+        throw new Error(last.errorMessage);
+    } catch (error) {
+      if (!context.signal.aborted)
+        throw new SessionError(piFailure(!worker && error instanceof Error ? error.message : ""));
+    }
+  };
   return {
-    async prompt(text) {
-      try {
-        await session.prompt(text, { expandPromptTemplates: false });
-        const last = session.messages.at(-1);
-        if (
-          last?.role === "assistant" &&
-          (last.stopReason === "error" || last.stopReason === "aborted")
-        )
-          throw new Error(last.errorMessage);
-      } catch (error) {
-        if (!context.signal.aborted)
-          throw new SessionError(piFailure(!worker && error instanceof Error ? error.message : ""));
-      }
-    },
+    prompt: (text) => run(() => session.prompt(text, { expandPromptTemplates: false })),
+    ...(workflow && { invokeWorkflow: (invocation) => run(() => workflow(invocation)) }),
     async intervene(action, text) {
       if (!worker || !session.isStreaming)
         throw new SessionError("Pi is not running a worker turn.");
-      if (action === "steer") await session.steer(text);
-      else await session.followUp(text);
+      await session.prompt(text, {
+        expandPromptTemplates: false,
+        streamingBehavior: action === "steer" ? "steer" : "followUp",
+      });
     },
     stop: () => session.abort(),
     async close() {
@@ -242,7 +287,13 @@ export class PiAdapter implements SessionAdapter {
     private readonly profile: string,
     private readonly agentDir = getAgentDir(),
     private readonly load = loadRuntime,
+    private readonly skillDirectory = join(homedir(), ".agents", "skills"),
   ) {}
+
+  async preflightWorkflow() {
+    const { skillRoots, commands } = await piWorkflowResources(this.skillDirectory);
+    return { skillRoots, commands };
+  }
 
   private async accounts() {
     const root = resolve(this.agentDir);
@@ -302,7 +353,8 @@ export class PiAdapter implements SessionAdapter {
     const selected = spec.selection;
     const account = (await this.accounts()).find((a) => a.id === selected.account);
     if (!account || selected.backend !== this.backend) throw new SessionError(signIn);
-    if (spec.workflow) throw new SessionError("Choose a worker with workflow helper support.");
+    if (spec.workflow && (spec.role !== "worker" || spec.readOnly))
+      throw new SessionError("Forge requires an editing worker.");
     if (resume && spec.role !== "worker") throw new SessionError(unavailable);
     try {
       const runtime = await this.load(account.dir);
@@ -312,6 +364,10 @@ export class PiAdapter implements SessionAdapter {
       );
       if (!model) throw new SessionError(signIn);
       context.signal.throwIfAborted();
+      const workflow =
+        spec.workflow && !spec.readOnly
+          ? await piWorkflowResources(this.skillDirectory)
+          : undefined;
       const sessionManager = await history(this.profile, spec, resume);
       const worker = spec.role === "worker";
       const customTools = spec.readOnly ? await piReadTools(spec.worktree, context.signal) : [];
@@ -324,7 +380,7 @@ export class PiAdapter implements SessionAdapter {
         agentDir: account.dir,
         cwd: spec.worktree ?? "/",
         sessionManager,
-        resourceLoader: await resources(spec, !!attach),
+        resourceLoader: await resources(spec, !!attach, workflow?.skills),
         settingsManager: SettingsManager.inMemory({
           cacheWarming: "off",
           retry: { enabled: false },
@@ -334,7 +390,20 @@ export class PiAdapter implements SessionAdapter {
       });
       if (session.sessionFile)
         context.reference({ backend: this.backend, sessionFile: session.sessionFile });
-      return connect(session, context, worker, readTools);
+      return connect(
+        session,
+        context,
+        worker,
+        readTools,
+        workflow &&
+          ((invocation) =>
+            session.prompt(
+              `/skill:${workflow.commands[invocation.kind]}${invocation.kind === "forge" ? ` ${invocation.brief}` : ""}`,
+              {
+                expandPromptTemplates: true,
+              },
+            )),
+      );
     } catch (error) {
       if (error instanceof SessionError) throw error;
       throw new SessionError("Cannot open Pi. Check the account, worktree and session storage.");
