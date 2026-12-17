@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
+  type ActionPermissionMode,
+  actionPermissionMode,
   backend,
   type Crew,
   type Repository,
@@ -212,16 +214,21 @@ export class TaskStore {
     return created;
   }
 
+  private projectRepository(row: unknown): Repository {
+    const result = repositoryRow.parse(row);
+    return { ...result, actionPermissionMode: this.actionPermissionMode(result.id) };
+  }
+
   private findRepository(column: "id" | "path", value: string): Repository | undefined {
     const row = this.db.prepare(`${repositorySelect} WHERE r.${column} = ?`).get(value);
-    return row && repository.parse(row);
+    return row && this.projectRepository(row);
   }
 
   repositories(): Repository[] {
     return this.db
       .prepare(`${repositorySelect} ORDER BY r.rowid`)
       .all()
-      .map((row) => repository.parse(row));
+      .map((row) => this.projectRepository(row));
   }
 
   registerRepository(path: string): Repository {
@@ -248,10 +255,37 @@ export class TaskStore {
     });
   }
 
+  setRepositoryActionPermission(id: string, mode: ActionPermissionMode) {
+    this.transaction(() => {
+      if (!this.db.prepare("SELECT 1 FROM repositories WHERE id = ?").get(id))
+        throw new Error("Unknown repository");
+      this.setSetting(actionPermissionKey(id), JSON.stringify(mode));
+    });
+  }
+
+  private actionPermissionMode(id: string): ActionPermissionMode {
+    try {
+      const json = this.getSetting(actionPermissionKey(id));
+      return json === undefined ? "ask" : actionPermissionMode.parse(JSON.parse(json));
+    } catch {
+      return "ask";
+    }
+  }
+
+  taskActionPermissionMode(id: string, generation: number): ActionPermissionMode {
+    const repositoryId = this.db
+      .prepare(`SELECT r.id FROM tasks t JOIN repositories r ON r.id = t.repositoryId
+        WHERE t.id = ? AND t.generation = ? AND t.readOnly = 0
+        AND t.state IN ('starting', 'active', 'awaiting-input')`)
+      .get(id, generation)?.id;
+    return typeof repositoryId === "string" ? this.actionPermissionMode(repositoryId) : "ask";
+  }
+
   removeRepository(id: string) {
     this.transaction(() => {
       this.idleRepository(id);
       this.db.prepare("DELETE FROM repositories WHERE id = ?").run(id);
+      this.db.prepare("DELETE FROM settings WHERE key = ?").run(actionPermissionKey(id));
     });
   }
 
@@ -447,13 +481,15 @@ export class TaskStore {
 
 const repositorySelect = `SELECT r.id, r.name, r.path, r.prefix,
   (SELECT COUNT(*) FROM tasks t WHERE t.repositoryId = r.id) AS tasks FROM repositories r`;
-const repository = z.strictObject({
+const repositoryRow = z.strictObject({
   id: z.string(),
   name: z.string(),
   path: z.string(),
   prefix: z.string(),
   tasks: z.int(),
 });
+
+const actionPermissionKey = (id: string) => `repository:${id}:action-permission`;
 
 const crews = { 0: "he", 1: "ne", 2: "ar", 3: "kr", 4: "rn" } as const satisfies Record<
   number,

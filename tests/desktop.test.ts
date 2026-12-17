@@ -416,6 +416,118 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").waitFor();
 });
 
+test("desktop: repository action permissions require confirmation, persist, and leave Forge approval separate", {
+  timeout: 30_000,
+}, async (t) => {
+  const { project, profile } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  const repository = await first.page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  const openPermissions = async (page: Page) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Repositories" }).click();
+    return page.getByRole("combobox", { name: `Action permissions for ${repository.name}` });
+  };
+  const confirmation = first.page.getByRole("group", {
+    name: `Enable Auto-allow for ${repository.name}?`,
+  });
+  const mode = await openPermissions(first.page);
+  assert.equal(await mode.inputValue(), "ask");
+  await mode.selectOption("auto-allow");
+  assert.equal(await mode.inputValue(), "ask");
+  await confirmation.getByText(/Shell commands can access files outside the checkout/).waitFor();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await mode.inputValue(), "ask");
+  assert.equal(
+    (await first.page.evaluate(() => window.aetheris.listRepositories()))[0].actionPermissionMode,
+    "ask",
+  );
+  await assert.rejects(
+    first.page.evaluate(
+      (id) =>
+        window.aetheris.setRepositoryActionPermission({
+          id,
+          mode: "auto-allow",
+          path: "/tmp",
+        } as never),
+      repository.id,
+    ),
+    /Invalid repository action permission/,
+  );
+
+  // A stale row must show a save failure, not show Auto-allow as saved.
+  await mode.selectOption("auto-allow");
+  await first.page.evaluate((id) => window.aetheris.removeRepository(id), repository.id);
+  await confirmation.getByRole("button", { name: "Enable Auto-allow" }).click();
+  await first.page.getByRole("alert").filter({ hasText: "Unknown repository" }).waitFor();
+  await first.button("Register…").click();
+  assert.equal(await mode.inputValue(), "ask");
+  await mode.selectOption("auto-allow");
+  await confirmation.getByRole("button", { name: "Enable Auto-allow" }).click();
+  await mode.locator('option:checked[value="auto-allow"]').waitFor({ state: "attached" });
+  await first.app.close();
+
+  const { page, button } = await launchWorkflow(t, project, profile);
+  const savedMode = await openPermissions(page);
+  assert.equal(await savedMode.inputValue(), "auto-allow");
+  await button("Back to Home").click();
+
+  async function startAndApproveForge(brief: string) {
+    const task = await page.evaluate(async (brief) => {
+      const [{ id: repositoryId }] = await window.aetheris.listRepositories();
+      await window.aetheris.discover();
+      return window.aetheris.startTask({
+        repositoryId,
+        base: "main",
+        backend: "claude",
+        provider: "offline",
+        account: "fixture",
+        model: "demo",
+        mode: "forge",
+        brief,
+      });
+    }, brief);
+    await button(/Answer question/).click();
+    const detail = page.getByRole("region", { name: "Task details" });
+    await detail.getByLabel("Your answer").fill("Keep the dates");
+    await detail.getByRole("button", { name: "Send answer" }).click();
+    await page
+      .getByRole("region", { name: "Tasks" })
+      .getByRole("button", { name: new RegExp(brief) })
+      .click();
+    const approve = detail.getByRole("button", { name: "Approve plan" });
+    await approve.waitFor();
+    assert.equal(git(project, "branch", "--list", `notes-${task.id}`), "");
+    await approve.click();
+    return task.id;
+  }
+
+  const allowed = await startAndApproveForge("Automatically update notes");
+  await page
+    .getByRole("region", { name: "Done" })
+    .getByText("Automatically update notes")
+    .waitFor();
+  assert.equal(git(project, "show", `notes-${allowed}:notes.txt`), "Updated notes");
+  assert.equal(await page.getByText("Allow Edit?", { exact: true }).count(), 0);
+
+  const restored = await openPermissions(page);
+  await restored.selectOption("ask");
+  await restored.locator('option:checked[value="ask"]').waitFor({ state: "attached" });
+  await button("Back to Home").click();
+  const asked = await startAndApproveForge("Ask before editing notes");
+  await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Ask before editing notes/ })
+    .click();
+  await page
+    .getByRole("region", { name: "Task details" })
+    .getByRole("button", { name: "Allow once" })
+    .waitFor();
+  assert.equal(git(project, "branch", "--list", `notes-${asked}`), "");
+});
+
 test("desktop: two tasks that edit the notes file flag each other on Home", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await approveNotes(t, project, profile);

@@ -113,6 +113,7 @@ test("a v3 store with two folders named api upgrades to v4 with distinct keys", 
   const store = new TaskStore(profile);
   t.after(() => store.close());
   const repositories = store.repositories();
+  assert.ok(repositories.every((r) => r.actionPermissionMode === "ask"));
   assert.deepEqual(
     repositories.map(({ name, prefix, tasks }) => ({ name, prefix, tasks })),
     [
@@ -265,6 +266,70 @@ test("insert numbers per repository, rotates the crew and burns nothing on failu
       .reverse(),
     ["ALP-1:he", "ALP-2:ne", "BET-1:ar", "BET-2:kr", "BET-3:rn", "BET-4:he"],
   );
+});
+
+test("repository action permission persists by ID, defaults to ask, and is removed with the repository", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-action-permission-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  const trusted = store.registerRepository("/work/billing/api");
+  const other = store.registerRepository("/work/web/api");
+  assert.equal(trusted.actionPermissionMode, "ask");
+  assert.equal(other.actionPermissionMode, "ask");
+  store.setRepositoryActionPermission(trusted.id, "auto-allow");
+  store.renamePrefix(trusted.id, "BIL");
+  store.close();
+
+  const reopened = new TaskStore(profile);
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.repositories(), [
+    { ...trusted, prefix: "BIL", actionPermissionMode: "auto-allow" },
+    other,
+  ]);
+  assert.equal(reopened.registerRepository(trusted.path).actionPermissionMode, "auto-allow");
+  const key = `repository:${trusted.id}:action-permission`;
+  assert.equal(reopened.getSetting(key), '"auto-allow"');
+  reopened.removeRepository(trusted.id);
+  assert.equal(reopened.getSetting(key), undefined);
+  const fresh = reopened.registerRepository(trusted.path);
+  assert.notEqual(fresh.id, trusted.id);
+  assert.equal(fresh.actionPermissionMode, "ask");
+});
+
+test("task action permission uses the current editing generation and fails closed on invalid settings", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-action-permission-task-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const { id, path } = store.registerRepository("/work/trusted");
+  const editing = { ...record(path, "/w/edit"), state: "active" } as const;
+  const readOnly = { ...record(path, "/w/read"), state: "active", readOnly: true } as const;
+  store.insert(editing);
+  store.insert(readOnly);
+  store.setRepositoryActionPermission(id, "auto-allow");
+  assert.equal(store.taskActionPermissionMode(editing.id, 1), "auto-allow");
+  assert.equal(store.taskActionPermissionMode(editing.id, 2), "ask");
+  assert.equal(store.taskActionPermissionMode(readOnly.id, 1), "ask");
+  assert.throws(() => store.removeRepository(id), /has tasks/);
+  assert.equal(store.taskActionPermissionMode(editing.id, 1), "auto-allow");
+
+  for (const malformed of ['"allow"', "true", '{"mode":"auto-allow"}', "auto-allow"]) {
+    store.setSetting(`repository:${id}:action-permission`, malformed);
+    assert.equal(store.repositories()[0].actionPermissionMode, "ask");
+    assert.equal(store.taskActionPermissionMode(editing.id, 1), "ask");
+  }
+  store.setRepositoryActionPermission(id, "auto-allow");
+  store.update(editing.id, 1, { state: "stopped" });
+  assert.equal(store.taskActionPermissionMode(editing.id, 1), "ask");
+  store.update(editing.id, 1, { generation: 2, state: "active" });
+  assert.equal(store.taskActionPermissionMode(editing.id, 1), "ask");
+  assert.equal(store.taskActionPermissionMode(editing.id, 2), "auto-allow");
+
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  db.exec("DROP TABLE settings");
+  db.close();
+  assert.equal(store.repositories()[0].actionPermissionMode, "ask");
+  assert.equal(store.taskActionPermissionMode(editing.id, 2), "ask");
 });
 
 test("repository changes are guarded and settings round-trip", (t) => {
