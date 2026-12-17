@@ -19,6 +19,7 @@ import {
   type SessionUpdate,
 } from "../../shared/session";
 import { AttachmentError, type ImageSnapshot, attachmentSource } from "../attachments";
+import type { EvidenceBaseline } from "../evidence";
 import type { Workflow } from "../skills";
 
 const handle = z
@@ -43,7 +44,11 @@ export type SessionSpec = {
       role: "worker";
       worktree: string;
       readOnly?: boolean;
-      workflow?: { skillRoots: readonly string[]; commands?: Workflow["commands"] };
+      workflow?: {
+        skillRoots: readonly string[];
+        commands?: Workflow["commands"];
+        baseline?: EvidenceBaseline;
+      };
     }
   | { role: "first-mate"; worktree?: never; workflow?: never; readOnly?: never }
 );

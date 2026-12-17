@@ -121,13 +121,15 @@ test("Pi routes only configured chat models to the selected profile and gates re
   );
   assert.notEqual(connection.options[0].account, connection.options[1].account);
   assert.doesNotMatch(JSON.stringify(connection), /fixture-credential|aetheris-pi-/);
+  assert.ok(connection.options.every((option) => !option.workflow));
+  assert.match(connection.workflowIssue ?? "", /forge skill/);
   await assert.rejects(
     manager.open({ ...spec, taskId: "wrong", selection: { ...spec.selection, model: "personal" } }),
     /unavailable/,
   );
   await assert.rejects(
     manager.open({ ...spec, taskId: "forge", workflow: { skillRoots: ["/ignored"] } }),
-    /skills/,
+    /forge skill/,
   );
   const key = await manager.open(spec);
   const requests: Offer[] = [];
@@ -502,6 +504,122 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
   assert.doesNotMatch(seen[2], /TRUSTED approve-plan|TRUSTED ship-plan/);
   await writeFile(join(skillDirectory, "forge", "SKILL.md"), "Missing frontmatter");
   await assert.rejects(adapter.preflightWorkflow(), /installed Pi workflow skills/);
+});
+
+test("Pi Ship Plan requires approval and current plan files, launches once and gates child edits", {
+  timeout: 15000,
+}, async (t) => {
+  const { manager, spec, client, skillDirectory, events, refs, handle, root } = await fixture(t);
+  await installWorkflow(skillDirectory);
+  assert.ok((await manager.discover())[0].options.every((option) => option.workflow));
+  const workflow = { ...(await manager.preflightWorkflow("pi")), baseline: {} };
+  const worker = { ...spec, workflow };
+  const folder = join(spec.worktree, ".plans", "test");
+  await mkdir(folder, { recursive: true });
+  await symlink(root, join(folder, "..", "escape"));
+  await writeFile(join(folder, "plan.md"), "Current plan");
+  await writeFile(join(folder, "tasks.md"), "- [ ] Implement plan");
+  await writeFile(join(folder, "tier.md"), "TIER: S\nLOOP: micro\nDELIVERY: local");
+  const key = await manager.open(worker);
+  const requested: string[] = [];
+  handle((offer) => {
+    assert.equal(offer.kind, "permission");
+    if (offer.kind !== "permission") return;
+    requested.push(offer.tool);
+    manager.answer(key, {
+      kind: "permission",
+      id: offer.id,
+      revision: offer.revision,
+      allow: offer.tool !== "write",
+    });
+  });
+  const launch = (name = "test") => fauxToolCall("launch_ship_plan", { folder: `.plans/${name}` });
+  const calls = (...items: ReturnType<typeof launch>[]) =>
+    assistant(items, { stopReason: "toolUse" });
+  const helperEvents = () => events.flatMap(({ data }) => (data.type === "helper" ? [data] : []));
+  client.setResponses([
+    calls(launch()),
+    assistant("## Problem\nExample\n## Solution\nPlan\n## Acceptance criteria\nTests"),
+  ]);
+  await manager.invokeWorkflow(key, { kind: "forge", brief: "Parent conversation" });
+  client.setResponses([calls(launch()), assistant("Revised")]);
+  await manager.prompt(key, "I do not approve this plan.");
+  assert.deepEqual(helperEvents(), []);
+  assert.deepEqual(requested, []);
+  let child = "";
+  let denied = "";
+  client.setResponses([
+    calls(launch("escape"), launch(), launch()),
+    ({ messages }) => {
+      child = JSON.stringify(messages);
+      return calls(fauxToolCall("write", { path: "denied-child", content: "no" }));
+    },
+    ({ messages }) => {
+      denied = JSON.stringify(messages);
+      return assistant("Child done");
+    },
+    assistant("Parent done"),
+  ]);
+  await manager.invokeWorkflow(key, { kind: "approvePlan" });
+  assert.match(child, /TRUSTED ship-plan/);
+  assert.match(child, /inherit the selected model/);
+  assert.doesNotMatch(child, /Parent conversation|TRUSTED approve-plan/);
+  assert.match(denied, /Permission not granted/);
+  assert.deepEqual(requested, ["launch_ship_plan", "launch_ship_plan", "write"]);
+  await assert.rejects(stat(join(spec.worktree, "denied-child")), { code: "ENOENT" });
+  assert.deepEqual(
+    helperEvents().map(({ state }) => state),
+    ["running", "completed"],
+  );
+  assert.equal(helperEvents()[0].shipPlan, "test");
+  await assert.rejects(manager.invokeWorkflow(key, { kind: "approvePlan" }), /no longer available/);
+  await manager.close(key);
+  const count = client.state.callCount;
+  const next = await manager.resume({ ...worker, generation: 2 }, refs[0]);
+  assert.equal(client.state.callCount, count);
+  await assert.rejects(
+    manager.invokeWorkflow(next, { kind: "approvePlan" }),
+    /no longer available/,
+  );
+  client.setResponses([calls(launch()), assistant("Resumed")]);
+  await manager.prompt(next, "/skill:approve-plan");
+  assert.equal(helperEvents().length, 2);
+  await manager.close(next);
+});
+
+test("Pi stop withdraws child requests and prevents subsequent edits", {
+  timeout: 15000,
+}, async (t) => {
+  const { manager, spec, client, skillDirectory, events, handle } = await fixture(t);
+  await installWorkflow(skillDirectory);
+  const key = await manager.open({
+    ...spec,
+    workflow: { ...(await manager.preflightWorkflow("pi")), baseline: {} },
+  });
+  const waiting = new Promise<Offer>((resolve) =>
+    handle((offer) => {
+      if (offer.kind === "permission" && offer.tool === "workflow_research")
+        manager.answer(key, {
+          kind: "permission",
+          id: offer.id,
+          revision: offer.revision,
+          allow: true,
+        });
+      else resolve(offer);
+    }),
+  );
+  client.setResponses([
+    assistant(fauxToolCall("workflow_research", { brief: "Inspect" }), { stopReason: "toolUse" }),
+    assistant(fauxToolCall("read", { path: "AGENTS.md" }), { stopReason: "toolUse" }),
+  ]);
+  const turn = manager.invokeWorkflow(key, { kind: "forge", brief: "Plan changes" });
+  const offer = await waiting;
+  assert.equal(offer.kind === "permission" && offer.tool, "read");
+  await manager.stop(key);
+  await turn;
+  assert.ok(events.some(({ data }) => data.type === "expired" && data.id === offer.id));
+  assert.deepEqual(events.at(-1)?.data, { type: "state", state: "stopped" });
+  await manager.close(key);
 });
 
 test("Pi attaches only through its app tool with a bounded text receipt", async (t) => {
