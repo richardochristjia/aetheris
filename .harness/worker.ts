@@ -133,9 +133,33 @@ const forge: Scenario = async (spec, context, text) => {
   }
 };
 
+function withAttachments(fallback: Scenario): Scenario {
+  return async (spec, context, text) => {
+    if (spec.role !== "worker" || !text.endsWith("[attachment fixture]"))
+      return fallback(spec, context, text);
+    const images = spec.readOnly
+      ? [
+          ["overview.png", "Overview PNG"],
+          ["detail.jpg", "Detail JPEG"],
+          ["layout.webp", "Layout WebP"],
+          ["secondary.png", "Secondary PNG"],
+        ]
+      : [["overview.png", "Updated overview"]];
+    for (const [path, caption] of images) {
+      const receipt = await context.attachImage?.({ path, caption });
+      if (!receipt?.ok) throw new Error(receipt?.error ?? "Attachment tool unavailable.");
+    }
+    if (!spec.readOnly)
+      context.emit({
+        type: "text",
+        text: 'Screenshot: overview.png. ![Remote Markdown](https://example.invalid/markdown.png) <img src="https://example.invalid/raw.png"> https://example.invalid/paste.png',
+      });
+  };
+}
+
 runWorker(process.argv[2], [
-  offlineAdapter("pi"),
-  offlineAdapter("claude", forge),
+  offlineAdapter("pi", withAttachments(working)),
+  offlineAdapter("claude", withAttachments(forge)),
   offlineAdapter("antigravity", async (_spec, context, text) => {
     context.emit({ type: "text", text: `I have paused here. Prompt: ${text}` });
   }),

@@ -3,7 +3,10 @@ import { z } from "zod";
 import type { BriefingModel, SessionBackend } from "../../shared/contracts";
 import {
   answer,
+  attachmentLimits,
   type Answer,
+  type AttachmentReceipt,
+  type ImageAttachment,
   type Connection,
   type Intervention,
   type ModelOption,
@@ -15,6 +18,7 @@ import {
   type SessionKey,
   type SessionUpdate,
 } from "../../shared/session";
+import { AttachmentError, type ImageSnapshot, attachmentSource } from "../attachments";
 import type { Workflow } from "../skills";
 
 const handle = z
@@ -51,6 +55,15 @@ export interface SessionContext {
   // Undefined means withdrawn, superseded or closed. Adapters must deny in that case.
   request(offer: Offer): Promise<Answer | undefined>;
   withdraw(id: string, revision: number): void;
+  attachImage?(input: unknown, signal?: AbortSignal): Promise<AttachmentReceipt>;
+}
+export const ATTACH_IMAGE_TOOL = "attach_image";
+export const ATTACH_IMAGE_DESCRIPTION =
+  "Show an existing PNG, JPEG or WebP from this task's worktree in the answer. Use a relative path and optional short caption; do not send image bytes or a URL.";
+export const WORKER_ATTACHMENT_RULE =
+  "To show an image in your answer, use the Attach image tool with a relative path to an existing PNG, JPEG or WebP in this task’s worktree. Markdown images and paths in replies do not load. This tool does not take screenshots or grant write access.";
+export function attachmentReceiptText(receipt: AttachmentReceipt) {
+  return receipt.ok ? "Image staged for this answer." : receipt.error;
 }
 // Appended to editing workers' system prompts so a delivery catches up with its target branch.
 export const WORKER_DELIVERY_RULE =
@@ -78,6 +91,7 @@ export interface SessionAdapter {
 export class SessionError extends Error {}
 
 type Pending = { offer: Offer; resolve: (answer?: Answer) => void };
+type AttachmentTurn = { images: ImageSnapshot[]; pending: number };
 type Run = {
   key: SessionKey;
   spec: SessionSpec;
@@ -90,6 +104,9 @@ type Run = {
   seen: Set<string>;
   revisions: Map<string, number>;
   pending: Map<string, Pending>;
+  attachmentEnabled: boolean;
+  attachmentSource?: ReturnType<typeof attachmentSource>;
+  attachmentTurn?: AttachmentTurn;
 };
 
 function workerPrompt(spec: SessionSpec, text: string) {
@@ -105,6 +122,10 @@ export class SessionManager {
     private readonly adapters: readonly SessionAdapter[],
     private readonly onEvent: (event: SessionEvent, spec: SessionSpec) => void,
     private readonly onReference: (key: SessionKey, ref: SessionResume) => void = () => {},
+    private readonly onAttachments?: (
+      key: SessionKey,
+      images: ImageSnapshot[],
+    ) => ImageAttachment[] | undefined,
   ) {}
 
   private async discoverOne(adapter: SessionAdapter): Promise<Connection> {
@@ -192,14 +213,53 @@ export class SessionManager {
   private end(run: Run, state: "completed" | "interrupted" | "failed" | "stopped") {
     if (run.ended) return;
     run.ended = true;
+    run.attachmentTurn = undefined;
     for (const { offer } of run.pending.values()) this.resolve(run, offer.id, offer.revision);
     run.controller.abort();
     this.send(run, { type: "state", state });
   }
 
+  private async attachImage(
+    run: Run,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<AttachmentReceipt> {
+    const turn = run.attachmentTurn;
+    const current = () =>
+      !run.ended &&
+      !signal?.aborted &&
+      !!turn &&
+      run.attachmentTurn === turn &&
+      this.runs.get(run.key.taskId) === run;
+    const expired = { ok: false, error: "No active turn for this attachment." } as const;
+    if (!turn || !current()) return expired;
+    if (!run.attachmentSource)
+      return { ok: false, error: "The task worktree could not be verified." };
+    if (turn.images.length + turn.pending >= attachmentLimits.count)
+      return { ok: false, error: `Attach at most ${attachmentLimits.count} images per turn.` };
+    turn.pending++;
+    try {
+      const image = await run.attachmentSource(input);
+      if (!current()) return expired;
+      turn.images.push(image);
+      return { ok: true };
+    } catch (error) {
+      if (!current()) return expired;
+      return {
+        ok: false,
+        error: error instanceof AttachmentError ? error.message : "Could not attach this image.",
+      };
+    } finally {
+      turn.pending--;
+    }
+  }
+
   private context(run: Run): SessionContext {
     return {
       signal: run.controller.signal,
+      ...(run.attachmentEnabled && {
+        attachImage: (input, signal) => this.attachImage(run, input, signal),
+      }),
       emit: (data, eventId) => {
         if (
           run.ended ||
@@ -285,8 +345,12 @@ export class SessionManager {
       throw new SessionError("A worker needs a worktree.");
     if (this.runs.has(key.taskId) || key.generation <= (this.generations.get(key.taskId) ?? 0))
       throw new SessionError("Already running or stale launch generation.");
+    const canAttach =
+      !!this.onAttachments && spec.role === "worker" && chosen.backend !== "antigravity";
     const run: Run = {
       spec,
+      attachmentEnabled: canAttach,
+      attachmentSource: canAttach ? attachmentSource(spec.worktree) : undefined,
       key,
       controller: new AbortController(),
       busy: false,
@@ -356,9 +420,17 @@ export class SessionManager {
       );
     run.awaitingFreshPrompt = false;
     run.busy = true;
+    if (run.attachmentEnabled) run.attachmentTurn = { images: [], pending: 0 };
     try {
       await run.session.prompt(workerPrompt(run.spec, text));
-      if (!run.ended) this.send(run, { type: "turn-end" });
+      const turn = run.attachmentTurn;
+      run.attachmentTurn = undefined;
+      if (!run.ended && this.runs.get(key.taskId) === run) {
+        const attachments = turn?.images.length
+          ? this.onAttachments?.(key, turn.images)
+          : undefined;
+        this.send(run, { type: "turn-end", ...(attachments && { attachments }) });
+      }
     } catch (error) {
       this.end(run, "failed");
       throw error;

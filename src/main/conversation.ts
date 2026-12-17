@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationView, ReviewRequest } from "../shared/contracts";
-import type { Answer, Offer, SessionEvent, SessionKey } from "../shared/session";
+import type { Answer, ImageAttachment, Offer, SessionEvent, SessionKey } from "../shared/session";
 import type { EvidenceBaseline } from "./evidence";
 import { maskCredentialFields } from "./masking";
 import { LavishReview } from "./lavish";
@@ -53,6 +53,7 @@ export class Conversation {
   private readonly approvePlan?: string;
   private chat?: Chat;
   private text = "";
+  private attachments?: ImageAttachment[];
   private truncated = false;
   private nextSegment = false;
   private serial = 0;
@@ -112,6 +113,7 @@ export class Conversation {
         this.review?.clear(data.file);
         break;
       case "turn-end": {
+        this.attachments = data.attachments;
         if (this.native.size) return;
         // A review owns the decision. Once it expires, only allow a new plain reply.
         if (this.review?.pending || this.review?.needsInspection) return this.resume();
@@ -161,7 +163,8 @@ export class Conversation {
     return {
       session: this.session,
       offers,
-      text,
+      text: this.attachments ? this.answer() : text,
+      ...(this.attachments && { attachments: this.attachments }),
       review: this.review?.ref,
       reply: chat?.kind === "session" ? { id: chat.id, revision: chat.revision } : undefined,
       checkSession: chat?.kind === "session" || !!this.review?.needsInspection,
@@ -190,6 +193,7 @@ export class Conversation {
     } else throw new SessionError(expired);
     this.chat = undefined;
     this.text = "";
+    this.attachments = undefined;
     this.truncated = false;
     return text;
   }

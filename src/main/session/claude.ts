@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import {
   type AccountInfo,
   type CanUseTool,
+  createSdkMcpServer,
   getSessionInfo,
   type Options,
   query,
@@ -14,19 +15,24 @@ import {
   type SDKControlInitializeResponse,
   type SDKMessage,
   type SDKUserMessage,
+  tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { Connection, ModelOption } from "../../shared/session";
+import { attachmentInput, type Connection, type ModelOption } from "../../shared/session";
 import { lavishResult } from "../lavish";
 import { resolveCommands, resolveSkillRoots, workflowResources } from "../skills";
 import { ask, findClient, startup } from "./client";
 import {
+  ATTACH_IMAGE_DESCRIPTION,
+  ATTACH_IMAGE_TOOL,
+  attachmentReceiptText,
   type ModelSession,
   type SessionAdapter,
   type SessionContext,
   SessionError,
   type SessionResume,
   type SessionSpec,
+  WORKER_ATTACHMENT_RULE,
   WORKER_CARD_RULE,
   WORKER_DELIVERY_RULE,
 } from "./manager";
@@ -40,6 +46,41 @@ const workflowUnavailable =
   "Check the selected workflow skills and Claude helper support, or start an ordinary task.";
 const denied = { behavior: "deny", message: "Permission not granted." } as const;
 const readTools = ["Read", "Glob", "Grep"];
+const attachmentServer = "aetheris";
+const attachmentTool = `mcp__${attachmentServer}__${ATTACH_IMAGE_TOOL}`;
+
+function attachmentOptions(attachImage: NonNullable<SessionContext["attachImage"]>): Options {
+  return {
+    allowedTools: [attachmentTool],
+    mcpServers: {
+      [attachmentServer]: createSdkMcpServer({
+        name: attachmentServer,
+        tools: [
+          tool(
+            ATTACH_IMAGE_TOOL,
+            ATTACH_IMAGE_DESCRIPTION,
+            attachmentInput.shape,
+            async (input, extra) => {
+              const signal =
+                extra &&
+                typeof extra === "object" &&
+                "signal" in extra &&
+                extra.signal instanceof AbortSignal
+                  ? extra.signal
+                  : undefined;
+              const receipt = await attachImage(input, signal);
+              return {
+                content: [{ type: "text", text: attachmentReceiptText(receipt) }],
+                isError: !receipt.ok,
+              };
+            },
+            { annotations: { title: "Attach image" }, alwaysLoad: true },
+          ),
+        ],
+      }),
+    },
+  };
+}
 const tools = [
   ...readTools,
   "Write",
@@ -372,7 +413,7 @@ function conversation(
           for (const [i, part] of frame.message.content.entries()) {
             if (part.type === "text")
               context.emit({ type: "text", text: part.text }, `${frame.uuid}-${i}`);
-            if (part.type === "tool_use") {
+            if (part.type === "tool_use" && part.name !== attachmentTool) {
               const input = part.input as
                 | { command?: unknown; skill?: unknown; prompt?: unknown }
                 | undefined;
@@ -623,11 +664,15 @@ export class ClaudeAdapter implements SessionAdapter {
         throw new SessionError(missing);
     }
     const id = resume?.sessionId ?? randomUUID();
+    const attach = spec.role === "worker" ? context.attachImage : undefined;
     const options: Options = spec.readOnly
       ? {
           cwd: spec.worktree,
           persistSession: true,
           verbatimPrompts: true,
+          ...(attach && {
+            systemPrompt: { type: "preset", preset: "claude_code", append: WORKER_ATTACHMENT_RULE },
+          }),
           tools: readTools,
           permissionMode: "default",
           canUseTool: await readPermissions(spec.worktree, context),
@@ -641,7 +686,11 @@ export class ClaudeAdapter implements SessionAdapter {
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: `${WORKER_DELIVERY_RULE}\n\n${WORKER_CARD_RULE}`,
+              append: [
+                WORKER_DELIVERY_RULE,
+                WORKER_CARD_RULE,
+                ...(attach ? [WORKER_ATTACHMENT_RULE] : []),
+              ].join("\n\n"),
             },
             tools: spec.workflow ? [...tools, "Skill"] : tools,
             permissionMode: "default",
@@ -654,7 +703,12 @@ export class ClaudeAdapter implements SessionAdapter {
             canUseTool: async () => denied,
           };
     const opened = await this.start(
-      { ...options, model: spec.selection.model, ...(resume ? { resume: id } : { sessionId: id }) },
+      {
+        ...options,
+        ...(attach && attachmentOptions(attach)),
+        model: spec.selection.model,
+        ...(resume ? { resume: id } : { sessionId: id }),
+      },
       spec.workflow?.skillRoots,
     );
     try {

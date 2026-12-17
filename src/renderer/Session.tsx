@@ -2,6 +2,7 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import type { ConversationView, TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
+import { AttachmentGallery } from "./AttachmentGallery";
 import { CardFooter, CardFrame } from "./home/CardFrame";
 import { CREW_NAMES, clockTime } from "./home/model";
 import { errorText } from "./task-labels";
@@ -66,7 +67,8 @@ export function Session({
   const pointsAtAnswer = !!onShowCard && task.readOnly && !!conversation?.reply;
   const canShowCard = !!onShowCard && (!conversation || !task.readOnly || pointsAtAnswer);
   const savedAnswer = !conversation && canShowCard && task.readOnly ? task.answer : undefined;
-  const canResume = !conversation && !savedAnswer && task.recovery === "try-resume";
+  const savedImages = !conversation && canShowCard && task.readOnly && task.answerHasAttachments;
+  const canResume = !conversation && !savedAnswer && !savedImages && task.recovery === "try-resume";
   const canEnd = conversation ? !!conversation.controls || pointsAtAnswer : !ended;
   const decisions = [...(conversation?.offers ?? [])];
   if (conversation?.reply && !pointsAtAnswer) {
@@ -243,7 +245,7 @@ export function Session({
         }
       >
         {notices}
-        {!conversation && !savedAnswer && (
+        {!conversation && !savedAnswer && !savedImages && (
           <>
             <p className="muted">Live session text is unavailable.</p>
             {task.recovery === "missing-reference" && (
@@ -331,9 +333,14 @@ export function Session({
             </div>
           </>
         )}
-        {conversation && !latest && !decisions.length && !review && (
-          <p className="muted">No message available for this turn.</p>
+        {!!task.attachments?.length && (
+          <AttachmentGallery taskId={task.id} images={task.attachments} />
         )}
+        {conversation &&
+          !latest &&
+          !conversation.attachments?.length &&
+          !decisions.length &&
+          !review && <p className="muted">No message available for this turn.</p>}
         {interventions.length > 0 && (
           <fieldset className="controls" disabled={busy}>
             <label>
