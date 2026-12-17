@@ -10,6 +10,7 @@ import { evidenceBaseline, evidenceRevision } from "../src/main/evidence";
 import { SessionError, type SessionContext } from "../src/main/session/manager";
 import { TaskStore } from "../src/main/storage";
 import { TaskRunner } from "../src/main/task-runner";
+import { verifyShipPlanFolder } from "../src/main/workflow";
 
 const details = {
   provider: "offline",
@@ -103,6 +104,30 @@ test("evidence excludes links, unrelated files and paths outside the worktree", 
   ]) {
     await assert.rejects(evidenceRevision(project, name));
   }
+});
+
+test("Ship Plan launch accepts only an explicit current canonical plan folder", async (t) => {
+  const { project } = gitFixture(t);
+  const plan = ".plans/notes";
+  mkdirSync(join(project, plan), { recursive: true });
+  writeFileSync(join(project, plan, "plan.md"), "Approved plan");
+  writeFileSync(join(project, plan, "tasks.md"), "- [ ] Test");
+  writeFileSync(join(project, plan, "tier.md"), "TIER: L\nLOOP: phased\nDELIVERY: local");
+  const baseline = await evidenceBaseline(project);
+  await assert.rejects(verifyShipPlanFolder(project, plan, baseline), /Stale workflow file/);
+  symlinkSync("notes", join(project, ".plans/escape"));
+  for (const folder of [
+    join(project, plan),
+    `${plan}/`,
+    `${plan}\n`,
+    ".plans/../.plans/notes",
+    ".plans/escape",
+  ])
+    await assert.rejects(verifyShipPlanFolder(project, folder, {}));
+  assert.deepEqual(await verifyShipPlanFolder(project, plan, {}), {
+    slug: "notes",
+    loop: "phased",
+  });
 });
 
 async function until(predicate: () => boolean) {

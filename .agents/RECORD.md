@@ -52,13 +52,17 @@ Entries are added or amended **only with human approval**.
 - (home) Home presents decisions, progress and outcomes without terminal output.
 - (workflow) Plan approval stays in the task’s original workflow.
 - (workflow) Approve Plan owns the handoff to Ship Plan.
+- (workflow) Pi and Claude editing workers support Forge when their workflow preflight passes.
+- (workflow) An explicit Forge selection never silently starts an ordinary session.
 - (briefing) First Mate answers Home questions from task facts and registered repository names without execution tools.
 - (briefing) A First Mate work proposal starts only after the user confirms it.
 - (briefing) A First Mate question that needs repository code starts a read-only task without confirmation.
 - (repositories) Repositories are registered once and persisted to the task store.
 - (repositories) First Mate receives registered repository names, never their paths.
 - (tasks) Each task carries a key made of its repository's prefix and a per-repository number.
-- (crew) Each new task is assigned the next crewmate in a fixed five-crewmate rotation.
+- (crew) Independent tasks are assigned the next crewmate in a fixed five-crewmate rotation.
+- (crew) An editing task created from read-only findings inherits the investigating task’s crewmate.
+- (tasks) An editing task created from read-only findings starts a new conversation with the user-confirmed brief.
 - (home) A card reply is delivered to the waiting or finished task's own worker session.
 - (delivery) Aetheris shows the delivery a task made and never merges branches itself.
 - (settings) Project focus, crew labels and panel layout persist to the task store.

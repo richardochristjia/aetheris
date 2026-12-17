@@ -188,8 +188,14 @@ export function NewTaskForm({
                 )
               }
             >
-              <button type="button" className="hm-cbtn" onClick={refresh} disabled={loading}>
-                Refresh connections
+              <button
+                type="button"
+                className="hm-cbtn"
+                aria-label="Refresh connections"
+                onClick={refresh}
+                disabled={loading}
+              >
+                Refresh
               </button>
               <button className="hm-cbtn hm-cbtn-primary" type="submit" disabled={!canStart}>
                 Start task

@@ -88,7 +88,8 @@ export async function verifyShipPlanFolder(
   baseline: EvidenceBaseline,
 ) {
   const slug = /^\.plans\/([\w-]{1,120})$/.exec(folder)?.[1];
-  if (!slug) throw new Error("Ship Plan requires a relative .plans/<task> folder.");
+  if (!slug || folder !== `.plans/${slug}`)
+    throw new Error("Ship Plan requires a relative .plans/<task> folder.");
   const { loop } = await planMetadata(currentEvidence(worktree, slug, baseline));
   return { slug, loop };
 }
