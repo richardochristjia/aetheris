@@ -108,8 +108,13 @@ export function NewTaskForm({
           ...c,
           options: c.options.filter((o) => o.roles.includes("worker")),
         }));
+        const seedMode = available.some((c) => c.options.some((o) => o.workflow))
+          ? mode
+          : "ordinary";
         setConnections(available);
-        setSelection((explicit) => initialWorkerSelection(available, preference, explicit, mode));
+        setSelection((explicit) =>
+          initialWorkerSelection(available, preference, explicit, seedMode),
+        );
       } else {
         setConnections([]);
         setError("Could not reach the local worker. Refresh connections or restart Aetheris.");
