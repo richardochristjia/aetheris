@@ -211,6 +211,17 @@ test("Pi question tools are scoped on real calls, including after resume", {
   assert.match(results[1], /src\/code.ts/);
   assert.match(results[2], /src\//);
   assert.match(results[3], /INSIDE_FIXTURE/);
+  // Dangling alone, so no escape link is what refuses. Find's own walker skips links.
+  const dangling = join(spec.worktree, "dangling");
+  await symlink(join(root, "absent"), dangling);
+  const [found, refused] = await run([
+    fauxToolCall("find", { pattern: "*" }),
+    fauxToolCall("grep", { pattern: "FIXTURE" }),
+  ]);
+  assert.match(found, /src\/code.ts/);
+  assert.doesNotMatch(found, /dangling/);
+  assert.match(refused, /Read failed/);
+  await unlink(dangling);
   await manager.close(key);
   await symlink(outside, join(spec.worktree, "src", "escape"));
   await symlink(root, join(spec.worktree, "other"));
