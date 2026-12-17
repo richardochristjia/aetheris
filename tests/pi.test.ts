@@ -175,6 +175,7 @@ test("Pi question tools are scoped on real calls, including after resume", {
   await writeFile(join(spec.worktree, ".git"), `gitdir: ${metadata}`);
   await mkdir(join(spec.worktree, "src"));
   await writeFile(join(spec.worktree, "src", "code.ts"), "INSIDE_FIXTURE");
+  await symlink("src/code.ts", join(spec.worktree, "inside"));
   let key = await manager.open(worker);
   const run = async (calls: ReturnType<typeof fauxToolCall>[]) => {
     let tools: string[] = [];

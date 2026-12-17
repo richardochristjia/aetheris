@@ -413,6 +413,9 @@ test("Claude questions authorize only scoped reads, without permission offers", 
     assert.equal((await ask("Glob", { pattern: bad, path: "src" })).behavior, "deny");
     assert.equal((await ask("Grep", { pattern: "notes", glob: bad })).behavior, "deny");
   }
+  await symlink("src/notes", join(worktree, "inside"));
+  for (const tool of ["Glob", "Grep"])
+    assert.equal((await ask(tool, { pattern: "notes" })).behavior, "allow");
   await symlink(outside, join(worktree, "src", "escape"));
   await symlink(root, join(worktree, "other"));
   await symlink(join(root, "absent"), join(worktree, "dangling"));

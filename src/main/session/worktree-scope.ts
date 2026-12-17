@@ -49,7 +49,7 @@ export async function worktreeScope(worktree: string) {
   }
 
   // Native search may follow links below an otherwise valid argument. Check
-  // every directory without following any link before authorizing recursion.
+  // every directory, refusing links that leave the worktree or dangle.
   async function search(input: string, signal?: AbortSignal) {
     const target = await path(input);
     const pending = target.stat.isDirectory() ? [target.path] : [];
@@ -59,7 +59,11 @@ export async function worktreeScope(worktree: string) {
         if (entry.name.toLowerCase() === ".git" && (entry.name !== ".git" || !entry.isFile()))
           refuse();
         if (entry.isDirectory()) pending.push(join(dir, entry.name));
-        else if (!entry.isFile()) refuse();
+        else if (entry.isSymbolicLink()) {
+          // Links are never followed into, only allowed when they stay inside.
+          const real = await realpath(join(dir, entry.name)).catch(refuse);
+          if (real !== root && !real.startsWith(root + sep)) refuse();
+        } else if (!entry.isFile()) refuse();
       }
     }
     return target;
