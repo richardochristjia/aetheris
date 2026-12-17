@@ -38,6 +38,7 @@ import {
   SessionManager,
   SessionError,
   type SessionSpec,
+  type WorkflowInvocation,
 } from "./session/manager";
 import { evidenceBaseline } from "./evidence";
 import { overlapsFor } from "./overlap";
@@ -332,12 +333,13 @@ export class TaskRunner {
   respond(input: Response) {
     const { session, answer } = response.parse(input);
     const text = this.conversation(session).take(answer);
-    if (text === undefined) this.sessions.answer(session, answer);
-    if (answer.kind === "plan" && answer.approve) {
-      this.conversations.get(session.taskId)?.receive({ type: "approve-plan" });
-      this.workflows.get(session.taskId)?.receive({ type: "approve-plan" });
-    }
-    if (text !== undefined) this.prompt(session, text);
+    if (text === undefined) {
+      this.sessions.answer(session, answer);
+      if (answer.kind === "plan" && answer.approve) {
+        this.conversations.get(session.taskId)?.receive({ type: "approve-plan" });
+        this.workflows.get(session.taskId)?.receive({ type: "approve-plan" });
+      }
+    } else this.prompt(session, text);
     this.changed();
   }
 
@@ -346,9 +348,13 @@ export class TaskRunner {
     return this.conversation(session).openReview(review);
   }
 
-  private prompt(key: SessionKey, text: string) {
+  private prompt(key: SessionKey, input: string | WorkflowInvocation) {
     // A provider turn can take minutes or pause for an interactive permission.
-    void this.sessions.prompt(key, text).catch((error) => {
+    const turn =
+      typeof input === "string"
+        ? this.sessions.prompt(key, input)
+        : this.sessions.invokeWorkflow(key, input);
+    void turn.catch((error) => {
       if (this.closing || this.store.get(key.taskId)?.generation !== key.generation) return;
       this.issues.set(key.taskId, failure(error));
       this.changed();
@@ -525,7 +531,7 @@ export class TaskRunner {
           selection: { backend, provider, account, model },
         });
         if (!this.closing) {
-          this.prompt(key, workflow ? `/${workflow.commands.forge} ${task.brief}` : task.brief);
+          this.prompt(key, workflow ? { kind: "forge", brief: task.brief } : task.brief);
         }
       } catch (error) {
         if (!this.closing) {

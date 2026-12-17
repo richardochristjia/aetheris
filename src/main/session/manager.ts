@@ -74,8 +74,11 @@ export const WORKER_CARD_RULE =
 export const PI_WORKER_CARD_RULE =
   "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user in chat, ending with a question mark, and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";
 
+export type WorkflowInvocation = { kind: "forge"; brief: string } | { kind: "approvePlan" };
+
 export interface ModelSession {
   prompt(text: string): Promise<void>;
+  invokeWorkflow?(invocation: WorkflowInvocation): Promise<void>;
   intervene?(action: Intervention, text: string): Promise<void>;
   stop(): Promise<void>;
   close(): Promise<void>;
@@ -100,6 +103,9 @@ type Run = {
   session?: ModelSession;
   busy: boolean;
   awaitingFreshPrompt: boolean;
+  workflowInvoked: boolean;
+  workflowApproved: boolean;
+  approvingWorkflow: boolean;
   ended: boolean;
   seen: Set<string>;
   revisions: Map<string, number>;
@@ -371,6 +377,9 @@ export class SessionManager {
       // Native clients may replay their old turns during load. Never project
       // those events as new work or give an old request a fresh decision.
       awaitingFreshPrompt: !!resume,
+      workflowInvoked: !!resume,
+      workflowApproved: false,
+      approvingWorkflow: false,
       ended: false,
       seen: new Set(),
       revisions: new Map(),
@@ -426,17 +435,49 @@ export class SessionManager {
     return run;
   }
 
-  async prompt(key: SessionKey, text: string) {
+  prompt(key: SessionKey, text: string) {
+    return this.runTurn(key, text);
+  }
+
+  invokeWorkflow(key: SessionKey, invocation: WorkflowInvocation) {
+    return this.runTurn(key, invocation);
+  }
+
+  private async runTurn(key: SessionKey, input: string | WorkflowInvocation) {
     const run = this.current(key);
-    if (!run.session || run.busy || run.pending.size || !text.trim())
+    const session = run.session;
+    if (!session || run.busy || run.pending.size || (typeof input === "string" && !input.trim()))
       throw new SessionError(
         "Check the active turn and outstanding requests before sending a prompt.",
       );
+    let prompt: () => Promise<void>;
+    if (typeof input === "string") {
+      prompt = () => session.prompt(workerPrompt(run.spec, input));
+    } else {
+      const commands = run.spec.workflow?.commands;
+      if (
+        !commands ||
+        (input.kind === "forge"
+          ? run.workflowInvoked
+          : !run.workflowInvoked || run.awaitingFreshPrompt || run.workflowApproved)
+      )
+        throw new SessionError("This workflow action is no longer available.");
+      run.workflowInvoked = true;
+      run.approvingWorkflow = input.kind === "approvePlan";
+      run.workflowApproved ||= run.approvingWorkflow;
+      prompt = () =>
+        session.invokeWorkflow
+          ? session.invokeWorkflow(input)
+          : session.prompt(
+              `/${commands[input.kind]}${input.kind === "forge" ? ` ${input.brief}` : ""}`,
+            );
+    }
     run.awaitingFreshPrompt = false;
     run.busy = true;
     if (run.attachmentEnabled) run.attachmentTurn = { images: [], pending: 0 };
     try {
-      await run.session.prompt(workerPrompt(run.spec, text));
+      if (run.approvingWorkflow) this.send(run, { type: "approve-plan" });
+      await prompt();
       const turn = run.attachmentTurn;
       run.attachmentTurn = undefined;
       if (!run.ended && this.runs.get(key.taskId) === run) {
@@ -450,6 +491,7 @@ export class SessionManager {
       throw error;
     } finally {
       run.busy = false;
+      run.approvingWorkflow = false;
     }
   }
 
@@ -471,7 +513,9 @@ export class SessionManager {
     if (run.spec.role !== "worker" || !run.session || !run.option) return;
     return {
       interventions:
-        run.busy && !run.pending.size && run.session.intervene ? run.option.interventions : [],
+        run.busy && !run.approvingWorkflow && !run.pending.size && run.session.intervene
+          ? run.option.interventions
+          : [],
     };
   }
 
