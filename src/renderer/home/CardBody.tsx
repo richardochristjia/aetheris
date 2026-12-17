@@ -47,13 +47,13 @@ export function CardBody({
   const conversation = card.task.conversation;
   const typed = text.trim();
 
-  async function run(request: () => Promise<void>, sentText?: string) {
+  async function run(request: () => Promise<void>, sentText?: string, notify = true) {
     if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
       await request();
-      api.answered(sentText);
+      if (notify) api.answered(sentText);
     } catch (reason) {
       setError(errorText(reason, "Check the task and try again."));
     } finally {
@@ -69,7 +69,19 @@ export function CardBody({
     offer && typed ? respond({ ...key(offer), kind: "question", text: typed }, typed) : undefined;
   const sendReply = (event: FormEvent) => {
     event.preventDefault();
-    void answerText();
+    // A saved answer has no live session: Continue starts one with the reply as its first prompt.
+    if (card.kind === "check-in" && card.saved) {
+      if (typed)
+        void run(
+          () =>
+            window.aetheris.resume({
+              taskId: card.task.id,
+              generation: card.task.generation,
+              text: typed,
+            }),
+          typed,
+        );
+    } else void answerText();
   };
 
   const field = (placeholder?: string, onEnter?: () => void) => (
@@ -269,18 +281,37 @@ export function CardBody({
       );
       break;
     }
-    case "check-in":
+    case "check-in": {
+      const shown = card.saved ? card.task.answer : conversation?.text;
+      const { id: taskId, generation } = card.task;
       body = (
         <>
-          {card.task.readOnly && conversation?.text && <AnswerMarkdown text={conversation.text} />}
+          {card.task.readOnly && shown && <AnswerMarkdown text={shown} />}
           <form className="hm-card-reply" onSubmit={sendReply}>
             {card.task.readOnly && <label htmlFor={replyId}>Reply</label>}
             {field()}
             {send}
+            {card.task.readOnly && (
+              <button
+                type="button"
+                className="hm-cbtn hm-cbtn-quiet"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () => window.aetheris.closeTask({ taskId, generation, outcome: "done" }),
+                    undefined,
+                    false,
+                  )
+                }
+              >
+                Done
+              </button>
+            )}
           </form>
         </>
       );
       break;
+    }
     case "result": {
       const review = conversation?.review;
       const mode = card.task.workflow?.delivery?.mode;
@@ -367,7 +398,15 @@ export function CardBody({
         <div className="hm-card-head">
           <Avatar agent={card.task.crew} size={18} />
           <span>
-            <b>{card.key}</b> · {name} · <span className="hm-amber">{head}</span>
+            <button
+              type="button"
+              className="hm-key"
+              aria-label={`Open ${card.key}`}
+              onClick={api.open}
+            >
+              <b>{card.key}</b>
+            </button>{" "}
+            · {name} · <span className="hm-amber">{head}</span>
             {api.revised && " · revised"}
             {step && step.total > 1 && (
               <>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import type { TaskState, TaskSummary } from "../src/shared/contracts";
-import { overlapFiles } from "../src/renderer/task-labels";
+import { attention, overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { planTabs } from "../src/renderer/home/plan-tabs";
 import {
@@ -29,6 +29,7 @@ import {
   markSeen,
   pickArrival,
   snapshotText,
+  type StackEntry,
   type TaskCard,
   CREW_NAMES,
   cardPlacement,
@@ -1093,4 +1094,62 @@ test("parseCardSize keeps a valid size inside the window and rejects the rest", 
   assert.deepEqual(parseCardSize({ width: 100, height: 100 }, bounds), { width: 420, height: 240 });
   assert.deepEqual(parseCardSize({ width: 5000, height: 5000 }, bounds), bounds);
   assert.deepEqual(parseCardSize({ width: 640, height: 480 }, bounds), { width: 640, height: 480 });
+});
+
+// ---- Answers and records ---------------------------------------------------------------------
+
+test("a read-only check-in is one card per task and never says answered over empty text", () => {
+  const task = summary({ readOnly: true });
+  const one = must(cardsFrom([withReply(task)], [], none, new Map())[0]) as TaskCard;
+  const next = withReply(task);
+  const revised = must(
+    cardsFrom(
+      [
+        {
+          ...next,
+          conversation: { ...must(next.conversation), reply: { id: "r2", revision: 1 } },
+        },
+      ],
+      [],
+      none,
+      new Map(),
+    )[0],
+  ) as TaskCard;
+  assert.equal(one.id, revised.id);
+  assert.notEqual(one.stamp, revised.stamp);
+  const empty = withReply(task);
+  const [quiet] = cardsFrom(
+    [{ ...empty, conversation: { ...must(empty.conversation), text: " " } }],
+    [],
+    none,
+    new Map(),
+  );
+  assert.equal(quiet?.title, "Helium is waiting for you");
+});
+
+test("a saved answer waits as a card and in attention only while interrupted or failed", () => {
+  for (const state of ["interrupted", "failed"] as const) {
+    const task = summary({ readOnly: true, state, answer: "It lives in a.ts.", generation: 3 });
+    assert.equal(attention(task), "Read answer");
+    const [card] = cardsFrom([task], [], none, new Map());
+    assert.equal(card?.kind === "check-in" && card.saved, true);
+    assert.equal(card?.kind === "check-in" && card.reply, undefined);
+    assert.equal(card?.title, "Helium answered");
+    assert.equal((card as TaskCard).stamp, "saved:3");
+    assert.equal(snapshotText(card as TaskCard), "It lives in a.ts.");
+  }
+  for (const state of ["completed", "stopped"] as const) {
+    const task = summary({ readOnly: true, state, answer: "done" });
+    assert.equal(attention(task), undefined);
+    assert.deepEqual(kinds([task]), []);
+  }
+  assert.deepEqual(kinds([summary({ state: "interrupted", answer: "x" })]), []);
+});
+
+test("a record opened from a card remembers it, and a later plain open forgets it", () => {
+  const task = summary();
+  const [from] = openRecord([], task, "card:1");
+  assert.equal(from?.kind === "record" && from.from, "card:1");
+  const [plain] = openRecord([from as StackEntry], task);
+  assert.equal(plain?.kind === "record" && plain.from, undefined);
 });

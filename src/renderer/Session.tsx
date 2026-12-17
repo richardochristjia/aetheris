@@ -23,39 +23,64 @@ function useRequest() {
   return { busy, send, error: error && <p role="alert">{error}</p> };
 }
 
-export function Session({ task }: { task: TaskSummary }) {
+export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => void }) {
   const conversation = task.conversation;
   const { send, busy, error } = useRequest();
+  const [draft, setDraft] = useState("");
+  const ended = task.state === "completed" || task.state === "stopped";
   if (!conversation)
     return (
       <section aria-label="Session">
         <p className="muted">Live session text is unavailable.</p>
+        {onShowCard && <ShowCard onShowCard={onShowCard} />}
         {task.recovery === "missing-reference" && (
           <p>No valid session reference was saved. Inspect the worktree with git worktree list.</p>
         )}
         {task.recovery === "try-resume" && (
-          <>
-            <p>
-              Reconnect to the original worker and worktree. Send a new reply to continue. Earlier
-              prompts and approvals will not be resent.
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send(() =>
+                window.aetheris.resume({
+                  taskId: task.id,
+                  generation: task.generation,
+                  text: draft.trim(),
+                }),
+              );
+            }}
+          >
+            <label>
+              Reply to continue
+              <textarea
+                required
+                rows={3}
+                maxLength={8000}
+                disabled={busy}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+            </label>
+            <p className="muted">
+              Reconnects to the original worker and worktree. Earlier prompts and approvals will not
+              be resent.
             </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() =>
-                send(() => window.aetheris.resume({ taskId: task.id, generation: task.generation }))
-              }
-            >
-              Resume session
-            </button>
-          </>
+            <div className="actions">
+              <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim()}>
+                Continue
+              </button>
+            </div>
+          </form>
+        )}
+        {!ended && (
+          <div className="actions">
+            <EndTask task={task} />
+          </div>
         )}
         {error}
       </section>
     );
   const { offers, review, session, text, reply, controls } = conversation;
-  // A live session puts Stop task on the first decision row, beside the decision it would cut short.
+  // A live session puts Close as done and Drop task on the first decision row, beside the decision it would cut short.
   const stopAt = controls ? offers.findIndex((offer) => offer.kind !== "question") : -1;
   return (
     <section aria-label="Session">
@@ -75,10 +100,12 @@ export function Session({ task }: { task: TaskSummary }) {
           key={JSON.stringify([offer.id, offer.revision])}
           session={session}
           offer={offer}
-          stop={index === stopAt ? <StopTask session={session} /> : undefined}
+          stop={index === stopAt ? <EndTask task={task} /> : undefined}
         />
       ))}
-      {text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
+      {onShowCard && task.readOnly && reply ? (
+        <ShowCard onShowCard={onShowCard} />
+      ) : text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
         <>
           <h3>Latest message</h3>
           <div className="message">{task.readOnly ? <AnswerMarkdown text={text} /> : text}</div>
@@ -88,7 +115,7 @@ export function Session({ task }: { task: TaskSummary }) {
         !offers.length &&
         !review && <p className="muted">No message available for this turn.</p>
       )}
-      {reply && (
+      {reply && !(onShowCard && task.readOnly) && (
         <Decision
           key={reply.id}
           session={session}
@@ -96,7 +123,12 @@ export function Session({ task }: { task: TaskSummary }) {
         />
       )}
       {controls && (stopAt < 0 || controls.interventions.length > 0) && (
-        <Controls session={session} interventions={controls.interventions} stop={stopAt < 0} />
+        <Controls
+          task={task}
+          session={session}
+          interventions={controls.interventions}
+          stop={stopAt < 0}
+        />
       )}
     </section>
   );
@@ -223,42 +255,74 @@ function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?:
   );
 }
 
-/** Stop task, or its confirm step in the same place; it sits on a decision row or the controls row. */
-function StopTask({ session }: { session: Key }) {
-  const { busy, send, error } = useRequest();
-  const [confirm, setConfirm] = useState(false);
-  if (!confirm)
-    return (
-      <button
-        type="button"
-        disabled={busy}
-        className="btn btn-danger"
-        onClick={() => setConfirm(true)}
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <rect width="10" height="10" rx="2" fill="currentColor" />
-        </svg>
-        Stop task
-      </button>
-    );
+function ShowCard({ onShowCard }: { onShowCard: () => void }) {
   return (
     <>
-      <span className="stop-ask">Stop this task? Its worktree and changes will be kept.</span>
+      <p>The answer is on the card.</p>
+      <button type="button" className="btn btn-well" onClick={onShowCard}>
+        Show the card
+      </button>
+    </>
+  );
+}
+
+const ENDINGS = {
+  done: { label: "Close as done", ask: "Close this task as done?", confirm: "Confirm close" },
+  drop: { label: "Drop task", ask: "Drop this task?", confirm: "Confirm drop" },
+} as const;
+
+/** Close as done and Drop task, or the confirm step in the same place. Both keep the worktree. */
+function EndTask({ task }: { task: TaskSummary }) {
+  const { busy, send, error } = useRequest();
+  const [asked, setAsked] = useState<keyof typeof ENDINGS>();
+  if (!asked)
+    return (
+      <>
+        <button
+          type="button"
+          disabled={busy}
+          className="btn btn-well"
+          onClick={() => setAsked("done")}
+        >
+          {ENDINGS.done.label}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          className="btn btn-danger"
+          onClick={() => setAsked("drop")}
+        >
+          {ENDINGS.drop.label}
+        </button>
+      </>
+    );
+  const { ask, confirm } = ENDINGS[asked];
+  return (
+    <>
+      <span className="stop-ask">{ask} Its worktree and changes will be kept.</span>
       <button
         type="button"
         className="btn btn-well"
         disabled={busy}
-        onClick={() => setConfirm(false)}
+        onClick={() => setAsked(undefined)}
       >
-        Keep running
+        Keep it
       </button>
       <button
         type="button"
         disabled={busy}
-        className="btn btn-danger"
-        onClick={() => send(() => window.aetheris.control({ session, action: "stop" }))}
+        className={asked === "drop" ? "btn btn-danger" : "btn btn-primary"}
+        onClick={() =>
+          send(() =>
+            window.aetheris.closeTask({
+              taskId: task.id,
+              generation: task.generation,
+              outcome: asked,
+            }),
+          )
+        }
       >
-        Confirm stop
+        {confirm}
       </button>
       {error}
     </>
@@ -266,13 +330,15 @@ function StopTask({ session }: { session: Key }) {
 }
 
 function Controls({
+  task,
   session,
   interventions,
   stop,
 }: {
+  task: TaskSummary;
   session: Key;
   interventions: readonly Intervention[];
-  /** False when Stop task already sits on a decision row. */
+  /** False when the end buttons already sit on a decision row. */
   stop: boolean;
 }) {
   const { busy, send, error } = useRequest();
@@ -289,7 +355,7 @@ function Controls({
     <fieldset className="controls" disabled={busy}>
       {stop && (
         <div className="actions">
-          <StopTask session={session} />
+          <EndTask task={task} />
         </div>
       )}
       {interventions.length > 0 && (

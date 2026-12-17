@@ -1609,6 +1609,17 @@ main.hm-home {
   font-weight: 500;
   color: var(--text);
 }
+.hm-key {
+  all: unset;
+  cursor: pointer;
+}
+.hm-key:hover {
+  text-decoration: underline;
+}
+.hm-key:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
 .hm-card-title {
   margin: 0;
   font-size: 17px;
