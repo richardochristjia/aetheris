@@ -607,6 +607,12 @@ test("close ends a live or interrupted task and keeps its worktree", async (t) =
   await first.close({ taskId: live.id, generation: 1, outcome: "done" });
   assert.equal(first.list().find((task) => task.id === live.id)?.state, "completed");
   assert.equal(first.list().find((task) => task.id === live.id)?.conversation, undefined);
+  // A stale Drop after Done must not reopen the outcome.
+  await assert.rejects(
+    first.close({ taskId: live.id, generation: 1, outcome: "drop" }),
+    /already closed/,
+  );
+  assert.equal(first.list().find((task) => task.id === live.id)?.state, "completed");
   await first.shutdown();
   const restarted = new TaskRunner(profile, [adapter]);
   const [gone] = restarted.list().filter((task) => task.state === "interrupted");

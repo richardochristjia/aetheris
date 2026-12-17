@@ -352,6 +352,8 @@ export class TaskRunner {
     if (!task || task.generation !== generation)
       throw new SessionError("This task changed. Try again.");
     const key = this.current.get(taskId);
+    if (!key && (task.state === "completed" || task.state === "stopped"))
+      throw new SessionError("This task is already closed.");
     if (key) await this.sessions.stop(key);
     this.store.update(taskId, generation, { state: outcome === "done" ? "completed" : "stopped" });
     this.changed();
