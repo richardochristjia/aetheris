@@ -56,6 +56,7 @@ import {
   briefTitle,
   chooseWorker,
   questionTask,
+  questionLine,
   questionStatus,
   draftedLine,
   nextCrew,
@@ -611,6 +612,55 @@ test("questions prefer the exact selected worker then fall back only to eligible
   assert.equal(questionStatus(task), "Argon is reading beta (APP-14)");
   const failed = summary({ state: "failed", issue: "Sign in again." });
   assert.throws(() => questionStatus(failed), /Sign in again/);
+});
+
+test("questionLine follows the task with status words and never the answer", () => {
+  const base = { readOnly: true, crew: "ar", key: "APP-14", repository: "beta" } as const;
+  const running = summary(base);
+  assert.deepEqual(questionLine(running), {
+    text: "Argon is reading beta (APP-14)…",
+    showCard: false,
+    failed: false,
+  });
+  const conversation = { ...withOffers(running).conversation, text: "secret answer", offers: [] };
+  const answered = { ...running, conversation } as TaskSummary;
+  assert.deepEqual(questionLine(answered), {
+    text: "Argon answered (APP-14)",
+    showCard: true,
+    failed: false,
+  });
+  const saved = { ...running, state: "interrupted" as TaskState, answer: "secret answer" };
+  assert.equal(questionLine(saved).showCard, true);
+  assert.equal(questionLine({ ...running, state: "completed" }).showCard, false);
+  assert.match(questionLine({ ...running, state: "completed" }).text, /answered/);
+  assert.equal(questionLine({ ...running, state: "stopped" }).text, "APP-14 was dropped");
+  const failed = questionLine({ ...running, state: "failed", issue: "Sign in again." });
+  assert.deepEqual([failed.text, failed.failed], ["Sign in again.", true]);
+  for (const task of [running, answered, saved])
+    assert.doesNotMatch(questionLine(task).text, /secret/);
+});
+
+test("activityFrom adds one answered line per reply", () => {
+  const before = summary({ readOnly: true, crew: "ar" });
+  const reply = (id: string, text: string) =>
+    ({
+      ...before,
+      conversation: {
+        ...withOffers(before).conversation,
+        offers: [],
+        reply: { id, revision: 1 },
+        text,
+      },
+    }) as TaskSummary;
+  const first = reply("r1", "Answer one");
+  const lines = activityFrom([before], [first], 1);
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    ["Argon answered"],
+  );
+  assert.deepEqual(activityFrom([first], [first], 2), []);
+  assert.equal(activityFrom([first], [reply("r2", "Answer two")], 3).length, 1);
+  assert.deepEqual(activityFrom([before], [reply("r1", "")], 4), []);
 });
 
 test("the worker is the first worker option; Forge takes the first that supports workflow", () => {

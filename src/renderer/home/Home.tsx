@@ -584,7 +584,6 @@ export function Home({
                   cards={items}
                   current={current}
                   view={view}
-                  turns={turns}
                   seen={seen.current}
                   autoOpened={autoOpened}
                   cardSize={cardSize}
@@ -609,6 +608,7 @@ export function Home({
                 repositories={repositories}
                 repositoryId={focusRepo?.id}
                 turns={turns}
+                onShowCard={showCard}
                 onTurns={setTurns}
                 inputRef={chatInput}
                 onThinking={setThinking}

@@ -94,7 +94,7 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
   );
   await second.getByRole("button", { name: /Inspect session/ }).click();
   await second.getByText(/No valid session reference/).waitFor({ timeout: 5000 });
-  assert.equal(await second.getByRole("button", { name: "Resume session" }).count(), 0);
+  assert.equal(await second.getByRole("button", { name: "Continue" }).count(), 0);
   await instance.close();
   const saved = new TaskStore(profile);
   assert.equal(saved.get(id)?.state, "interrupted");
@@ -297,18 +297,18 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Invalid session control/,
   );
-  // Stop task sits above the message row and the confirm buttons replace it in the same row.
-  const stop = await button("Stop task").boundingBox();
+  // Drop task sits above the message row and the confirm buttons replace it in the same row.
+  const stop = await button("Drop task").boundingBox();
   const messageRow = await page.getByLabel("Message the worker").boundingBox();
-  assert.ok(stop && messageRow && stop.y + stop.height <= messageRow.y, "Stop task row");
-  await button("Stop task").click();
-  const keep = await button("Keep running").boundingBox();
-  const confirm = await button("Confirm stop").boundingBox();
+  assert.ok(stop && messageRow && stop.y + stop.height <= messageRow.y, "Drop task row");
+  await button("Drop task").click();
+  const keep = await button("Keep it").boundingBox();
+  const confirm = await button("Confirm drop").boundingBox();
   assert.ok(keep && confirm, "confirm buttons render");
   assert.ok(Math.abs(confirm.x + confirm.width - (stop.x + stop.width)) <= 1, "same row end");
-  await button("Keep running").click();
-  await button("Stop task").click();
-  await button("Confirm stop").click();
+  await button("Keep it").click();
+  await button("Drop task").click();
+  await button("Confirm drop").click();
   await page.getByText("Live session text is unavailable.").waitFor();
   await button(/^Hide$/).click();
   await button(/Check the repository.*Stopped/).waitFor();
@@ -475,7 +475,8 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
     ),
     /Invalid resume/,
   );
-  await restarted.button("Resume session").click();
+  await restarted.page.getByLabel("Reply to continue").fill("Pick up the notes");
+  await restarted.button("Continue").click();
   // The resumed worker's card comes to the front of the record; bring the record back.
   const field = restarted.page.getByLabel("Reply to worker");
   for (let i = 0; i < 10 && !(await field.isVisible()); i++) {
@@ -485,7 +486,7 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   await field.waitFor();
   const [resumed] = await restarted.page.evaluate(() => window.aetheris.listTasks());
   assert.equal(resumed.generation, 2);
-  assert.equal(resumed.conversation?.text, "");
+  assert.equal(resumed.conversation?.text, "New reply received: Pick up the notes");
   assert.equal(resumed.workflow?.helpers.length, 1);
   assert.equal(resumed.workflow?.phase, "ship-plan");
   assert.deepEqual(resumed.conversation?.offers, []);
@@ -645,9 +646,7 @@ test("desktop: Xenon starts one read-only question after prior work, with the as
   await input.fill("What does this app do?");
   await button("Send").click();
   const key = `${repository.prefix}-2`;
-  await page
-    .locator(".hm-reply", { hasText: `Neon is reading ${repository.name} (${key})` })
-    .waitFor();
+  await page.locator(".hm-reply", { hasText: `Neon answered (${key})` }).waitFor();
   const answer = page.getByRole("article", { name: `${key} check-in` });
   await answer.getByRole("heading", { name: "Neon answered" }).waitFor();
   await answer.getByText("This fixture stores notes in notes.txt.").waitFor();
@@ -663,6 +662,93 @@ test("desktop: Xenon starts one read-only question after prior work, with the as
   );
   assert.deepEqual(tasks[0].conversation?.offers, []);
   assert.equal(git(project, "worktree", "list").split("\n").length, 3);
+  await app.close();
+});
+
+async function askQuestion(page: Page, button: (name: string) => Locator) {
+  await page.locator(".hm-input:enabled").waitFor();
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.getByLabel("Message Xenon").fill("What does this app do?");
+  await button("Send").click();
+  return `${repository.prefix}-1`;
+}
+
+test("desktop: a question's chat line follows its task, Show the card finds the card, and Done closes it", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  const key = await askQuestion(page, button);
+  const card = page.getByRole("article", { name: `${key} check-in` });
+  await card.getByText("This fixture stores notes in notes.txt.").waitFor();
+  await page.locator(".hm-reply", { hasText: new RegExp(`answered \\(${key}\\)`) }).waitFor();
+  // The chat line carries status words only, never the answer.
+  assert.doesNotMatch(await page.locator(".hm-turns").innerText(), /notes\.txt/);
+  // The stack has two views; the Conversation tab is gone.
+  assert.deepEqual(await page.getByRole("tab").allInnerTexts(), ["Stack", "List"]);
+  // A reply revises the same card.
+  await card.getByLabel("Reply").fill("And the tests?");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("article", { name: `${key} check-in` }).waitFor();
+  assert.equal(await page.getByRole("article", { name: /check-in/ }).count(), 1);
+  // The key opens the record, Hide returns to the card.
+  await page.getByRole("button", { name: `Open ${key}` }).click();
+  const record = page.getByRole("region", { name: "Task details" });
+  await record.getByRole("button", { name: "Show the card" }).waitFor();
+  assert.equal(await record.getByText("Latest message").count(), 0);
+  await page.getByRole("button", { name: /^Hide$/ }).click();
+  await page.getByRole("article", { name: `${key} check-in` }).waitFor();
+  // Show the card from the chat line brings it forward after the card was put aside.
+  await page.getByRole("button", { name: "Show the card" }).click();
+  await page
+    .getByRole("article", { name: `${key} check-in` })
+    .getByRole("button", { name: "Done" })
+    .click();
+  await page.getByRole("article", { name: `${key} check-in` }).waitFor({ state: "detached" });
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(task.state, "completed");
+  await app.close();
+});
+
+test("desktop: an interrupted question can be dropped without a session and keeps its worktree", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  const key = await askQuestion(first.page, first.button);
+  await first.page
+    .getByRole("article", { name: `${key} check-in` })
+    .getByText("This fixture stores notes in notes.txt.")
+    .waitFor();
+  await first.app.close();
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.getByRole("button", { name: `Open ${key}` }).click();
+  await button("Drop task").click();
+  await button("Confirm drop").click();
+  await page.waitForFunction(async () => {
+    const [task] = await window.aetheris.listTasks();
+    return task.state === "stopped";
+  });
+  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+  await app.close();
+});
+
+test("desktop: after a relaunch the saved answer shows with Reply, and Reply resumes the worker", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  const key = await askQuestion(first.page, first.button);
+  await first.page
+    .getByRole("article", { name: `${key} check-in` })
+    .getByText("This fixture stores notes in notes.txt.")
+    .waitFor();
+  await first.app.close();
+  const { app, page } = await launchWorkflow(t, project, profile);
+  const card = page.getByRole("article", { name: `${key} check-in` });
+  await card.getByText("This fixture stores notes in notes.txt.").waitFor();
+  await card.getByRole("button", { name: "Done" }).waitFor();
+  await card.getByLabel("Reply").fill("Continue please");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await page.waitForFunction(async () => {
+    const [task] = await window.aetheris.listTasks();
+    return task.generation === 2 && task.state !== "interrupted";
+  });
   await app.close();
 });
 
@@ -775,11 +861,10 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
     .getByRole("region", { name: "Tasks" })
     .getByRole("button", { name: /What does this app do/ })
     .click();
+  // While the card waits, the answer and the reply live on the card; the record points to it.
   const record = recordOf(page);
-  await checkAnswer(record.locator(".answer-markdown"));
-  const field = record.getByLabel("Reply to worker");
-  await checkTextarea(field);
-  await field.fill("Still editing");
+  await record.getByRole("button", { name: "Show the card" }).waitFor();
+  assert.equal(await record.locator(".answer-markdown").count(), 0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await button("Expand cards").click();
   assert.equal(await waitMotion(), 0);
@@ -787,7 +872,6 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   assert.equal(await waitMotion(), 0);
   await button("Close cards").click();
   await button(/Reopen cards · 2/).click();
-  assert.equal(await field.inputValue(), "Still editing");
   assert.ok(!requests.some((url) => url.includes("example.invalid")));
   assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
 });
@@ -1220,16 +1304,17 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
 });
 
 const textLike =
-  ".hm-tab, .hm-link, .hm-rail-link, .hm-crew-btn, .hm-chip-label, .hm-row, .hm-list-row, .hm-option, .hm-ptab, .hm-send, .hm-stop, .hm-resize-se, .switcher button, [role=tab], [role=radio], [role=checkbox]";
+  ".hm-tab, .hm-link, .hm-key, .hm-rail-link, .hm-crew-btn, .hm-chip-label, .hm-row, .hm-list-row, .hm-option, .hm-ptab, .hm-send, .hm-stop, .hm-resize-se, .switcher button, [role=tab], [role=radio], [role=checkbox]";
 
 // Every filled control is 26 or 30 px tall (the chat bar's send and stop are 32) and every card is glass.
 async function auditControls(page: Page) {
   // Entrance animations scale the card, which would skew every measured height.
   await page.evaluate(() =>
     Promise.all(
-      (document.querySelector(".hm-stack")?.getAnimations({ subtree: true }) ?? []).map(
-        (a) => a.finished,
-      ),
+      (document.querySelector(".hm-stack")?.getAnimations({ subtree: true }) ?? [])
+        // A looping animation never finishes.
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY)
+        .map((a) => a.finished),
     ),
   );
   const found = {
@@ -1506,7 +1591,7 @@ test("desktop: denying a permission card with text puts the text in the failure"
   await app.close();
 });
 
-test("desktop: an antigravity check-in reply is echoed and a card put aside returns on its crewmate", async (t) => {
+test("desktop: an antigravity check-in reply is echoed and a card put aside leaves the crewmate opening its record", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await startFrom(page, button, "Inspect notes", "antigravity");
@@ -1526,7 +1611,8 @@ test("desktop: an antigravity check-in reply is echoed and a card put aside retu
   await waiting.waitFor({ state: "hidden" });
   // The orbiting crewmate never settles, so click it without waiting for it to settle.
   await page.getByRole("button", { name: new RegExp(`, ${crewNames.he}$`) }).dispatchEvent("click");
-  await waiting.waitFor();
+  // The crewmate opens its record, as its Tasks row does.
+  await recordOf(page).waitFor();
   await app.close();
 });
 
