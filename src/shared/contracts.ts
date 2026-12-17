@@ -64,8 +64,18 @@ export interface HomeBriefing extends Briefing {
   };
 }
 
-export const resumeRequest = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
+export const resumeRequest = z.strictObject({
+  taskId: z.uuid(),
+  generation: z.int().positive(),
+  text: z.string().trim().min(1).max(8000).optional(),
+});
 export type ResumeRequest = z.infer<typeof resumeRequest>;
+export const closeRequest = z.strictObject({
+  taskId: z.uuid(),
+  generation: z.int().positive(),
+  outcome: z.enum(["done", "drop"]),
+});
+export type CloseRequest = z.infer<typeof closeRequest>;
 
 export const response = z.strictObject({ session: sessionKey, answer });
 export type Response = z.infer<typeof response>;
@@ -163,6 +173,7 @@ export interface TaskSummary {
   diff?: TaskDiff;
   overlaps?: TaskOverlap[];
   recovery?: "try-resume" | "missing-reference";
+  answer?: string;
   mode: z.infer<typeof taskMode>;
   id: string;
   brief: string;
@@ -218,6 +229,7 @@ export interface DesktopBridge {
   onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
   resume(input: ResumeRequest): Promise<void>;
+  closeTask(input: CloseRequest): Promise<void>;
   control(input: ControlRequest): Promise<void>;
   respond(input: Response): Promise<void>;
   openReview(request: ReviewRequest): Promise<void>;

@@ -3,6 +3,8 @@ import {
   briefingRequest,
   type BriefingRequest,
   homeAsk,
+  closeRequest,
+  type CloseRequest,
   controlRequest,
   type ControlRequest,
   isRunning,
@@ -143,6 +145,10 @@ export class TaskRunner {
     if (this.current.get(taskId)?.sessionId !== sessionId) return;
     this.conversations.get(taskId)?.receive(data);
     this.workflows.get(taskId)?.receive(data);
+    if (data.type === "turn-end" && spec.readOnly) {
+      const answer = this.conversations.get(taskId)?.answer();
+      if (answer) this.store.saveAnswer(taskId, generation, answer);
+    }
     if (data.type !== "state" && !this.closing) this.changed();
     if (data.type === "state") {
       this.store.update(taskId, generation, { state: data.state });
@@ -339,8 +345,20 @@ export class TaskRunner {
     );
   }
 
+  // Ends a task with or without a live session. The worktree and branch stay.
+  async close(input: CloseRequest) {
+    const { taskId, generation, outcome } = closeRequest.parse(input);
+    const task = this.store.get(taskId);
+    if (!task || task.generation !== generation)
+      throw new SessionError("This task changed. Try again.");
+    const key = this.current.get(taskId);
+    if (key) await this.sessions.stop(key);
+    this.store.update(taskId, generation, { state: outcome === "done" ? "completed" : "stopped" });
+    this.changed();
+  }
+
   async resume(input: ResumeRequest) {
-    const { taskId, generation } = resumeRequest.parse(input);
+    const { taskId, generation, text } = resumeRequest.parse(input);
     const cleanup = this.retiring.get(taskId);
     if (cleanup) await cleanup;
     if (this.closing) throw new SessionError("Aetheris is shutting down.");
@@ -382,7 +400,12 @@ export class TaskRunner {
         ref,
       );
       if (this.closing) return;
-      this.conversation(key).resume();
+      const chat = this.conversation(key);
+      chat.resume();
+      const reply = chat.view().reply;
+      // Continue: the reply becomes the first prompt of the new generation.
+      if (text && reply)
+        this.respond({ session: key, answer: { ...reply, kind: "question", text } });
       this.changed();
     } catch (error) {
       if (this.closing) return;

@@ -9,6 +9,7 @@ import {
   renamePrefixRequest,
   repositoryId,
   resumeRequest,
+  closeRequest,
   response,
   reviewRequest,
   settingKey,
@@ -193,6 +194,12 @@ function start() {
     const input = resumeRequest.safeParse(args[0]);
     if (!input.success) throw new Error("Invalid resume request.");
     return worker.request({ type: "resume", input: input.data });
+  });
+  ipcMain.handle("tasks:close", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = closeRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid close request.");
+    return worker.request({ type: "close", input: input.data });
   });
   ipcMain.handle("tasks:control", (event, ...args) => {
     validate(event, args.length, 1);

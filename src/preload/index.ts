@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("aetheris", {
   },
   listTasks: () => ipcRenderer.invoke("tasks:list"),
   resume: (input) => ipcRenderer.invoke("tasks:resume", input),
+  closeTask: (input) => ipcRenderer.invoke("tasks:close", input),
   control: (input) => ipcRenderer.invoke("tasks:control", input),
   respond: (input) => ipcRenderer.invoke("tasks:respond", input),
   openReview: (input) => ipcRenderer.invoke("tasks:review", input),

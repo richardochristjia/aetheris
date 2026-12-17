@@ -97,7 +97,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 5) {
+      } else if (version > 6) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -109,6 +109,10 @@ export class TaskStore {
         `),
         );
       }
+      if (version <= 5)
+        this.transaction(() =>
+          this.db.exec("ALTER TABLE tasks ADD COLUMN answer TEXT; PRAGMA user_version = 6;"),
+        );
     } catch (error) {
       this.db.close();
       throw error;
@@ -290,6 +294,12 @@ export class TaskStore {
       .run(JSON.stringify(view), id, generation);
   }
 
+  saveAnswer(id: string, generation: number, text: string) {
+    this.db
+      .prepare("UPDATE tasks SET answer = ? WHERE id = ? AND generation = ?")
+      .run(text, id, generation);
+  }
+
   workflow(id: string): WorkflowView | undefined {
     const value = this.db.prepare("SELECT workflow FROM tasks WHERE id = ?").get(id)?.workflow;
     if (typeof value === "string") return workflowView.parse(JSON.parse(value));
@@ -298,17 +308,18 @@ export class TaskStore {
   list(): TaskSummary[] {
     return this.db
       .prepare(
-        `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef,
+        `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
         FROM tasks t JOIN repositories r ON r.id = t.repositoryId ORDER BY t.rowid DESC`,
       )
       .all()
-      .map(({ workflow, sessionRef, ...row }) => {
+      .map(({ workflow, sessionRef, answer, ...row }) => {
         const result: TaskSummary = summary.parse(row);
         if (canRecover(result.state))
           result.recovery = reference(sessionRef, result.backend)
             ? "try-resume"
             : "missing-reference";
+        if (typeof answer === "string" && answer) result.answer = answer;
         if (typeof workflow === "string")
           result.workflow = workflowView.parse(JSON.parse(workflow));
         return result;

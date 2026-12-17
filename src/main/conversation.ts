@@ -144,6 +144,11 @@ export class Conversation {
     this.chat = { id: randomUUID(), revision: ++this.serial, kind: "session" };
   }
 
+  // The final answer is the current text segment, empty after a tool call or an offer.
+  answer() {
+    return this.nextSegment ? "" : display(this.text).trim();
+  }
+
   private get availableChat() {
     return this.review?.pending ? undefined : this.chat;
   }

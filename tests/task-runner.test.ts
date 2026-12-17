@@ -559,3 +559,88 @@ test("a file created in two worktrees mid-turn is flagged by the 60 s tick, and 
   release();
   await runner.shutdown();
 });
+
+test("a read-only turn saves its final text, not an interim line", async (t) => {
+  const { project, profile } = gitFixture(t);
+  let turn = 0;
+  const adapter = offlineAdapter("pi", async (_spec, context) => {
+    if (turn++ === 0) {
+      context.emit({ type: "text", text: "Looking." });
+      context.emit({ type: "activity", text: "Reading notes.txt" });
+      context.emit({ type: "text", text: "The final answer." });
+    } else {
+      context.emit({ type: "text", text: "Checking more." });
+      context.emit({ type: "activity", text: "Reading again" });
+    }
+  });
+  const runner = new TaskRunner(profile, [adapter]);
+  await runner.discover();
+  await runner.start({ ...selection, project, readOnly: true, base: "HEAD", brief: "Explain" });
+  await nextTurn();
+  assert.equal(runner.list()[0].answer, "The final answer.");
+  const { conversation } = runner.list()[0];
+  assert.ok(conversation?.reply);
+  runner.respond({
+    session: conversation.session,
+    answer: { ...conversation.reply, kind: "question", text: "More" },
+  });
+  await nextTurn();
+  // An interim line before a tool call never replaces the saved answer.
+  assert.equal(runner.list()[0].answer, "The final answer.");
+  await runner.shutdown();
+});
+
+test("close ends a live or interrupted task and keeps its worktree", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const adapter = offlineAdapter("pi", async (_spec, context) => {
+    context.emit({ type: "text", text: "Notes" });
+  });
+  const first = new TaskRunner(profile, [adapter]);
+  await first.discover();
+  const details = { ...selection, project, readOnly: true, base: "HEAD" };
+  const live = await first.start({ ...details, brief: "Live" });
+  await first.start({ ...details, brief: "Gone" });
+  await nextTurn();
+  const worktrees = first.list().map((task) => task.id);
+  assert.equal(first.list().find((task) => task.id === live.id)?.state, "active");
+  await assert.rejects(first.close({ taskId: live.id, generation: 9, outcome: "done" }), /changed/);
+  await first.close({ taskId: live.id, generation: 1, outcome: "done" });
+  assert.equal(first.list().find((task) => task.id === live.id)?.state, "completed");
+  assert.equal(first.list().find((task) => task.id === live.id)?.conversation, undefined);
+  await first.shutdown();
+  const restarted = new TaskRunner(profile, [adapter]);
+  const [gone] = restarted.list().filter((task) => task.state === "interrupted");
+  assert.ok(gone);
+  assert.equal(gone.brief, "Gone");
+  await restarted.close({ taskId: gone.id, generation: 1, outcome: "drop" });
+  assert.equal(restarted.list().find((task) => task.id === gone.id)?.state, "stopped");
+  assert.equal(git(project, "worktree", "list").split("\n").length, worktrees.length + 1);
+  await restarted.shutdown();
+});
+
+test("resume with text sends the reply as the first prompt of the new session", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const prompts: string[] = [];
+  const adapter = offlineAdapter("pi", async (_spec, context, text) => {
+    prompts.push(text);
+    context.emit({ type: "text", text: "Notes" });
+  });
+  const first = new TaskRunner(profile, [adapter]);
+  await first.discover();
+  const task = await first.start({
+    ...selection,
+    project,
+    readOnly: true,
+    base: "HEAD",
+    brief: "Explain",
+  });
+  await nextTurn();
+  await first.shutdown();
+  const restarted = new TaskRunner(profile, [adapter]);
+  await restarted.resume({ taskId: task.id, generation: 1, text: "Go deeper" });
+  await nextTurn();
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Go deeper$/);
+  assert.equal(restarted.list()[0].generation, 2);
+  await restarted.shutdown();
+});

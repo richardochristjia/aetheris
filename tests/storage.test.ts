@@ -143,7 +143,7 @@ test("a v3 store with two folders named api upgrades to v4 with distinct keys", 
   );
 });
 
-test("v4 tasks default to writable on upgrade to v5", (t) => {
+test("v4 tasks default to writable on upgrade", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v4-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -152,10 +152,12 @@ test("v4 tasks default to writable on upgrade to v5", (t) => {
   original.close();
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
-  db.exec("ALTER TABLE tasks DROP COLUMN readOnly; PRAGMA user_version = 4");
+  db.exec(
+    "ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; PRAGMA user_version = 4",
+  );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 5);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 6);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -169,10 +171,30 @@ test("v4 tasks default to writable on upgrade to v5", (t) => {
   }
 });
 
-test("a store from a newer version is rejected untouched", (t) => {
-  const profile = mkdtempSync(join(tmpdir(), "aetheris-v6-"));
+test("a v5 store upgrades to v6 with tasks intact and saves one answer", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 6);
+  const original = new TaskStore(profile);
+  const row = record("/repo", "/w1");
+  original.insert(row);
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  t.after(() => db.close());
+  db.exec("ALTER TABLE tasks DROP COLUMN answer; PRAGMA user_version = 5");
+  const upgraded = new TaskStore(profile);
+  t.after(() => upgraded.close());
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 6);
+  assert.equal(upgraded.list().length, 1);
+  assert.equal(upgraded.list()[0].answer, undefined);
+  upgraded.saveAnswer(row.id, 1, "Final text");
+  upgraded.saveAnswer(row.id, 2, "Stale generation");
+  assert.equal(upgraded.list()[0].answer, "Final text");
+});
+
+test("a store from a newer version is rejected untouched", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v7-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  oldStore(profile, 7);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);
