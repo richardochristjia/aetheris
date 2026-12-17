@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { errorText, overlapFiles } from "../task-labels";
+import { Avatar } from "./Avatar";
 import { CardThread } from "./CardThread";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
 import { planTabs } from "./plan-tabs";
@@ -200,15 +201,17 @@ export function CardBody({
               {options.map((option, index) => {
                 const on = selected.includes(index);
                 return (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
-                  <div key={index}>
-                    <button
-                      type="button"
-                      {...{ role: multiSelect ? "checkbox" : "radio", "aria-checked": on }}
-                      className="hm-option"
-                      disabled={busy}
-                      onClick={() => choose(index)}
-                    >
+                  <button
+                    // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
+                    key={index}
+                    type="button"
+                    {...{ role: multiSelect ? "checkbox" : "radio", "aria-checked": on }}
+                    className="hm-option"
+                    disabled={busy}
+                    onClick={() => choose(index)}
+                  >
+                    <span className={multiSelect ? "hm-mark-box" : "hm-mark-dot"} aria-hidden />
+                    <span className="hm-option-text">
                       <span>
                         <b>{option.label || `Option ${index + 1}`}</b>
                         {option.recommended && <span className="hm-rec">Recommended</span>}
@@ -216,11 +219,11 @@ export function CardBody({
                       {option.description && (
                         <span className="hm-option-desc">{option.description}</span>
                       )}
-                    </button>
-                    {on && option.preview && (
-                      <pre className="hm-option-preview">{option.preview}</pre>
-                    )}
-                  </div>
+                      {on && option.preview && (
+                        <span className="hm-option-preview">{option.preview}</span>
+                      )}
+                    </span>
+                  </button>
                 );
               })}
             </div>
@@ -362,16 +365,18 @@ export function CardBody({
     <div className={chat ? "hm-pair hm-pair-open" : "hm-pair"}>
       <article className="hm-card" aria-busy={busy} aria-label={`${card.key} ${card.word}`}>
         <div className="hm-card-head">
-          {(card.kind === "question" || card.kind === "plan") && (
-            <i className="hm-dot hm-dot-waiting" aria-hidden />
-          )}
-          <b>{card.key}</b> · {name} · <span className="hm-amber">{head}</span>
-          {api.revised && " · revised"}
-          {step && step.total > 1 && (
-            <span className="hm-step">
-              Question {step.index} of {step.total}
-            </span>
-          )}
+          <Avatar agent={card.task.crew} size={18} />
+          <span>
+            <b>{card.key}</b> · {name} · <span className="hm-amber">{head}</span>
+            {api.revised && " · revised"}
+            {step && step.total > 1 && (
+              <>
+                {" · "}
+                <span className="hm-sr">Question </span>
+                {step.index} of {step.total}
+              </>
+            )}
+          </span>
         </div>
         <h2 className="hm-card-title">{card.title}</h2>
         {api.sent ? (

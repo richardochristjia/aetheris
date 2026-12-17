@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TaskSummary, WorkflowView } from "../shared/contracts";
 import { FirstMate } from "./FirstMate";
+import { Avatar } from "./home/Avatar";
 import { Session } from "./Session";
 import { attention, overlapFiles, stateLabel } from "./task-labels";
 
@@ -30,9 +31,14 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
           <span className={attention(task) ? "pill pill-attn" : "pill"}>
             {stateLabel[task.state]}
           </span>
-          {task.key} · {task.projectName} · {workerName[task.backend]}
+          <span>
+            <b>{task.key}</b> · {task.projectName} · {workerName[task.backend]}
+          </span>
         </span>
-        <h2>{task.brief.split("\n", 1)[0]}</h2>
+        <div className="record-title">
+          <Avatar agent={task.crew} size={28} />
+          <h2>{task.brief.split("\n", 1)[0]}</h2>
+        </div>
       </header>
       <fieldset aria-label="Task views" className="switcher">
         {views.map((name) => (

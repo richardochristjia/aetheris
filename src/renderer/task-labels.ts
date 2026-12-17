@@ -4,7 +4,7 @@ export const stateLabel: Record<TaskState, string> = {
   starting: "Starting",
   prepared: "Prepared",
   active: "Active",
-  "awaiting-input": "Awaiting input",
+  "awaiting-input": "Waiting on you",
   stopped: "Stopped",
   interrupted: "Interrupted",
   completed: "Completed",
