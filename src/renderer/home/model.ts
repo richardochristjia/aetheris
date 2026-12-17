@@ -13,7 +13,7 @@ import {
 } from "../../shared/contracts";
 import type { Connection, ModelOption, Offer } from "../../shared/session";
 import { modelKey } from "./panels";
-import { attention, overlapFiles, stateLabel } from "../task-labels";
+import { attention, hasSavedAnswer, overlapFiles, stateLabel } from "../task-labels";
 
 export const DEG = Math.PI / 180;
 
@@ -841,12 +841,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const offers = view?.offers ?? [];
   if (offers.length > 0) return offers.map((offer) => offerCard(task, offer));
   const reply = view?.reply;
-  if (
-    !view &&
-    task.readOnly &&
-    task.answer &&
-    (task.state === "interrupted" || task.state === "failed")
-  )
+  if (!view && hasSavedAnswer(task))
     return [
       {
         ...base,
