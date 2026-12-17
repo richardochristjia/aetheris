@@ -294,6 +294,20 @@ test("a Home question is bounded, strict and carries no facts or paths", () => {
     assert.ok(!homeAsk.safeParse({ ...home, ...field }).success);
 });
 
+test("the Home prompt asks for the question restated, without sub-questions", async () => {
+  let prompt = "";
+  await askHome(
+    [homeTask("ALP-1", "active")],
+    [alpha],
+    home,
+    [homeAdapter({ answer: "ok", citations: ["ALP-1"] }, (text) => (prompt = text))],
+    new AbortController().signal,
+  );
+  assert.match(prompt, /restated only enough to stand alone/);
+  assert.match(prompt, /Never add sub-questions/);
+  assert.doesNotMatch(prompt, /self-contained question as brief and one short answer line/);
+});
+
 test("Home facts hold names, keys and observations: no path, no brief, at most 12 tasks", async () => {
   const running = homeTask("ALP-9", "active");
   const finished = ["ALP-8", "ALP-7", "ALP-6", "ALP-5", "ALP-4"].map((key) =>
