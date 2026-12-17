@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
+import { AttachmentGallery } from "../AttachmentGallery";
 import { errorText, overlapFiles } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
@@ -314,7 +315,17 @@ export function CardBody({
     case "check-in": {
       const shown = card.saved ? card.task.answer : conversation?.text;
       const { id: taskId, generation } = card.task;
-      body = card.task.readOnly && shown && <AnswerMarkdown text={shown} />;
+      const images = card.saved
+        ? card.task.answerHasAttachments
+          ? card.task.attachments
+          : undefined
+        : conversation?.attachments;
+      body = (
+        <>
+          {!!images?.length && <AttachmentGallery taskId={taskId} images={images} />}
+          {card.task.readOnly && shown && <AnswerMarkdown text={shown} />}
+        </>
+      );
       leading = card.task.readOnly && (
         <button
           type="button"
@@ -346,6 +357,12 @@ export function CardBody({
       head = card.delivery;
       body = (
         <>
+          {!!conversation?.attachments?.length && (
+            <>
+              <AttachmentGallery taskId={card.task.id} images={conversation.attachments} />
+              {conversation.text && <AnswerMarkdown text={conversation.text} />}
+            </>
+          )}
           {card.diff && card.diff.files.length > 0 && (
             <section className="hm-card-section" aria-label="Changed">
               <h3>Changed</h3>
@@ -416,7 +433,7 @@ export function CardBody({
                   : api.open()
               }
             >
-              Review changes
+              {card.delivery === "result" ? "Open task" : "Review changes"}
             </button>
           )}
         </>

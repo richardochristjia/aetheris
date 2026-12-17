@@ -875,3 +875,107 @@ test("Xenon reports Claude errors even for success results marked is_error, with
     );
   }
 });
+
+test("Claude exposes only its in-process attachment MCP tool to eligible workers", {
+  timeout: 5000,
+}, async (t) => {
+  const worktree = await realpath(await mkdtemp(join(tmpdir(), "aetheris-claude-attachment-")));
+  t.after(() => rm(worktree, { recursive: true, force: true }));
+  const f = mockClaude(worktree);
+  const connection = await f.adapter.discover();
+  const { account, model, provider, backend } = connection.options[0];
+  const base = {
+    taskId: "attachment",
+    generation: 1,
+    selection: { account, model, provider, backend },
+  } as const;
+  const received: unknown[] = [];
+  const context = {
+    signal: new AbortController().signal,
+    emit() {},
+    reference() {},
+    withdraw() {},
+    async request() {
+      return undefined;
+    },
+    async attachImage(input: unknown) {
+      received.push(input);
+      return received.length % 2 === 1
+        ? ({ ok: true } as const)
+        : ({ ok: false, error: "Choose an in-scope image." } as const);
+    },
+  };
+  assert.deepEqual(f.calls.at(-1)?.mcpServers, {});
+  for (const readOnly of [false, true]) {
+    const session = await f.adapter.open({ ...base, role: "worker", worktree, readOnly }, context);
+    const options = f.calls.at(-1);
+    assert.equal(options?.strictMcpConfig, true);
+    assert.deepEqual(options.settingSources, []);
+    assert.deepEqual(options.allowedTools, ["mcp__aetheris__attach_image"]);
+    assert.match(JSON.stringify(options.systemPrompt), /Attach image tool/);
+    if (readOnly) {
+      assert.deepEqual(options.tools, ["Read", "Glob", "Grep"]);
+      for (const name of ["Write", "Bash", "mcp__ambient__anything", "mcp__aetheris__other"]) {
+        assert.equal(
+          (
+            await options.canUseTool?.(
+              name,
+              {},
+              {
+                signal: context.signal,
+                toolUseID: "test",
+                requestId: "test",
+              },
+            )
+          )?.behavior,
+          "deny",
+        );
+      }
+    }
+    assert.deepEqual(Object.keys(options.mcpServers ?? {}), ["aetheris"]);
+    const server = options.mcpServers?.aetheris;
+    assert.equal(server?.type, "sdk");
+    type Transport = Parameters<typeof server.instance.connect>[0];
+    let reply: (value: unknown) => void = () => {};
+    const loopback: Transport = {
+      async start() {},
+      async close() {},
+      async send(message) {
+        reply("result" in message ? message.result : message);
+      },
+    };
+    await server.instance.connect(loopback);
+    let id = 0;
+    const call = (method: string, params?: Record<string, unknown>) =>
+      new Promise<unknown>((resolve) => {
+        reply = resolve;
+        loopback.onmessage?.({ jsonrpc: "2.0", id: ++id, method, params });
+      });
+    const list = await call("tools/list");
+    assert.deepEqual(
+      (list as { tools: { name: string }[] }).tools.map(({ name }) => name),
+      ["attach_image"],
+    );
+    const tool = (args: unknown) => call("tools/call", { name: "attach_image", arguments: args });
+    assert.deepEqual(await tool({ path: "shots/a.webp", caption: "Snapshot" }), {
+      content: [{ type: "text", text: "Image staged for this answer." }],
+      isError: false,
+    });
+    assert.deepEqual(await tool({ path: "../outside.png" }), {
+      content: [{ type: "text", text: "Choose an in-scope image." }],
+      isError: true,
+    });
+    await server.instance.close();
+    await session.close();
+  }
+  assert.deepEqual(received, [
+    { path: "shots/a.webp", caption: "Snapshot" },
+    { path: "../outside.png" },
+    { path: "shots/a.webp", caption: "Snapshot" },
+    { path: "../outside.png" },
+  ]);
+  const mate = await f.adapter.open({ ...base, role: "first-mate" }, context);
+  assert.deepEqual(f.calls.at(-1)?.mcpServers, {});
+  assert.equal(f.calls.at(-1)?.allowedTools, undefined);
+  await mate.close();
+});

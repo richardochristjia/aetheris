@@ -516,12 +516,17 @@ export function questionLine(task: TaskSummary): {
 } {
   const name = CREW_NAMES[task.crew];
   const answered = `${name} answered (${task.key})`;
-  if (task.state === "failed" && !task.answer)
+  if (task.state === "failed" && !task.answer && !task.answerHasAttachments)
     return { text: task.issue ?? "Could not finish the reader.", showCard: false, failed: true };
   if (task.state === "stopped")
     return { text: `${task.key} was dropped`, showCard: false, failed: false };
   if (task.state === "completed") return { text: answered, showCard: false, failed: false };
-  if (task.conversation?.text.trim() || (task.answer && attention(task)))
+  if (
+    task.conversation?.text.trim() ||
+    task.conversation?.attachments?.length ||
+    (task.answer && attention(task)) ||
+    hasSavedAnswer(task)
+  )
     return { text: answered, showCard: true, failed: false };
   return {
     text: `${name} is reading ${task.repository} (${task.key})…`,
@@ -857,7 +862,8 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const status = task.workflow?.delivery?.status;
   const delivered = status === "reported" || status === "verified";
   const finished = task.state === "completed" || task.state === "stopped";
-  if (reply && (task.readOnly || (!work && !delivered))) {
+  const images = !!view?.attachments?.length;
+  if (reply && (task.readOnly || (!work && !delivered && !images))) {
     return [
       {
         ...base,
@@ -867,7 +873,9 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         kind: "check-in",
         word: "check-in",
         title:
-          task.readOnly && view?.text.trim() ? `${name} answered` : `${name} is waiting for you`,
+          task.readOnly && (view?.text.trim() || images)
+            ? `${name} answered`
+            : `${name} is waiting for you`,
         reply,
       },
     ];
@@ -880,9 +888,9 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         stamp: reply ? `${reply.id}:${reply.revision}` : "end",
         kind: "result",
         word: "result",
-        title: `${name} has work ready`,
+        title: images && !work && !delivered ? `${name} attached images` : `${name} has work ready`,
         reply,
-        delivery: deliveryWords(task),
+        delivery: images && !work && !delivered ? "result" : deliveryWords(task),
         diff: task.diff,
         checked: (task.workflow?.steps ?? []).filter((s) => s.status === "done").map((s) => s.name),
       },

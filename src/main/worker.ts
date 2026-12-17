@@ -1,4 +1,5 @@
 import type {
+  AttachmentRequest,
   Briefing,
   BriefingRequest,
   HomeAsk,
@@ -26,6 +27,7 @@ export type Command =
   | { type: "ask"; input: BriefingRequest }
   | { type: "home-ask"; input: HomeAsk }
   | { type: "list" }
+  | { type: "read-attachment"; input: AttachmentRequest }
   | { type: "resume"; input: ResumeRequest }
   | { type: "close"; input: CloseRequest }
   | { type: "control"; input: ControlRequest }
@@ -46,6 +48,7 @@ export type Results = {
   ask: Briefing;
   "home-ask": HomeBriefing;
   list: TaskSummary[];
+  "read-attachment": Uint8Array | null;
   resume: undefined;
   close: undefined;
   control: undefined;
@@ -103,6 +106,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.openReview(command.input);
       case "list":
         return runner.list();
+      case "read-attachment":
+        return runner.readAttachment(command.input);
       case "busy":
         return runner.busy();
       case "discover":

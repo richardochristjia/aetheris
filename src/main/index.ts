@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
 import {
+  attachmentRequest,
   briefingRequest,
   homeAsk,
   controlRequest,
@@ -188,6 +189,13 @@ function start() {
   ipcMain.handle("tasks:list", (event, ...args) => {
     validate(event, args.length, 0, true);
     return worker.request({ type: "list" });
+  });
+  ipcMain.handle("tasks:read-attachment", async (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const input = attachmentRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid attachment request.");
+    const bytes = await worker.request({ type: "read-attachment", input: input.data });
+    return bytes && Buffer.from(bytes).toString("base64");
   });
   ipcMain.handle("tasks:resume", (event, ...args) => {
     validate(event, args.length, 1);

@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { gitFixture, git, threeRepositories } from "../.harness/fixture";
 import { crewNames } from "../src/shared/contracts";
 import { _electron as electron, type Locator, type Page } from "playwright";
+import sharp from "sharp";
 
 test("desktop: the isolated renderer starts without Node privileges", async (t) => {
   const profile = await mkdtemp(join(tmpdir(), "aetheris-test-"));
@@ -2305,4 +2306,198 @@ test("desktop: Settings sits in front of the orbit, switches tabs, persists the 
   await settings.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "New task" }).waitFor();
   await app.close();
+});
+
+test("desktop: explicit attachments show in image-only answers, results and persistent records", {
+  timeout: 30000,
+}, async (t) => {
+  const { project, profile } = gitFixture(t);
+  const art =
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360">
+    <rect width="600" height="360" fill="#26314b"/><rect x="25" y="25" width="550" height="310" rx="14" fill="#141c2e"/>
+    <rect x="25" y="25" width="550" height="41" rx="14" fill="#354461"/>
+    <circle cx="49" cy="46" r="5" fill="#f29183"/><circle cx="68" cy="46" r="5" fill="#f5b34a"/>
+    <rect x="55" y="92" width="118" height="210" rx="8" fill="#252f46"/>
+    <rect x="190" y="92" width="358" height="125" rx="8" fill="#237ba0"/>
+    <rect x="210" y="120" width="112" height="10" rx="5" fill="#d0f2ff"/>
+    <rect x="210" y="144" width="80" height="6" rx="3" fill="#b5daed"/>
+    <rect x="190" y="236" width="171" height="65" rx="8" fill="#38466c"/>
+    <rect x="377" y="236" width="171" height="65" rx="8" fill="#375f63"/>
+  </svg>`);
+  for (const [name, format] of [
+    ["overview.png", "png"],
+    ["detail.jpg", "jpeg"],
+    ["layout.webp", "webp"],
+    ["secondary.png", "png"],
+  ] as const)
+    await sharp(art).toFormat(format).toFile(join(project, name));
+  git(project, "add", "overview.png", "detail.jpg", "layout.webp", "secondary.png");
+  git(
+    project,
+    "commit",
+    "-qm",
+    "Add screenshot fixtures",
+    "--",
+    "overview.png",
+    "detail.jpg",
+    "layout.webp",
+    "secondary.png",
+  );
+  const { app, page } = await launchWorkflow(t, project, profile);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const remote: string[] = [];
+  page.on("request", (request) => {
+    if (/^https?:/.test(request.url())) remote.push(request.url());
+  });
+  await page.getByRole("button", { name: "New task" }).waitFor();
+  await page.evaluate(() => window.aetheris.discover());
+  const repo = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repo);
+  const start = (brief: string, readOnly: boolean) =>
+    page.evaluate((details) => window.aetheris.startTask(details), {
+      repositoryId: repo.id,
+      base: "main",
+      provider: "offline",
+      account: "fixture",
+      model: "demo",
+      backend: readOnly ? "pi" : "claude",
+      brief,
+      readOnly,
+    } as const);
+  const read = await start("Image-only notes [attachment fixture]", true);
+  const answer = page.getByRole("article", { name: `${read.key} check-in` });
+  const gallery = answer.getByRole("region", { name: "Attached images" });
+  await gallery.getByRole("button", { name: "Enlarge Layout WebP" }).waitFor();
+  await page.waitForFunction(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLImageElement>("article .attachment-gallery figure img"),
+      ].filter(({ naturalWidth }) => naturalWidth === 600).length === 4,
+  );
+  assert.equal(await answer.locator(".answer-markdown").count(), 0);
+  const thumbnails = await gallery
+    .locator("figure img")
+    .evaluateAll((images) => images.map((element) => element.getAttribute("src")?.split(";")[0]));
+  assert.deepEqual(thumbnails, [
+    "data:image/png",
+    "data:image/jpeg",
+    "data:image/webp",
+    "data:image/png",
+  ]);
+  const capture = async (label: string, target = page) => {
+    const dir = process.env.AETHERIS_ATTACHMENT_CAPTURES;
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
+    await target.screenshot({ path: join(dir, `${label}.png`) });
+  };
+  for (const [width, height] of [
+    [1100, 760],
+    [900, 450],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const body = answer.locator(".hm-frame-body");
+    const done = answer.getByRole("button", { name: "Done", exact: true });
+    const before = await done.boundingBox();
+    assert.ok(before);
+    assert.ok(await hitsInside(page, await centre(done), ".hm-frame-foot button"));
+    const thumb = gallery.getByRole("button", { name: "Enlarge Secondary PNG" });
+    if (width === 900) {
+      await body.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      });
+      assert.ok(await body.evaluate((element) => element.scrollTop > 0));
+      assert.deepEqual(await done.boundingBox(), before);
+    }
+    await capture(`answer-${width}x${height}`);
+    const thumbBox = await thumb.locator("img").boundingBox();
+    await thumb.focus();
+    await thumb.press("Enter");
+    const viewer = page.getByRole("dialog", { name: "Secondary PNG" });
+    await viewer.waitFor();
+    const close = viewer.getByRole("button", { name: "Close image" });
+    for (const key of ["Tab", "Shift+Tab"]) {
+      assert.ok(await close.evaluate((el) => el === document.activeElement));
+      await page.keyboard.press(key);
+    }
+    assert.ok(await close.evaluate((el) => el === document.activeElement));
+    assert.equal(await page.locator("#root").getAttribute("inert"), "");
+    const imageBox = await viewer.getByRole("img").boundingBox();
+    assert.ok(imageBox && thumbBox && imageBox.width > thumbBox.width);
+    await capture(`viewer-${width}x${height}`);
+    await page.keyboard.press("Escape");
+    await viewer.waitFor({ state: "hidden" });
+    assert.equal(await answer.isVisible(), true);
+    assert.ok(await thumb.evaluate((el) => el === document.activeElement));
+  }
+
+  await page.getByRole("button", { name: "Expand cards" }).click();
+  const expandedThumb = gallery.getByRole("button", { name: "Enlarge Detail JPEG" });
+  await expandedThumb.click();
+  const expandedViewer = page.getByRole("dialog", { name: "Detail JPEG" });
+  await expandedViewer.waitFor();
+  await page.keyboard.press("Escape");
+  await expandedViewer.waitFor({ state: "hidden" });
+  assert.ok(await expandedThumb.evaluate((el) => el === document.activeElement));
+  await page.getByRole("button", { name: "Restore cards" }).click();
+
+  await answer.getByRole("button", { name: "Done", exact: true }).click();
+  await answer.waitFor({ state: "hidden" });
+  const taskRow = () =>
+    page.getByRole("region", { name: "Tasks" }).getByRole("button", { name: /Image-only notes/ });
+  await taskRow().click();
+  const record = recordOf(page);
+  const saved = record.getByRole("button", { name: "Enlarge Overview PNG" });
+  await saved.waitFor();
+  await saved.click();
+  await page.getByRole("dialog", { name: "Overview PNG" }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.ok(await saved.evaluate((el) => el === document.activeElement));
+  await capture("record-900x450");
+
+  const edit = await start("Captioned work [attachment fixture]", false);
+  const result = page.getByRole("article", { name: `${edit.key} result` });
+  const resultThumb = result.getByRole("button", { name: "Enlarge Updated overview" });
+  await resultThumb.waitFor();
+  assert.ok(await hitsInside(page, await centre(resultThumb), ".attachment-gallery button"));
+  await result.getByText(/Screenshot: overview.png. Remote Markdown/).waitFor();
+  assert.equal(await result.locator(".answer-markdown img").count(), 0);
+  assert.equal(await result.locator("img").count(), 1);
+  assert.equal(await result.locator(".answer-markdown [src], .answer-markdown [href]").count(), 0);
+  assert.equal(
+    await page.evaluate(
+      async ({ taskId, foreign }) => {
+        const owner = (await window.aetheris.listTasks()).find(({ id }) => id === foreign);
+        if (!owner?.attachments?.length) throw new Error("Fixture attachment missing");
+        return window.aetheris.readAttachment({ taskId, id: owner.attachments[0].id });
+      },
+      { taskId: edit.id, foreign: read.id },
+    ),
+    null,
+  );
+  await assert.rejects(
+    page.evaluate(
+      (taskId) => window.aetheris.readAttachment({ taskId, id: "../overview.png" }),
+      read.id,
+    ),
+    /Invalid attachment/,
+  );
+  assert.deepEqual(remote, []);
+  await capture("result-900x450");
+
+  await app.close();
+  for (const name of ["overview.png", "detail.jpg", "layout.webp", "secondary.png"])
+    await rm(join(profile, "worktrees", read.id, name));
+  const reopened = await launchWorkflow(t, project, profile);
+  await reopened.page.emulateMedia({ reducedMotion: "reduce" });
+  await reopened.page.setViewportSize({ width: 1100, height: 760 });
+  await reopened.page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Image-only notes/ })
+    .click();
+  await recordOf(reopened.page).getByRole("button", { name: "Enlarge Layout WebP" }).waitFor();
+  assert.equal(
+    await reopened.page.getByRole("article", { name: `${read.key} check-in` }).count(),
+    0,
+  );
+  await capture("record-restarted", reopened.page);
 });

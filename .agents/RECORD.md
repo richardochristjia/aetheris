@@ -83,3 +83,6 @@ Entries are added or amended **only with human approval**.
 - (home) A follow-up reply revises the task's existing answer card.
 - (home) Home's chat line follows a question task until the crewmate answers.
 - (briefing) First Mate passes the user's question to a read-only task without adding sub-questions.
+- (home) Home cards display images explicitly attached by their worker rather than loading paths or URLs from reply text.
+- (tasks) Worker image attachments are sourced from the task’s own worktree.
+- (tasks) Aetheris retains each task’s latest successful image attachment set independently of the original files.

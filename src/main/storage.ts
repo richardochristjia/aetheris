@@ -13,6 +13,8 @@ import {
   type WorkflowView,
   workflowView,
 } from "../shared/contracts";
+import { attachmentLimits, attachmentSet } from "../shared/session";
+import type { ImageSnapshot } from "./attachments";
 import type { EvidenceBaseline } from "./evidence";
 import { displayName, folderOf, prefixFor } from "./repositories";
 
@@ -97,7 +99,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 7) {
+      } else if (version > 8) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -119,6 +121,20 @@ export class TaskStore {
           ALTER TABLE tasks ADD COLUMN createdAt INTEGER;
           ALTER TABLE tasks ADD COLUMN answeredAt INTEGER;
           PRAGMA user_version = 7;
+        `),
+        );
+      if (version <= 7)
+        this.transaction(() =>
+          this.db.exec(`
+          ALTER TABLE tasks ADD COLUMN answerAttachmentId TEXT;
+          CREATE TABLE attachments (
+            taskId TEXT NOT NULL REFERENCES tasks(id), id TEXT NOT NULL,
+            position INTEGER NOT NULL CHECK (position >= 0 AND position < ${attachmentLimits.count}),
+            metadata TEXT NOT NULL, bytes BLOB NOT NULL
+              CHECK (length(bytes) BETWEEN 1 AND ${attachmentLimits.bytes}),
+            PRIMARY KEY (taskId, id), UNIQUE (taskId, position)
+          ) STRICT;
+          PRAGMA user_version = 8;
         `),
         );
     } catch (error) {
@@ -308,10 +324,39 @@ export class TaskStore {
       .run(JSON.stringify(view), id, generation);
   }
 
-  saveAnswer(id: string, generation: number, text: string) {
+  saveAnswer(id: string, generation: number, text: string, answerAttachmentId?: string) {
     this.db
-      .prepare("UPDATE tasks SET answer = ?, answeredAt = ? WHERE id = ? AND generation = ?")
-      .run(text, Date.now(), id, generation);
+      .prepare(
+        "UPDATE tasks SET answer = ?, answeredAt = ?, answerAttachmentId = ? WHERE id = ? AND generation = ?",
+      )
+      .run(text, Date.now(), answerAttachmentId ?? null, id, generation);
+  }
+
+  saveAttachments(id: string, generation: number, snapshots: readonly ImageSnapshot[]) {
+    const images = attachmentSet.min(1).parse(snapshots.map(({ image }) => image));
+    return this.transaction(() => {
+      if (
+        !this.db
+          .prepare(`SELECT 1 FROM tasks WHERE id = ? AND generation = ?
+        AND state IN ('active', 'awaiting-input')`)
+          .get(id, generation)
+      )
+        return;
+      this.db.prepare("DELETE FROM attachments WHERE taskId = ?").run(id);
+      const insert = this.db.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?)");
+      images.forEach((image, position) => {
+        insert.run(id, image.id, position, JSON.stringify(image), snapshots[position].bytes);
+      });
+      return images;
+    });
+  }
+
+  attachment(taskId: string, id: string): Uint8Array | null {
+    const bytes = this.db
+      .prepare(`SELECT bytes FROM attachments WHERE taskId = ? AND id = ?
+      AND length(bytes) BETWEEN 1 AND ?`)
+      .get(taskId, id, attachmentLimits.bytes)?.bytes;
+    return bytes instanceof Uint8Array ? bytes : null;
   }
 
   workflow(id: string): WorkflowView | undefined {
@@ -323,24 +368,45 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
-        t.createdAt, t.answeredAt,
+        t.createdAt, t.answeredAt, t.answerAttachmentId,
+        (SELECT json_group_array(json(a.metadata) ORDER BY a.position)
+          FROM attachments a WHERE a.taskId = t.id) AS attachments,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
         FROM tasks t JOIN repositories r ON r.id = t.repositoryId ORDER BY t.rowid DESC`,
       )
       .all()
-      .map(({ workflow, sessionRef, answer, createdAt, answeredAt, ...row }) => {
-        const result: TaskSummary = summary.parse(row);
-        if (canRecover(result.state))
-          result.recovery = reference(sessionRef, result.backend)
-            ? "try-resume"
-            : "missing-reference";
-        if (typeof answer === "string" && answer) result.answer = answer;
-        if (typeof createdAt === "number") result.createdAt = createdAt;
-        if (typeof answeredAt === "number" && result.answer) result.answeredAt = answeredAt;
-        if (typeof workflow === "string")
-          result.workflow = workflowView.parse(JSON.parse(workflow));
-        return result;
-      });
+      .map(
+        ({
+          workflow,
+          sessionRef,
+          answer,
+          createdAt,
+          answeredAt,
+          attachments,
+          answerAttachmentId,
+          ...row
+        }) => {
+          const result: TaskSummary = summary.parse(row);
+          if (typeof attachments === "string" && attachments !== "[]")
+            result.attachments = attachmentSet.parse(JSON.parse(attachments));
+          if (canRecover(result.state))
+            result.recovery = reference(sessionRef, result.backend)
+              ? "try-resume"
+              : "missing-reference";
+          if (
+            typeof answerAttachmentId === "string" &&
+            result.attachments?.[0]?.id === answerAttachmentId
+          )
+            result.answerHasAttachments = true;
+          if (typeof answer === "string" && answer) result.answer = answer;
+          if (typeof createdAt === "number") result.createdAt = createdAt;
+          if (typeof answeredAt === "number" && (result.answer || result.answerHasAttachments))
+            result.answeredAt = answeredAt;
+          if (typeof workflow === "string")
+            result.workflow = workflowView.parse(JSON.parse(workflow));
+          return result;
+        },
+      );
   }
 
   update(

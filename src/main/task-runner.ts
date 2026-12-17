@@ -1,5 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import {
+  type AttachmentRequest,
+  attachmentRequest,
   briefingRequest,
   type BriefingRequest,
   homeAsk,
@@ -110,6 +112,10 @@ export class TaskRunner {
             sessionRef: JSON.stringify(ref),
           });
       },
+      (key, images) => {
+        if (!this.closing && this.current.get(key.taskId)?.sessionId === key.sessionId)
+          return this.store.saveAttachments(key.taskId, key.generation, images);
+      },
     );
   }
 
@@ -147,7 +153,8 @@ export class TaskRunner {
     this.workflows.get(taskId)?.receive(data);
     if (data.type === "turn-end" && spec.readOnly) {
       const answer = this.conversations.get(taskId)?.answer();
-      if (answer) this.store.saveAnswer(taskId, generation, answer);
+      const image = data.attachments?.[0];
+      if (answer || image) this.store.saveAnswer(taskId, generation, answer ?? "", image?.id);
     }
     if (data.type !== "state" && !this.closing) this.changed();
     if (data.type === "state") {
@@ -286,6 +293,11 @@ export class TaskRunner {
       }
       return task;
     });
+  }
+
+  readAttachment(input: AttachmentRequest) {
+    const { taskId, id } = attachmentRequest.parse(input);
+    return this.store.attachment(taskId, id);
   }
 
   private conversation(key: SessionKey) {

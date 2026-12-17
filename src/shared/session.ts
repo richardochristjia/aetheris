@@ -18,6 +18,38 @@ export type Selection = z.infer<typeof selection>;
 export type Role = "worker" | "first-mate";
 export type Intervention = "steer" | "follow-up";
 
+// One published set per task; all limits also apply before raster decode.
+export const attachmentLimits = { count: 4, bytes: 10 * 1024 * 1024, pixels: 24_000_000 } as const;
+export const attachmentInput = z.strictObject({
+  path: z.string().min(1).max(1024).describe("Relative path inside this task's worktree"),
+  caption: z
+    .string()
+    .trim()
+    .min(1)
+    .max(240)
+    .regex(/^[^\p{Cc}]+$/u)
+    .optional(),
+});
+export type AttachmentReceipt = { ok: true } | { ok: false; error: string };
+
+export const imageAttachment = z
+  .strictObject({
+    kind: z.literal("image"),
+    id: z.uuid(),
+    format: z.enum(["png", "jpeg", "webp"]),
+    name: z
+      .string()
+      .min(1)
+      .max(255)
+      .regex(/^[^\p{Cc}]+$/u),
+    caption: attachmentInput.shape.caption,
+    width: z.int().positive().max(attachmentLimits.pixels),
+    height: z.int().positive().max(attachmentLimits.pixels),
+  })
+  .refine(({ width, height }) => width * height <= attachmentLimits.pixels);
+export type ImageAttachment = z.infer<typeof imageAttachment>;
+export const attachmentSet = z.array(imageAttachment).max(attachmentLimits.count);
+
 export interface ModelOption extends Selection {
   label: string;
   roles: readonly Role[];
@@ -95,5 +127,5 @@ export type SessionEvent = SessionKey & {
     | { type: "state"; state: Exclude<TaskState, "prepared"> }
     | { type: "offer"; offer: Offer }
     | { type: "expired"; id: string; revision: number }
-    | { type: "turn-end" };
+    | { type: "turn-end"; attachments?: ImageAttachment[] };
 };
