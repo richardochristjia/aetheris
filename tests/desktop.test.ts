@@ -265,6 +265,10 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   await page.getByLabel("Reply to worker").waitFor();
   assert.equal(await button("Steer now").count(), 0);
   await page.keyboard.press("Escape");
+  // An editing task's record points at its waiting card too.
+  await button(/Inspect notes/).click();
+  await page.getByText("A card is waiting for you.").waitFor();
+  await button(/^Hide$/).click();
   await button(/Check the repository/).click();
   await button("Workflow").click();
   await page.getByText(/without a plan workflow/).waitFor();
