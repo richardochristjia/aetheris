@@ -1259,6 +1259,28 @@ main.hm-home {
   flex: none;
   margin-top: 2px;
 }
+.hm-read-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hm-read-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.hm-home .hm-read-controls .hm-read-target {
+  max-width: min(100%, 220px);
+}
+.hm-home .hm-read-controls .hm-read-action {
+  flex: none;
+}
+.hm-home .hm-read-controls :is(.hm-read-action, .hm-read-target):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .hm-muted {
   color: var(--text-2);
 }

@@ -8,15 +8,34 @@ import {
   useRef,
   useState,
 } from "react";
-import type { BriefingModel, Repository, TaskSummary } from "../../shared/contracts";
+import type {
+  BriefingModel,
+  HomeReplyFailure,
+  NewTask,
+  Repository,
+  TaskSummary,
+} from "../../shared/contracts";
 import { attention, errorText } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-import { questionLine, questionTask, questionStatus, type Turn, type WorkProposal } from "./model";
+import { questionLine, questionTask, type Turn, type WorkProposal } from "./model";
 import { pickModel } from "./panels";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
 const KEPT_TURNS = 3;
 const SHOWN_TURNS = 2;
+
+const verificationMessage = "First Mate could not verify the reply or its citations.";
+const recoveryMessage: Record<HomeReplyFailure, string> = {
+  "invalid-reply": verificationMessage,
+  "invalid-route": "First Mate could not verify the code route.",
+  "unresolved-repository": "First Mate could not match the reply to one repository in scope.",
+  "unknown-citation": verificationMessage,
+  "missing-evidence": verificationMessage,
+};
+const removedRepository = "That repository is no longer registered.";
+const readerLaunchError = "Could not start the reader. Check the worker connection.";
+
+type ChatOperation = { id: number; starting: boolean };
 
 export function ChatBar({
   tasks,
@@ -59,14 +78,18 @@ export function ChatBar({
   const [stored, setStored] = useState<unknown>();
   const [chosen, setChosen] = useState<string>();
   const [question, setQuestion] = useState("");
-  const [starting, setStarting] = useState(false);
+  const [busy, setBusy] = useState<"waiting" | "starting">();
   const historyRef = useRef<HTMLDivElement>(null);
-  const nextId = useRef(1);
-  // The ask whose result may still land; Stop and a newer ask make an older result stale.
-  const live = useRef(0);
-  useEffect(
+  const nextId = useRef((turns.at(-1)?.id ?? 0) + 1);
+  // Identity, not turn ID: a stopped recovery may be retried on the same turn.
+  const live = useRef<ChatOperation>(undefined);
+  const registered = useRef(repositories);
+  useLayoutEffect(() => {
+    registered.current = repositories;
+  }, [repositories]);
+  useLayoutEffect(
     () => () => {
-      live.current = 0;
+      live.current = undefined;
     },
     [],
   );
@@ -79,7 +102,7 @@ export function ChatBar({
       ? questionLine(task)
       : { text: turn.reply ?? "", showCard: false, failed: turn.failed };
   };
-  const pending = turns.some((turn) => turn.reply === null);
+  const pending = Boolean(busy);
   const reading = tasks
     .filter((t) => !chip || t.repository === chip.name)
     .sort((a, b) => Number(attention(b)) - Number(attention(a)))
@@ -112,59 +135,111 @@ export function ChatBar({
     if (history) history.scrollTop = 0;
   }, [turns]);
 
+  function patch(id: number, change: Partial<Turn>) {
+    onTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
+  }
+
+  function begin(id: number) {
+    const operation: ChatOperation = { id, starting: false };
+    live.current = operation;
+    setBusy("waiting");
+    return operation;
+  }
+
+  function finish(operation: ChatOperation) {
+    if (live.current !== operation) return;
+    live.current = undefined;
+    setBusy(undefined);
+  }
+
+  async function launchReader(
+    operation: ChatOperation,
+    selection: Turn["selection"],
+    route: Pick<NewTask, "repositoryId" | "brief">,
+  ) {
+    try {
+      const connections = await window.aetheris.discover();
+      if (live.current !== operation) return;
+      if (!registered.current.some((r) => r.id === route.repositoryId))
+        throw new Error(removedRepository);
+      const input = questionTask(connections, selection, route);
+      // Once IPC starts, Stop can no longer cancel this submission.
+      operation.starting = true;
+      setBusy("starting");
+      const task = await window.aetheris.startTask(input);
+      if (live.current !== operation) return;
+      const line = questionLine(task);
+      patch(operation.id, {
+        reply: line.text,
+        failed: line.failed,
+        taskId: task.id,
+        recovery: undefined,
+      });
+    } catch (error) {
+      if (live.current === operation)
+        patch(operation.id, { reply: errorText(error, readerLaunchError), failed: true });
+    }
+  }
+
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
     if (!model || pending || live.current || !text) return;
     const id = nextId.current++;
-    live.current = id;
-    const patch = (change: Partial<Turn>) =>
-      onTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
+    const operation = begin(id);
     const history = turns
       .filter((turn) => turn.reply !== null && !turn.failed)
       .slice(-2)
       .map((turn) => ({ ask: turn.ask, answer: lineOf(turn).text.slice(0, 1600) }));
-    setQuestion("");
-    onTurns((all) => [...all, { id, ask: text, reply: null, failed: false }].slice(-KEPT_TURNS));
     const { backend, provider, model: name, account } = model;
     const selection = { backend, provider, model: name, account };
-    let fallback = "Xenon couldn’t answer. Try again.";
+    const scope = chip && { id: chip.id, name: chip.name };
+    setQuestion("");
+    const turn: Turn = { id, ask: text, selection, scope, reply: null, failed: false };
+    onTurns((all) => [...all, turn].slice(-KEPT_TURNS));
     try {
       const result = await window.aetheris.askHome({
         selection,
         question: text,
-        repositoryId: chip?.id,
+        repositoryId: scope?.id,
         history,
       });
-      if (live.current !== id) return;
-      const { proposal } = result;
-      if (proposal?.mode === "question") {
-        fallback = "Could not start the reader. Check the worker connection.";
-        const connections = await window.aetheris.discover();
-        if (live.current !== id) return;
-        const input = questionTask(connections, selection, proposal);
-        // Once IPC starts, Stop can no longer cancel this submission.
-        setStarting(true);
-        const task = await window.aetheris.startTask(input);
-        if (live.current === id) patch({ reply: questionStatus(task), taskId: task.id });
+      if (live.current !== operation) return;
+      if ("recovery" in result) {
+        patch(id, { reply: recoveryMessage[result.recovery], failed: true, recovery: {} });
         return;
       }
-      patch({ reply: result.answer });
+      const { proposal } = result;
+      if (proposal?.mode === "question") {
+        await launchReader(operation, selection, proposal);
+        return;
+      }
+      patch(id, { reply: result.answer });
       if (proposal) onProposal({ ...proposal, mode: proposal.mode }, text);
     } catch (error) {
-      if (live.current !== id) return;
-      patch({ reply: errorText(error, fallback), failed: true });
+      if (live.current === operation)
+        patch(id, { reply: errorText(error, "Xenon couldn’t answer. Try again."), failed: true });
     } finally {
-      if (live.current === id) {
-        live.current = 0;
-        setStarting(false);
-      }
+      finish(operation);
+    }
+  }
+
+  async function readCode(turn: Turn, target: Repository | undefined) {
+    if (pending || live.current || !turn.recovery || !target) return;
+    if (!registered.current.some((r) => r.id === target.id)) return;
+    const operation = begin(turn.id);
+    try {
+      await launchReader(operation, turn.selection, { repositoryId: target.id, brief: turn.ask });
+    } finally {
+      finish(operation);
     }
   }
 
   function stop() {
-    live.current = 0;
-    onTurns((all) => all.filter((turn) => turn.reply !== null));
+    const operation = live.current;
+    if (!operation || operation.starting) return;
+    finish(operation);
+    onTurns((all) => all.filter((turn) => turn.id !== operation.id || turn.reply !== null));
   }
 
   return (
@@ -174,10 +249,15 @@ export function ChatBar({
           <div className="hm-transcript">
             {turns.slice(-SHOWN_TURNS).map((turn) => {
               const line = lineOf(turn);
+              const targetId = turn.scope?.id ?? turn.recovery?.repositoryId;
+              const target = repositories.find((r) => r.id === targetId);
               return (
                 <div key={turn.id} className="hm-turn">
                   <span className="hm-ask">{turn.ask}</span>
-                  <span className="hm-reply" role={line.failed ? "alert" : undefined}>
+                  <span
+                    className="hm-reply"
+                    role={line.failed && !turn.recovery ? "alert" : undefined}
+                  >
                     {turn.reply === null ? (
                       <>
                         <span className="hm-think">
@@ -191,7 +271,47 @@ export function ChatBar({
                     ) : (
                       <>
                         <CoreTile size={16} state="idle" />
-                        {line.text}
+                        {turn.recovery ? (
+                          <span className="hm-read-recovery">
+                            <span role="alert">{line.text}</span>
+                            <span className="hm-read-controls">
+                              {turn.scope ? (
+                                <span>Repository: {turn.scope.name}</span>
+                              ) : (
+                                <select
+                                  className="hm-chip hm-read-target"
+                                  aria-label="Repository to read"
+                                  title={target?.name ?? "Choose a repository"}
+                                  value={target?.id ?? ""}
+                                  disabled={pending}
+                                  onChange={(event) =>
+                                    patch(turn.id, {
+                                      recovery: { repositoryId: event.target.value || undefined },
+                                    })
+                                  }
+                                >
+                                  <option value="">Choose a repository</option>
+                                  {repositories.map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {r.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                className="hm-link hm-read-action"
+                                disabled={!target || pending}
+                                onClick={() => void readCode(turn, target)}
+                              >
+                                Read code
+                              </button>
+                            </span>
+                            {targetId && !target && <span role="status">{removedRepository}</span>}
+                          </span>
+                        ) : (
+                          line.text
+                        )}
                         {line.showCard && turn.taskId && (
                           <button
                             type="button"
@@ -275,7 +395,7 @@ export function ChatBar({
         <span className="hm-pill-model" title={model?.model}>
           {model ? model.model.replace(/^claude-/, "").replace(/-\d{8}$/, "") : "no model"}
         </span>
-        {pending && !starting ? (
+        {busy === "waiting" ? (
           <button type="button" className="hm-stop" aria-label="Stop Xenon" onClick={stop}>
             <span />
           </button>

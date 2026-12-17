@@ -3,7 +3,7 @@ import type {
   Briefing,
   BriefingRequest,
   HomeAsk,
-  HomeBriefing,
+  HomeReply,
   BriefingModel,
   CloseRequest,
   ControlRequest,
@@ -48,7 +48,7 @@ export type Command =
 export type Results = {
   "briefing-models": BriefingModel[];
   ask: Briefing;
-  "home-ask": HomeBriefing;
+  "home-ask": HomeReply;
   list: TaskSummary[];
   "read-attachment": Uint8Array | null;
   resume: undefined;

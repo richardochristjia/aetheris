@@ -267,7 +267,7 @@ const proposal = { repository: "alpha", brief: "Add CSV export", mode: "ordinary
 const homeAdapter = (reply: unknown, seen?: (prompt: string) => void) =>
   offlineAdapter("pi", async (_spec, context, prompt) => {
     seen?.(prompt);
-    context.emit({ type: "text", text: JSON.stringify(reply) });
+    context.emit({ type: "text", text: typeof reply === "string" ? reply : JSON.stringify(reply) });
   });
 const ask = (
   reply: unknown,
@@ -350,8 +350,8 @@ test("Home facts hold names, keys and observations: no path, no brief, at most 1
     home,
     [homeAdapter({ answer: "Many.", citations: [] }, (text) => (prompt = text))],
     new AbortController().signal,
-  ).catch(() => undefined);
-  assert.equal(wide, undefined); // running tasks need a citation
+  );
+  assert.deepEqual(wide, { recovery: "missing-evidence" });
   const keys = Object.keys(JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1)).facts);
   assert.equal(keys.length, 12 + 1);
 });
@@ -368,18 +368,20 @@ test("Home replies cite real facts and may propose only registered work", async 
     answer: "Nothing yet.",
     citations: [],
   });
-  assert.deepEqual(
-    (await ask({ answer: "Two repos.", citations: ["repositories"] })).citations.map((c) => c.id),
-    ["repositories"],
-  );
-  for (const bad of [
-    { answer: "x", citations: [] },
-    { answer: "x", citations: ["ALP-2"] },
-    { answer: "x", citations: ["__proto__"] },
-    { answer: "x", citations: ["ALP-1", "repositories", "ALP-2", "a", "b"] },
-    { ...good, url: "file:///secret" },
+  assert.deepEqual(await ask({ answer: "Two repos.", citations: ["repositories"] }), {
+    answer: "Two repos.",
+    citations: [{ id: "repositories", fact: "alpha, beta" }],
+  });
+  for (const [bad, recovery] of [
+    [{ answer: "x", citations: [] }, "missing-evidence"],
+    [{ answer: "x", citations: ["ALP-2"] }, "unknown-citation"],
+    [{ answer: "x", citations: ["__proto__"] }, "unknown-citation"],
+    [{ answer: "x", citations: ["ALP-1", "repositories", "ALP-2", "a", "b"] }, "invalid-reply"],
+    [{ ...good, url: "file:///secret" }, "invalid-reply"],
+    [{ ...good, answer: "Unsupported [status]" }, "invalid-reply"],
+    [{ ...good, citations: ["fake"] }, "unknown-citation"],
   ])
-    await assert.rejects(ask(bad), /could not verify/);
+    assert.deepEqual(await ask(bad), { recovery });
   // An invalid proposal is dropped; the cited answer still arrives.
   const cited = { answer: "Running.", citations: ["ALP-1"] };
   for (const invalid of [
@@ -393,44 +395,114 @@ test("Home replies cite real facts and may propose only registered work", async 
     { ...proposal, repositoryId: alpha.id },
   ]) {
     const result = await ask({ ...cited, proposal: invalid });
+    assert.ok(!("recovery" in result));
     assert.equal(result.answer, "Running.");
     assert.equal(result.proposal, undefined);
   }
   // Shortcut: a dropped proposal leaves an uncited reply with no evidence while tasks run.
-  await assert.rejects(
-    ask({ ...good, proposal: { ...proposal, brief: "Fail when rows > 1000" } }),
-    /could not verify/,
+  assert.deepEqual(
+    await ask({ ...good, proposal: { ...proposal, brief: "Fail when rows > 1000" } }),
+    { recovery: "invalid-route" },
   );
   // The chip pins the proposal to its repository; one for another repository is dropped.
   const stale = await ask({ ...cited, proposal }, { request: { ...home, repositoryId: beta.id } });
+  assert.ok(!("recovery" in stale));
   assert.equal(stale.answer, "Running.");
   assert.equal(stale.proposal, undefined);
-  assert.ok((await ask(good, { request: { ...home, repositoryId: alpha.id } })).proposal);
+  const focused = await ask(good, { request: { ...home, repositoryId: alpha.id } });
+  assert.ok(!("recovery" in focused) && focused.proposal);
+  const forge = { ...proposal, mode: "forge" };
+  assert.deepEqual(await ask({ ...good, proposal: forge }), {
+    ...good,
+    proposal: { ...forge, repositoryId: alpha.id },
+  });
   await assert.rejects(
     ask(good, { request: { ...home, repositoryId: crypto.randomUUID() } }),
     /Select the repository again/,
   );
 });
 
-test("Home keeps focused code questions and retains uncited answers on mismatch", async () => {
-  const question = { ...proposal, mode: "question", brief: "What does the app do?" };
-  const reply = { answer: "Checking.", citations: [], proposal: question };
-  const request = { ...home, repositoryId: alpha.id };
-  assert.deepEqual((await ask(reply, { request })).proposal, {
-    ...question,
-    repositoryId: alpha.id,
+const erfQuestion = "can u check the current recruit type options on ERF menu input fields?";
+const readProposal = { repository: alpha.name, brief: erfQuestion, mode: "question" };
+const readReply = { answer: "Checking.", citations: [], proposal: readProposal };
+const fence = (reply: unknown) => `\`\`\`json\n${JSON.stringify(reply)}\n\`\`\``;
+const acceptedRead = {
+  answer: "Read-only code question.",
+  citations: [],
+  proposal: { ...readProposal, repositoryId: alpha.id },
+};
+
+test("Home validates the read route separately from enclosed JSON display fields", async () => {
+  const request = { ...home, question: erfQuestion, repositoryId: alpha.id };
+  for (const output of [
+    readReply,
+    fence(readReply),
+    { ...readReply, answer: "Checking [1].", citations: ["AET-7"] },
+    fence({ ...readReply, answer: { unsupported: true }, citations: null }),
+    { proposal: readProposal },
+  ])
+    assert.deepEqual(await ask(output, { request }), acceptedRead);
+});
+
+test("Home refuses malformed read routes, prose and unresolved repository scopes", async () => {
+  const request = { ...home, question: erfQuestion, repositoryId: alpha.id };
+  for (const output of [
+    "Read the code for me.",
+    `Here you go: ${fence(readReply)}`,
+    `${fence(readReply)}\nThis is your reply.`,
+    `${fence(readReply)}\n${fence(readReply)}`,
+    fence([readReply]),
+    { ...readReply, extra: "not part of the envelope" },
+  ])
+    assert.deepEqual(await ask(output, { request }), { recovery: "invalid-reply" });
+  for (const patch of [
+    { brief: " " },
+    { brief: "x".repeat(2001) },
+    { brief: "<prompt>" },
+    { repository: undefined },
+  ])
+    assert.deepEqual(
+      await ask({ ...readReply, proposal: { ...readProposal, ...patch } }, { request }),
+      {
+        recovery: "invalid-route",
+      },
+    );
+  for (const repository of ["beta", "missing"])
+    assert.deepEqual(
+      await ask(
+        { ...readReply, proposal: { ...readProposal, repository } },
+        { request, tasks: [] },
+      ),
+      { recovery: "unresolved-repository" },
+    );
+  const repos = [alpha, { ...beta, name: alpha.name }];
+  assert.deepEqual(await ask(readReply, { repos }), { recovery: "unresolved-repository" });
+  const focused = await ask(readReply, { request: { ...request, repositoryId: beta.id }, repos });
+  assert.deepEqual(focused, {
+    ...acceptedRead,
+    proposal: { ...readProposal, repositoryId: beta.id },
   });
-  for (const repository of ["beta", "missing"]) {
-    assert.deepEqual(await ask({ ...reply, proposal: { ...question, repository } }, { request }), {
-      answer: "Checking.",
-      citations: [],
-    });
+});
+
+test("Home logs only fixed reply-validation categories", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const sentinel = "fixture-private-sentinel";
+  const request = { ...home, question: sentinel };
+  const repos = [{ ...alpha, name: sentinel }];
+  for (const [output, recovery] of [
+    [`raw ${sentinel}`, "invalid-reply"],
+    [{ ...readReply, proposal: { ...readProposal, brief: `<${sentinel}>` } }, "invalid-route"],
+    [readReply, "unresolved-repository"],
+    [{ answer: sentinel, citations: [sentinel] }, "unknown-citation"],
+    [{ answer: sentinel, citations: [] }, "missing-evidence"],
+  ]) {
+    assert.deepEqual(await ask(output, { request, repos }), { recovery });
+    assert.deepEqual(warn.mock.calls.at(-1)?.arguments, [
+      "Home First Mate reply rejected:",
+      recovery,
+    ]);
   }
-  const forge = { ...proposal, mode: "forge" };
-  assert.deepEqual((await ask({ ...reply, proposal: forge })).proposal, {
-    ...forge,
-    repositoryId: alpha.id,
-  });
+  assert.equal(warn.mock.callCount(), 5);
 });
 
 test("Home masks the proposed brief and the history it sends back", async () => {
@@ -461,6 +533,7 @@ test("Home masks the proposed brief and the history it sends back", async () => 
   );
   assert.doesNotMatch(prompt, /sensitive|ghp_|user@test|sk-abc|\/Users|hidden/);
   assert.match(prompt, /\[masked\]/);
+  assert.ok(!("recovery" in result));
   assert.match(result.proposal?.brief ?? "", /^Add export\nuse \[masked\] and\s*\[masked\]$/);
   assert.doesNotMatch(result.proposal?.brief ?? "", /sk-abc|Users/);
 });
@@ -487,7 +560,7 @@ test("a new Home ask supersedes the old one and shutdown cancels it", async (t) 
   // The failed ask above must not have taken the first one's place.
   const second = await runner.askHome({ ...home, question: "second", repositoryId: repository.id });
   await firstRejected;
-  assert.equal(second.answer, "Fine.");
+  assert.deepEqual(second, { answer: "Fine.", citations: [] });
   await assert.rejects(runner.askHome({ ...home, question: "" }));
   const hanging = runner.askHome({ ...home, question: "hang" });
   const cancelled = assert.rejects(hanging, /cancelled/);

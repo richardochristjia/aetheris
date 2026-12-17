@@ -57,7 +57,6 @@ import {
   chooseWorker,
   questionTask,
   questionLine,
-  questionStatus,
   draftedLine,
   nextCrew,
   nextKey,
@@ -608,10 +607,6 @@ test("questions prefer the exact selected worker then fall back only to eligible
   const expected = { ...proposal, ...selection, base: "HEAD", readOnly: true };
   assert.deepEqual(choose(...workers, selected), expected);
   assert.equal(choose(...workers).backend, "pi");
-  const task = summary({ crew: "ar", key: "APP-14", repository: "beta" });
-  assert.equal(questionStatus(task), "Argon is reading beta (APP-14)");
-  const failed = summary({ state: "failed", issue: "Sign in again." });
-  assert.throws(() => questionStatus(failed), /Sign in again/);
 });
 
 test("questionLine follows the task with status words and never the answer", () => {
