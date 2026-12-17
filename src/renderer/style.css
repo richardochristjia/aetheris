@@ -2225,6 +2225,16 @@ pre.hm-card-text {
 .hm-stack[data-sized] .hm-card {
   max-width: none;
 }
+/* A set height: the card (and an open thread) fill the item instead of hugging their content. */
+.hm-stack[data-sized] .hm-stack-card > :is(.hm-pair, .hm-card) {
+  min-height: 100%;
+}
+.hm-stack[data-sized] .hm-pair {
+  align-items: stretch;
+}
+.hm-stack[data-sized] .hm-pair > * {
+  height: auto;
+}
 /* Sized with Chat open: the card takes what the thread leaves, so the cluster sits at the thread's edge. */
 .hm-stack[data-sized] .hm-pair-open .hm-card {
   flex: 1 1 0;
