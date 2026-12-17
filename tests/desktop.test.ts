@@ -275,6 +275,12 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   await button("Graph").click();
   await page.getByText(/No helper activity/).waitFor();
   await button(/^Session$/).click();
+  await assert.rejects(
+    page.evaluate(() =>
+      window.aetheris.resume({ taskId: crypto.randomUUID(), generation: 1, text: "/approve" }),
+    ),
+    /Reply in plain text/,
+  );
   await page.getByLabel("Message the worker").fill("Keep the notes");
   await button("Steer now").click();
   await page.getByText(/steer received: Keep the notes/).waitFor();
