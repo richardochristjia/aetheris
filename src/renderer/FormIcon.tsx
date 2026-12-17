@@ -6,6 +6,7 @@ const paths = {
   repositories: "M3 5h7l2 3h9v12H3z",
   close: "M6 6l12 12M18 6 6 18",
   plus: "M5 12h14M12 5v14",
+  chevronLeft: "M15.5 5 8.5 12l7 7",
 };
 
 export function FormIcon({ name }: { name: keyof typeof paths }) {

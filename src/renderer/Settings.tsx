@@ -63,7 +63,8 @@ export function Settings({
         aria-label="Back to Home"
         onClick={onBack}
       >
-        ‹ Home <span className="st-esc">esc</span>
+        <FormIcon name="chevronLeft" />
+        Home <span className="st-esc">esc</span>
       </button>
       <div className="st-sheet glass">
         <h1 className="st-title">Settings</h1>
@@ -277,7 +278,7 @@ function RepositoriesSection() {
   const chosen = pickModel(models, stored);
   return (
     <>
-      <div className="section-heading">
+      <div className="st-repositories-heading">
         <h2>Repositories</h2>
         <button
           type="button"

@@ -2534,6 +2534,12 @@ pre.hm-card-text {
 .st-main [role="alert"] {
   color: var(--danger);
 }
+.st-repositories-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .st-preview {
   position: relative;
   background: rgba(7, 9, 14, 0.5);

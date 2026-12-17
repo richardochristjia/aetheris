@@ -2307,6 +2307,14 @@ test("desktop: Settings sits in front of the orbit, switches tabs, persists the 
     assert.equal(await settings.getByRole("tab", { name }).getAttribute("aria-selected"), "true");
   }
   await settings.getByRole("tab", { name: "Repositories" }).click();
+  const heading = await settings
+    .getByRole("heading", { name: "Repositories", exact: true })
+    .boundingBox();
+  const register = await settings.getByRole("button", { name: "Register…" }).boundingBox();
+  const content = await settings.locator(".st-main").boundingBox();
+  assert.ok(heading && register && content);
+  assert.ok(Math.abs(heading.y + heading.height / 2 - register.y - register.height / 2) < 1);
+  assert.equal(register.x + register.width, content.x + content.width);
   const model = settings.getByRole("combobox", { name: "First Mate model" });
   const last = model.locator("option", { hasText: "claude-b" });
   await last.waitFor({ state: "attached" });
