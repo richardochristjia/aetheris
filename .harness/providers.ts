@@ -1,8 +1,11 @@
+import { appendFileSync } from "node:fs";
 import { resolveCommands } from "../src/main/skills";
 import type { SessionBackend } from "../src/shared/contracts";
 import type { SessionAdapter, SessionContext, SessionSpec } from "../src/main/session/manager";
 
 export type Scenario = (spec: SessionSpec, context: SessionContext, brief: string) => Promise<void>;
+
+export const erfQuestion = "can u check the current recruit type options on ERF menu input fields?";
 
 function taskReply(facts: Record<string, string>) {
   return { answer: facts.session, citations: ["session"] };
@@ -38,8 +41,26 @@ export async function working(spec: SessionSpec, context: SessionContext, text: 
   if (spec.role === "first-mate") {
     const { question, facts } = JSON.parse(text.slice(text.lastIndexOf("\n") + 1));
     // A Home turn carries the registered repositories; a per-task turn carries `session`.
-    const reply = facts.repositories === undefined ? taskReply(facts) : homeReply(question, facts);
-    context.emit({ type: "text", text: JSON.stringify(reply) });
+    if (facts.repositories === undefined) {
+      context.emit({ type: "text", text: JSON.stringify(taskReply(facts)) });
+      return;
+    }
+    const trace = process.env.AETHERIS_FIXTURE_HOME_TRACE;
+    if (trace) appendFileSync(trace, "first-mate\n");
+    if (question === erfQuestion) {
+      const repository =
+        process.env.AETHERIS_FIXTURE_ERF_ROUTE === "unresolved"
+          ? "unregistered fixture repository"
+          : (facts.focus ?? facts.repositories.split(", ")[0]);
+      const routed = {
+        answer: "Checking [Recruit Type].",
+        citations: ["AET-7"],
+        proposal: { repository, brief: question, mode: "question" },
+      };
+      context.emit({ type: "text", text: `\`\`\`json\n${JSON.stringify(routed)}\n\`\`\`` });
+      return;
+    }
+    context.emit({ type: "text", text: JSON.stringify(homeReply(question, facts)) });
     return;
   }
   if (spec.readOnly) {
