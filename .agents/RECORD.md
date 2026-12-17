@@ -73,3 +73,10 @@ Entries are added or amended **only with human approval**.
 - (home) A new waiting or finished card reopens a closed card stack and comes to the front unless the user is typing inside the stack.
 - (home) Home's chat bar and stage stay centred whichever rails show.
 - (settings) The card stack size persists to the task store.
+- (home) An answered read-only question stays waiting on the user until they press Done.
+- (tasks) A read-only task's last answer persists to the task store.
+- (tasks) Close as done and Drop task end a task and keep its worktree.
+- (tasks) Continue resumes an interrupted task's session with the user's reply as its next prompt.
+- (home) A follow-up reply revises the task's existing answer card.
+- (home) Home's chat line follows a question task until the crewmate answers.
+- (briefing) First Mate passes the user's question to a read-only task without adding sub-questions.
