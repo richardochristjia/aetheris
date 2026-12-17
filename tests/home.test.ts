@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import type { TaskState, TaskSummary } from "../src/shared/contracts";
+import {
+  settingKey,
+  settingWrite,
+  type TaskState,
+  type TaskSummary,
+} from "../src/shared/contracts";
 import { attention, overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { planTabs } from "../src/renderer/home/plan-tabs";
@@ -55,6 +60,8 @@ import {
   wrapAngle,
   briefTitle,
   chooseWorker,
+  initialWorkerSelection,
+  parseWorkerPreference,
   findingsDraft,
   questionTask,
   questionLine,
@@ -678,6 +685,55 @@ test("a Forge proposal never falls back and preferences require an exact match",
     option: claude,
     mode: "ordinary",
   });
+});
+
+test("workerModel accepts only a strict Selection or Automatic without changing existing settings", () => {
+  const worker = { backend: "pi", provider: "offline", model: "demo", account: "second" };
+  const write = (value: unknown) => settingWrite.safeParse({ key: "workerModel", value });
+  assert.equal(settingKey.parse("workerModel"), "workerModel");
+  assert.ok(write(worker).success);
+  assert.ok(write(null).success);
+  for (const malformed of [
+    undefined,
+    "pi",
+    { ...worker, provider: "" },
+    { ...worker, token: "key" },
+  ]) {
+    assert.equal(write(malformed).success, false);
+    assert.equal(parseWorkerPreference(malformed), "unreadable");
+  }
+  assert.deepEqual(parseWorkerPreference(worker), worker);
+  assert.equal(parseWorkerPreference(null), null);
+  assert.ok(
+    settingWrite.safeParse({ key: "firstMateModel", value: modelKey({ ...worker, backend: "pi" }) })
+      .success,
+  );
+  assert.equal(
+    settingWrite.safeParse({ key: "firstMateModel", value: "X".repeat(16_384) }).success,
+    false,
+  );
+});
+
+test("initialWorkerSelection keeps a draft override or exact saved identity, never substitutes an unreadable default", () => {
+  const first = option("pi");
+  const saved = option("pi", { account: "second" });
+  const compatible = option("claude", { workflow: true });
+  const connections = [connection(first, saved), connection(compatible)];
+  const { backend, provider, account, model } = saved;
+  const preference = { backend, provider, account, model };
+  const chosen = initialWorkerSelection(connections, preference);
+  assert.deepEqual(chosen, preference);
+  assert.equal(chooseWorker(connections, "ordinary", chosen)?.option, saved);
+  assert.equal(chooseWorker(connections, "forge", chosen), undefined);
+  assert.equal(initialWorkerSelection(connections, preference, first), first);
+  assert.equal(initialWorkerSelection(connections, "unreadable", compatible), compatible);
+  assert.equal(initialWorkerSelection(connections, "unreadable"), undefined);
+  assert.equal(initialWorkerSelection(connections, null), first);
+  assert.equal(initialWorkerSelection(connections, null, undefined, "forge"), compatible);
+  assert.equal(initialWorkerSelection([], null), undefined);
+  const missing = { ...preference, account: "removed" };
+  assert.equal(initialWorkerSelection(connections, missing), missing);
+  assert.equal(chooseWorker(connections, "ordinary", missing), undefined);
 });
 
 test("findingsDraft leaves editable prompt space and carries only its displayed answer", () => {

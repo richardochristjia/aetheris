@@ -10,9 +10,15 @@ import {
   CREW_NAMES,
   chooseWorker,
   forgeUnavailable,
+  forgeWorkerPreference,
+  initialWorkerSelection,
   nextCrew,
   nextKey,
   type Proposal,
+  readWorkerPreference,
+  unavailableWorkerPreference,
+  unreadableWorkerPreference,
+  type WorkerPreference,
 } from "./model";
 import { WorkflowPicker } from "./WorkflowPicker";
 
@@ -21,6 +27,7 @@ export function ProposalCard({
   proposal,
   repository,
   taskCount,
+  rev,
   onStarted,
   onMore,
   onDecline,
@@ -29,38 +36,55 @@ export function ProposalCard({
   repository: Repository;
   /** Independent tasks are the only ones counted in rotation. */
   taskCount: number;
+  rev: number;
   onStarted: () => void;
   onMore: (draft: NewTaskDraft) => void;
   onDecline: () => void;
 }) {
   const [text, setText] = useState(proposal.brief);
   const [mode, setMode] = useState(proposal.mode);
-  const [connections, setConnections] = useState<Connection[]>();
+  const [workers, setWorkers] = useState<{
+    rev: number;
+    connections?: Connection[];
+    preference: WorkerPreference;
+  }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const crew = nextCrew(taskCount);
   const brief = text.trim();
-  const worker = connections && chooseWorker(connections, mode);
+  const resolved = workers?.rev === rev ? workers : undefined;
+  const connections = resolved?.connections;
+  const selection =
+    resolved && initialWorkerSelection(connections ?? [], resolved.preference, undefined, mode);
+  const worker = connections && selection && chooseWorker(connections, mode, selection);
   const unavailable =
     connections && !chooseWorker(connections, "forge") ? forgeUnavailable(connections) : undefined;
+  const status = !resolved
+    ? "Checking workers…"
+    : !connections
+      ? "Could not check connections. Refresh in More options."
+      : resolved.preference === "unreadable"
+        ? unreadableWorkerPreference
+        : worker
+          ? worker.option.label
+          : selection
+            ? chooseWorker(connections, "ordinary", selection)
+              ? forgeWorkerPreference
+              : unavailableWorkerPreference
+            : "No compatible worker selected";
 
   useEffect(() => {
     let current = true;
-    void window.aetheris
-      .discover()
-      .then((result) => {
-        if (current) setConnections(result);
-      })
-      .catch(() => {
-        if (current) {
-          setConnections([]);
-          setError("Could not check connections. Refresh in More options.");
-        }
-      });
+    void Promise.all([
+      window.aetheris.discover().catch(() => undefined),
+      readWorkerPreference(),
+    ]).then(([connections, preference]) => {
+      if (current) setWorkers({ rev, connections, preference });
+    });
     return () => {
       current = false;
     };
-  }, []);
+  }, [rev]);
 
   async function start() {
     if (busy || !brief || !worker) return;
@@ -133,9 +157,10 @@ export function ProposalCard({
                 onClick={() =>
                   onMore({
                     repositoryId: proposal.repositoryId,
-                    brief,
+                    brief: text,
                     mode,
-                    selection: worker?.option,
+                    selection,
+                    workerPreference: resolved?.preference,
                   })
                 }
               >
@@ -175,9 +200,9 @@ export function ProposalCard({
           />
           <p className="hm-card-crew">
             <Avatar agent={crew} size={18} />
-            <span>{CREW_NAMES[crew]} takes it</span> ·{" "}
-            {worker?.option.label ??
-              (connections ? "No compatible worker selected" : "Checking workers…")}
+            <span>
+              {CREW_NAMES[crew]} takes it · <span role="status">{status}</span>
+            </span>
           </p>
         </CardFrame>
       </form>

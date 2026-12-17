@@ -11,7 +11,7 @@ export function App() {
   const [settings, setSettings] = useState<SettingsSection>();
   const [labels, setLabels] = useState<LabelMode>("model");
   const [panels, setPanels] = useState(() => parsePanels(null));
-  // Bumped when Settings closes so Home re-reads the registry and the chosen First Mate model.
+  // Bumped when Settings closes so Home re-reads the registry and model preferences.
   const [rev, setRev] = useState(0);
 
   useEffect(() => {

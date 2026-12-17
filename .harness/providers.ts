@@ -6,6 +6,13 @@ import type { SessionAdapter, SessionContext, SessionSpec } from "../src/main/se
 export type Scenario = (spec: SessionSpec, context: SessionContext, brief: string) => Promise<void>;
 
 export const erfQuestion = "can u check the current recruit type options on ERF menu input fields?";
+export const alternateWorker = {
+  backend: "claude",
+  model: "demo",
+  account: "fixture-alternate-account-with-long-billing-identity-for-editing-tasks",
+  provider: "offline",
+} as const;
+export const alternateWorkerLabel = `Offline fixture provider with extended display name · ${alternateWorker.account} · Demo model with extended display name`;
 
 function taskReply(facts: Record<string, string>) {
   return { answer: facts.session, citations: ["session"] };
@@ -113,6 +120,18 @@ export function offlineAdapter(
             interventions: backend === "pi" ? ["steer", "follow-up"] : [],
             workflow,
           },
+          ...(backend === "claude" && process.env.AETHERIS_FIXTURE_ALTERNATE_WORKER === "1"
+            ? [
+                {
+                  ...alternateWorker,
+                  label: alternateWorkerLabel,
+                  roles: ["worker" as const],
+                  resume: true,
+                  interventions: [],
+                  workflow,
+                },
+              ]
+            : []),
         ],
       };
     },

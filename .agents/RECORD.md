@@ -93,3 +93,5 @@ Entries are added or amended **only with human approval**.
 - (settings) Action permission preferences persist locally per registered repository.
 - (tasks) Editing workers ask before eligible tool actions unless the user enables automatic approval for their repository.
 - (home) The Read code recovery action sends the submitted question to a read-only crewmate in an explicitly chosen repository without another First Mate request.
+- (settings) Aetheris persists one app-wide worker model preference for new editing tasks.
+- (tasks) An unavailable configured worker default requires an explicit replacement before a new editing task starts.

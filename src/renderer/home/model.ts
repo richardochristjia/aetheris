@@ -12,6 +12,7 @@ import {
   type Repository,
   type TaskDiff,
   type TaskSummary,
+  workerModelSetting,
 } from "../../shared/contracts";
 import type { Connection, ModelOption, Offer, Selection } from "../../shared/session";
 import { modelKey } from "./panels";
@@ -484,6 +485,42 @@ export function chooseWorker(
   return option && { option, mode };
 }
 
+export type WorkerPreference = Selection | null | "unreadable";
+
+export function parseWorkerPreference(value: unknown): WorkerPreference {
+  const parsed = workerModelSetting.safeParse(value);
+  return parsed.success ? parsed.data : "unreadable";
+}
+
+export async function readWorkerPreference(): Promise<WorkerPreference> {
+  try {
+    return parseWorkerPreference(await window.aetheris.getSetting("workerModel"));
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** Keep saved identities even when blocked, so discovery cannot substitute another account. */
+export function initialWorkerSelection(
+  connections: readonly Connection[],
+  preference: WorkerPreference,
+  explicit?: Selection,
+  mode: NewTaskDraft["mode"] = "ordinary",
+): Selection | undefined {
+  return (
+    explicit ??
+    (preference === null
+      ? chooseWorker(connections, mode)?.option
+      : preference === "unreadable"
+        ? undefined
+        : preference)
+  );
+}
+
+export const unreadableWorkerPreference = "Could not read the default worker. Choose a worker.";
+export const unavailableWorkerPreference = "Default worker unavailable. Choose a replacement.";
+export const forgeWorkerPreference = "Default worker does not support Forge. Choose a replacement.";
+
 export function forgeUnavailable(connections: readonly Connection[]) {
   return (
     connections.find((c) => c.workflowIssue)?.workflowIssue ?? "No connected worker supports Forge."
@@ -690,6 +727,7 @@ export interface NewTaskDraft {
   mode: "ordinary" | "forge";
   base?: string;
   selection?: Selection;
+  workerPreference?: WorkerPreference;
   origin?: { source: FindingsSource; key: string; crew: Crew; trimmed: boolean };
 }
 
