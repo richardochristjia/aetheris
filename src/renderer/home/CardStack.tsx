@@ -139,7 +139,8 @@ export function CardStack({
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     const from = { x: event.clientX, y: event.clientY };
-    let latest: CardSize = { width: rect.width, height: rect.height };
+    // Stays null on a bare click, so a click never pins the current size.
+    let latest: CardSize | null = null;
     const move = (e: PointerEvent) => {
       latest = clampCardSize(
         {
@@ -155,7 +156,7 @@ export function CardStack({
       target.removeEventListener("pointerup", end);
       target.removeEventListener("pointercancel", end);
       setDrag(null);
-      onCardSize(latest);
+      if (latest) onCardSize(latest);
     };
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", end);
