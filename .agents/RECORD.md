@@ -86,3 +86,5 @@ Entries are added or amended **only with human approval**.
 - (home) Home cards display images explicitly attached by their worker rather than loading paths or URLs from reply text.
 - (tasks) Worker image attachments are sourced from the task’s own worktree.
 - (tasks) Aetheris retains each task’s latest successful image attachment set independently of the original files.
+- (settings) Action permission preferences persist locally per registered repository.
+- (tasks) Editing workers ask before eligible tool actions unless the user enables automatic approval for their repository.

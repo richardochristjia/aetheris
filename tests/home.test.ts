@@ -699,7 +699,14 @@ test("the next key follows the repository's task count and the next crewmate rot
 });
 
 test("proposed rows carry the next key and crewmate and skip a repository that left", () => {
-  const repository = { id: "r1", name: "payroll", path: "/x", prefix: "PAY", tasks: 2 };
+  const repository = {
+    id: "r1",
+    name: "payroll",
+    path: "/x",
+    prefix: "PAY",
+    tasks: 2,
+    actionPermissionMode: "ask",
+  } as const;
   const proposal = (id: number, repositoryId: string, brief: string): Proposal => ({
     id,
     repositoryId,

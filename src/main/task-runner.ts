@@ -14,6 +14,8 @@ import {
   type RenamePrefixRequest,
   renamePrefixRequest,
   type Repository,
+  type RepositoryActionPermissionWrite,
+  repositoryActionPermissionWrite,
   repositoryId,
   resumeRequest,
   type ResumeRequest,
@@ -115,6 +117,10 @@ export class TaskRunner {
       (key, images) => {
         if (!this.closing && this.current.get(key.taskId)?.sessionId === key.sessionId)
           return this.store.saveAttachments(key.taskId, key.generation, images);
+      },
+      (key) => {
+        if (!this.closing && this.current.get(key.taskId)?.sessionId === key.sessionId)
+          return this.store.taskActionPermissionMode(key.taskId, key.generation);
       },
     );
   }
@@ -445,6 +451,11 @@ export class TaskRunner {
   renamePrefix(input: RenamePrefixRequest) {
     const { id, prefix } = renamePrefixRequest.parse(input);
     repositoryAction(() => this.store.renamePrefix(id, prefix));
+  }
+
+  setRepositoryActionPermission(input: RepositoryActionPermissionWrite) {
+    const { id, mode } = repositoryActionPermissionWrite.parse(input);
+    repositoryAction(() => this.store.setRepositoryActionPermission(id, mode));
   }
 
   removeRepository(id: string) {

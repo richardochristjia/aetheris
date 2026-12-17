@@ -8,6 +8,7 @@ import {
   controlRequest,
   newTask,
   renamePrefixRequest,
+  repositoryActionPermissionWrite,
   repositoryId,
   resumeRequest,
   closeRequest,
@@ -141,6 +142,12 @@ function start() {
     if (!input.success)
       throw new Error("Use three capital letters or digits, starting with a letter.");
     return worker.request({ type: "rename-prefix", input: input.data });
+  });
+  ipcMain.handle("repositories:set-action-permission", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = repositoryActionPermissionWrite.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid repository action permission.");
+    return worker.request({ type: "set-repository-action-permission", input: input.data });
   });
   ipcMain.handle("repositories:remove", (event, ...args) => {
     validate(event, args.length, 1);

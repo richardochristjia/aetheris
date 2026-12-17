@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { BriefingModel, SessionBackend } from "../../shared/contracts";
+import type { ActionPermissionMode, BriefingModel, SessionBackend } from "../../shared/contracts";
 import {
   answer,
   attachmentLimits,
@@ -126,7 +126,16 @@ export class SessionManager {
       key: SessionKey,
       images: ImageSnapshot[],
     ) => ImageAttachment[] | undefined,
+    private readonly actionPermissionMode?: (key: SessionKey) => ActionPermissionMode | undefined,
   ) {}
+
+  private autoAllowsPermission(key: SessionKey) {
+    try {
+      return this.actionPermissionMode?.(key) === "auto-allow";
+    } catch {
+      return false;
+    }
+  }
 
   private async discoverOne(adapter: SessionAdapter): Promise<Connection> {
     try {
@@ -255,6 +264,8 @@ export class SessionManager {
   }
 
   private context(run: Run): SessionContext {
+    const current = () =>
+      !run.ended && !run.controller.signal.aborted && this.runs.get(run.key.taskId) === run;
     return {
       signal: run.controller.signal,
       ...(run.attachmentEnabled && {
@@ -279,7 +290,7 @@ export class SessionManager {
       },
       request: async (offer) => {
         if (
-          run.ended ||
+          !current() ||
           run.awaitingFreshPrompt ||
           run.spec.role !== "worker" ||
           run.spec.readOnly ||
@@ -287,6 +298,7 @@ export class SessionManager {
           offer.revision <= (run.revisions.get(offer.id) ?? 0)
         )
           return;
+        run.revisions.set(offer.id, offer.revision);
         if (offer.kind === "plan") {
           for (const { offer: old } of run.pending.values()) {
             if (old.kind === "plan") this.resolve(run, old.id, old.revision);
@@ -294,7 +306,9 @@ export class SessionManager {
         }
         const previous = run.pending.get(offer.id);
         if (previous) this.resolve(run, offer.id, previous.offer.revision);
-        run.revisions.set(offer.id, offer.revision);
+        if (!current() || run.revisions.get(offer.id) !== offer.revision) return;
+        if (offer.kind === "permission" && this.autoAllowsPermission(run.key))
+          return { kind: "permission", id: offer.id, revision: offer.revision, allow: true };
         return new Promise((resolve) => {
           run.pending.set(offer.id, { offer, resolve });
           this.send(run, { type: "state", state: "awaiting-input" });

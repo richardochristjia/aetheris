@@ -153,12 +153,16 @@ export const crewNames: Record<Crew, string> = {
   kr: "Krypton",
   rn: "Radon",
 };
+export const actionPermissionMode = z.enum(["ask", "auto-allow"]);
+export type ActionPermissionMode = z.infer<typeof actionPermissionMode>;
+
 export interface Repository {
   id: string;
   name: string;
   path: string;
   prefix: string;
   tasks: number;
+  actionPermissionMode: ActionPermissionMode;
 }
 
 export interface TaskDiff {
@@ -220,6 +224,11 @@ export const renamePrefixRequest = z.strictObject({
   prefix: z.string().regex(/^[A-Z][A-Z0-9]{2}$/),
 });
 export type RenamePrefixRequest = z.infer<typeof renamePrefixRequest>;
+export const repositoryActionPermissionWrite = z.strictObject({
+  id: repositoryId,
+  mode: actionPermissionMode,
+});
+export type RepositoryActionPermissionWrite = z.infer<typeof repositoryActionPermissionWrite>;
 
 export const settingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel", "cardSize"]);
 export type SettingKey = z.infer<typeof settingKey>;
@@ -234,6 +243,7 @@ export interface DesktopBridge {
   // Opens the folder dialog; null when it is cancelled.
   registerRepository(): Promise<Repository | null>;
   renamePrefix(input: RenamePrefixRequest): Promise<void>;
+  setRepositoryActionPermission(input: RepositoryActionPermissionWrite): Promise<void>;
   removeRepository(id: string): Promise<void>;
   getSetting(key: SettingKey): Promise<unknown>;
   setSetting(input: SettingWrite): Promise<void>;

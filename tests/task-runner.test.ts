@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { mock } from "node:test";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import sharp from "sharp";
-import { git, gitFixture } from "../.harness/fixture";
+import { git, gitFixture, threeRepositories } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
 import { SessionError, type SessionContext } from "../src/main/session/manager";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
@@ -393,10 +393,113 @@ test("repository actions reach the renderer as session errors and start resolves
   );
   assert.throws(() => runner.renamePrefix({ id: repository.id, prefix: "abc" }));
   assert.equal(runner.setting("focus"), null);
+  assert.throws(
+    () => runner.setRepositoryActionPermission({ id: crypto.randomUUID(), mode: "auto-allow" }),
+    (error) => error instanceof SessionError && /Unknown repository/.test(error.message),
+  );
+  for (const input of [
+    { id: repository.id, mode: true },
+    { id: "invalid", mode: "auto-allow" },
+    { id: repository.id, mode: "auto-allow", path: project },
+  ])
+    assert.throws(() => runner.setRepositoryActionPermission(input as never));
+  assert.throws(() =>
+    runner.setSetting({
+      key: `repository:${repository.id}:action-permission`,
+      value: "auto-allow",
+    } as never),
+  );
+  assert.equal(runner.repositories()[0].actionPermissionMode, "ask");
   runner.setSetting({ key: "focus", value: { repository: repository.id } });
   assert.deepEqual(runner.setting("focus"), { repository: repository.id });
   assert.throws(() => runner.setSetting({ key: "panels", value: "x".repeat(20_000) }));
   await runner.shutdown();
+});
+
+test("running and resumed Pi, Claude and Antigravity workers use their own repository’s current action permission", async (t) => {
+  const { projects, profile } = threeRepositories(t);
+  const contexts = new Map<string, SessionContext>();
+  const scenario: Scenario = async (spec, context) => {
+    contexts.set(spec.taskId, context);
+  };
+  const backends = ["pi", "claude", "antigravity"] as const;
+  const adapters = backends.map((backend) => offlineAdapter(backend, scenario));
+  const runner = new TaskRunner(profile, adapters);
+  await runner.discover();
+  const trusted = await runner.registerRepository(projects[0]);
+  const other = await runner.registerRepository(projects[1]);
+  const start = (repositoryId: string, backend: (typeof backends)[number]) =>
+    runner.startTask({ ...selection, backend, repositoryId, brief: backend, base: "main" });
+  const trustedTasks = await Promise.all(backends.map((backend) => start(trusted.id, backend)));
+  const unrelated = await start(other.id, "pi");
+  runner.setSetting({ key: "focus", value: trusted.id });
+  const offer = {
+    kind: "permission",
+    id: "tool",
+    revision: 1,
+    tool: "Bash",
+    detail: "pwd",
+  } as const;
+  const pending = trustedTasks.map((task) => contexts.get(task.id)?.request(offer));
+  const askUnrelated = contexts.get(unrelated.id)?.request(offer);
+  const find = (id: string) => runner.list().find((task) => task.id === id);
+  runner.setRepositoryActionPermission({ id: trusted.id, mode: "auto-allow" });
+  for (const task of trustedTasks) {
+    const ctx = contexts.get(task.id);
+    assert.ok(ctx);
+    const before = find(task.id)?.conversation;
+    assert.ok(before);
+    assert.deepEqual(before.offers, [offer]);
+    const fresh = { ...offer, id: "fresh" };
+    assert.deepEqual(await ctx.request(fresh), {
+      kind: "permission",
+      id: fresh.id,
+      revision: 1,
+      allow: true,
+    });
+    assert.deepEqual(find(task.id)?.conversation?.offers, [offer]);
+    runner.respond({
+      session: before.session,
+      answer: { kind: "permission", id: offer.id, revision: 1, allow: false },
+    });
+    assert.equal(find(task.id)?.state, "active");
+  }
+  for (const decision of pending) assert.equal((await decision)?.kind, "permission");
+  assert.deepEqual(find(unrelated.id)?.conversation?.offers, [offer]);
+
+  runner.setRepositoryActionPermission({ id: trusted.id, mode: "ask" });
+  const [pi] = trustedTasks;
+  const revoked = { ...offer, revision: 2 };
+  const decision = contexts.get(pi.id)?.request(revoked);
+  assert.deepEqual(find(pi.id)?.conversation?.offers, [revoked]);
+  await runner.shutdown();
+  assert.equal(await decision, undefined);
+  assert.equal(await askUnrelated, undefined);
+
+  const restarted = new TaskRunner(profile, adapters);
+  assert.equal(restarted.repositories()[0].actionPermissionMode, "ask");
+  for (const task of trustedTasks)
+    await restarted.resume({ taskId: task.id, generation: 1, text: "Continue" });
+  const resumedContext = contexts.get(pi.id);
+  assert.ok(resumedContext);
+  const restored = resumedContext.request(offer);
+  assert.deepEqual(restarted.list().find(({ id }) => id === pi.id)?.conversation?.offers, [offer]);
+  resumedContext.withdraw(offer.id, 1);
+  assert.equal(await restored, undefined);
+  restarted.setRepositoryActionPermission({ id: trusted.id, mode: "auto-allow" });
+  for (const task of trustedTasks) {
+    assert.deepEqual(await contexts.get(task.id)?.request(revoked), {
+      kind: "permission",
+      id: revoked.id,
+      revision: 2,
+      allow: true,
+    });
+    const resumed = restarted.list().find(({ id }) => id === task.id);
+    assert.equal(resumed?.generation, 2);
+    assert.equal(resumed.state, "active");
+    assert.deepEqual(resumed.conversation?.offers, []);
+  }
+  await restarted.shutdown();
 });
 
 test("registering a folder that is not a repository root is refused", async (t) => {

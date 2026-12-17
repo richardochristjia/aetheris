@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld("aetheris", {
   listRepositories: () => ipcRenderer.invoke("repositories:list"),
   registerRepository: () => ipcRenderer.invoke("repositories:register"),
   renamePrefix: (input) => ipcRenderer.invoke("repositories:rename-prefix", input),
+  setRepositoryActionPermission: (input) =>
+    ipcRenderer.invoke("repositories:set-action-permission", input),
   removeRepository: (id) => ipcRenderer.invoke("repositories:remove", id),
   getSetting: (key) => ipcRenderer.invoke("settings:get", key),
   setSetting: (input) => ipcRenderer.invoke("settings:set", input),

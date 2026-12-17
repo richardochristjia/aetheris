@@ -10,6 +10,7 @@ import type {
   ResumeRequest,
   RenamePrefixRequest,
   Repository,
+  RepositoryActionPermissionWrite,
   Response,
   ReviewRequest,
   SettingKey,
@@ -39,6 +40,7 @@ export type Command =
   | { type: "repositories" }
   | { type: "register-repository"; path: string }
   | { type: "rename-prefix"; input: RenamePrefixRequest }
+  | { type: "set-repository-action-permission"; input: RepositoryActionPermissionWrite }
   | { type: "remove-repository"; id: string }
   | { type: "get-setting"; key: SettingKey }
   | { type: "set-setting"; input: SettingWrite }
@@ -60,6 +62,7 @@ export type Results = {
   repositories: Repository[];
   "register-repository": Repository;
   "rename-prefix": undefined;
+  "set-repository-action-permission": undefined;
   "remove-repository": undefined;
   "get-setting": unknown;
   "set-setting": undefined;
@@ -87,6 +90,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.registerRepository(command.path);
       case "rename-prefix":
         return runner.renamePrefix(command.input);
+      case "set-repository-action-permission":
+        return runner.setRepositoryActionPermission(command.input);
       case "remove-repository":
         return runner.removeRepository(command.id);
       case "get-setting":

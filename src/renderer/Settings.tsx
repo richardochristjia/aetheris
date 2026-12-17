@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BriefingModel, Repository } from "../shared/contracts";
+import type { ActionPermissionMode, BriefingModel, Repository } from "../shared/contracts";
 import { FormIcon } from "./FormIcon";
 import { Avatar } from "./home/Avatar";
 import type { LabelMode } from "./home/model";
@@ -247,6 +247,10 @@ function RepositoriesSection() {
   const [stored, setStored] = useState<unknown>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
+  const [confirming, setConfirming] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  const cancel = useRef<HTMLButtonElement>(null);
   const reload = useCallback(
     () =>
       window.aetheris
@@ -267,14 +271,30 @@ function RepositoriesSection() {
       .catch(() => {});
   }, [reload]);
   const run = async (action: () => Promise<unknown>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
     setError(undefined);
     try {
       await action();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "That did not work.");
+      setError(failure instanceof Error ? failure.message : "Could not save repository changes.");
+    } finally {
+      await reload();
+      inFlight.current = false;
+      setSaving(false);
     }
-    await reload();
   };
+  const saveActionPermission = (id: string, mode: ActionPermissionMode) => {
+    setConfirming(undefined);
+    return run(async () => {
+      await window.aetheris.setRepositoryActionPermission({ id, mode });
+      setRepositories((rows) =>
+        rows.map((r) => (r.id === id ? { ...r, actionPermissionMode: mode } : r)),
+      );
+    });
+  };
+  const locked = saving || confirming !== undefined;
   const chosen = pickModel(models, stored);
   return (
     <>
@@ -283,6 +303,7 @@ function RepositoriesSection() {
         <button
           type="button"
           className="btn btn-primary"
+          disabled={locked}
           onClick={() => run(() => window.aetheris.registerRepository())}
         >
           <FormIcon name="plus" />
@@ -294,51 +315,108 @@ function RepositoriesSection() {
       {repositories.length === 0 ? (
         <p>Register a repository to get started.</p>
       ) : (
-        <h3 className="st-sub">Repository / Prefix</h3>
+        <>
+          <h3 className="st-sub">Action permissions</h3>
+          <p>
+            Changing a repository’s mode only affects future tool requests. Questions and plan
+            approvals still ask.
+          </p>
+        </>
       )}
-      <ul className="st-list">
+      <div role="status">{saving ? "Saving repository changes…" : ""}</div>
+      <ul className="st-list" aria-busy={saving}>
         {repositories.map((r) => {
           const draft = drafts[r.id] ?? r.prefix;
+          const permissionControl = `action-permission-${r.id}`;
           return (
-            <li key={r.id} className="st-row">
-              <FormIcon name="repositories" />
-              <span className="st-grow">
-                {r.name}{" "}
-                <span className="st-dim">
-                  {r.tasks} {r.tasks === 1 ? "task" : "tasks"}
+            <li key={r.id}>
+              <div className="st-row">
+                <FormIcon name="repositories" />
+                <span className="st-grow">
+                  {r.name}{" "}
+                  <span className="st-dim">
+                    {r.tasks} {r.tasks === 1 ? "task" : "tasks"}
+                  </span>
                 </span>
-              </span>
-              <input
-                aria-label={`Prefix for ${r.name}`}
-                value={draft}
-                maxLength={3}
-                onChange={(event) =>
-                  setDrafts({ ...drafts, [r.id]: event.target.value.toUpperCase() })
-                }
-              />
-              <button
-                type="button"
-                className="btn btn-well btn-sm"
-                aria-label={`Rename prefix of ${r.name}`}
-                disabled={draft === r.prefix}
-                onClick={() =>
-                  run(() => window.aetheris.renamePrefix({ id: r.id, prefix: draft })).then(() =>
-                    setDrafts(({ [r.id]: _, ...rest }) => rest),
-                  )
-                }
-              >
-                Rename prefix
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                aria-label={`Remove ${r.name}`}
-                disabled={r.tasks > 0}
-                title={r.tasks > 0 ? "Repositories with tasks cannot be removed" : undefined}
-                onClick={() => run(() => window.aetheris.removeRepository(r.id))}
-              >
-                Remove
-              </button>
+                <select
+                  id={permissionControl}
+                  aria-label={`Action permissions for ${r.name}`}
+                  value={r.actionPermissionMode}
+                  disabled={locked}
+                  onChange={(event) => {
+                    if (event.target.value === "auto-allow") {
+                      setConfirming(r.id);
+                      requestAnimationFrame(() => cancel.current?.focus());
+                    } else {
+                      void saveActionPermission(r.id, "ask");
+                    }
+                  }}
+                >
+                  <option value="ask">Ask each time</option>
+                  <option value="auto-allow">Auto-allow</option>
+                </select>
+                <input
+                  aria-label={`Prefix for ${r.name}`}
+                  value={draft}
+                  maxLength={3}
+                  disabled={locked}
+                  onChange={(event) =>
+                    setDrafts({ ...drafts, [r.id]: event.target.value.toUpperCase() })
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn btn-well btn-sm"
+                  aria-label={`Rename prefix of ${r.name}`}
+                  disabled={locked || draft === r.prefix}
+                  onClick={() =>
+                    run(() => window.aetheris.renamePrefix({ id: r.id, prefix: draft })).then(() =>
+                      setDrafts(({ [r.id]: _, ...rest }) => rest),
+                    )
+                  }
+                >
+                  Rename prefix
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  aria-label={`Remove ${r.name}`}
+                  disabled={locked || r.tasks > 0}
+                  title={r.tasks > 0 ? "Repositories with tasks cannot be removed" : undefined}
+                  onClick={() => run(() => window.aetheris.removeRepository(r.id))}
+                >
+                  Remove
+                </button>
+              </div>
+              {confirming === r.id && (
+                <fieldset aria-label={`Enable Auto-allow for ${r.name}?`}>
+                  <p id={`action-permission-warning-${r.id}`}>
+                    Enable Auto-allow for {r.name}? Editing workers can run eligible actions without
+                    asking. Shell commands can access files outside the checkout.
+                  </p>
+                  <button
+                    ref={cancel}
+                    type="button"
+                    className="btn btn-well btn-sm"
+                    aria-describedby={`action-permission-warning-${r.id}`}
+                    onClick={() => {
+                      setConfirming(undefined);
+                      requestAnimationFrame(() =>
+                        document.getElementById(permissionControl)?.focus(),
+                      );
+                    }}
+                  >
+                    Cancel
+                  </button>{" "}
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => saveActionPermission(r.id, "auto-allow")}
+                  >
+                    Enable Auto-allow
+                  </button>
+                </fieldset>
+              )}
             </li>
           );
         })}

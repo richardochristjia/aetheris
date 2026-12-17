@@ -7,7 +7,14 @@ import {
   type SessionResume,
   type SessionSpec,
 } from "../src/main/session/manager";
-import type { ModelOption, Offer, Selection, SessionEvent } from "../src/shared/session";
+import type { ActionPermissionMode } from "../src/shared/contracts";
+import type {
+  ModelOption,
+  Offer,
+  Selection,
+  SessionEvent,
+  SessionKey,
+} from "../src/shared/session";
 
 const chosen: Selection = { backend: "pi", provider: "example", account: "opaque", model: "small" };
 const spec = {
@@ -25,7 +32,10 @@ const permission = {
   detail: "README",
 } as const satisfies Offer;
 
-function fixture(overrides: Partial<ModelOption> = {}) {
+function fixture(
+  overrides: Partial<ModelOption> = {},
+  actionPermissionMode?: (key: SessionKey) => ActionPermissionMode,
+) {
   const events: SessionEvent[] = [];
   const references: SessionResume[] = [];
   const calls: string[] = [];
@@ -67,12 +77,18 @@ function fixture(overrides: Partial<ModelOption> = {}) {
     [adapter],
     (e) => events.push(e),
     (_key, ref) => references.push(ref),
+    undefined,
+    actionPermissionMode,
   );
   return { manager, adapter, events, references, calls, contexts };
 }
 
 test("read-only refuses workflow and Antigravity on open and resume, and never offers", async () => {
-  const { manager, calls, contexts, events } = fixture();
+  let lookups = 0;
+  const { manager, calls, contexts, events } = fixture({}, () => {
+    lookups++;
+    return "auto-allow";
+  });
   const worker = { ...spec, readOnly: true };
   const workflow = { ...worker, workflow: { skillRoots: ["/ignored"] } };
   const agy = { ...worker, selection: { ...chosen, backend: "antigravity" } } as const;
@@ -90,6 +106,7 @@ test("read-only refuses workflow and Antigravity on open and resume, and never o
   const key = await manager.open(worker);
   assert.equal(await contexts[0].request(permission), undefined);
   assert.ok(!events.some((e) => e.data.type === "offer"));
+  assert.equal(lookups, 0);
   await manager.close(key);
 });
 
@@ -148,8 +165,75 @@ test("requests bind to a single session, kind and revision; stop revokes request
   assert.deepEqual(calls, ["open", "stop", "close"]);
 });
 
+test("auto-allow answers only a new permission, retaining revisions and unrelated decisions", async () => {
+  let mode: ActionPermissionMode = "ask";
+  const lookedUp: SessionKey[] = [];
+  const { manager, contexts, events } = fixture({}, (key) => {
+    lookedUp.push(key);
+    return mode;
+  });
+  const key = await manager.open(spec);
+  const [ctx] = contexts;
+  const original = ctx.request(permission);
+  const question = { kind: "question", id: "question", revision: 1, text: "Which notes?" } as const;
+  const plan = { kind: "plan", id: "plan", revision: 1, text: "Update notes" } as const;
+  const asked = ctx.request(question);
+  const proposed = ctx.request(plan);
+
+  mode = "auto-allow";
+  const fresh = { ...permission, id: "other-action" };
+  const grant = { kind: "permission", id: fresh.id, revision: 1, allow: true } as const;
+  const before = events.length;
+  assert.deepEqual(await ctx.request(fresh), grant);
+  assert.equal(events.length, before);
+  assert.equal(await ctx.request(fresh), undefined);
+  assert.equal(await ctx.request({ ...fresh, revision: Infinity }), undefined);
+  assert.throws(() => manager.answer(key, grant), /expired/);
+  assert.deepEqual(lookedUp, [key, key]);
+
+  const upgraded = ctx.request({ ...permission, revision: 2 });
+  assert.equal(await original, undefined);
+  assert.deepEqual(await upgraded, { ...grant, id: permission.id, revision: 2 });
+  assert.deepEqual(
+    events.slice(before).map(({ data }) => data),
+    [{ type: "expired", id: permission.id, revision: 1 }],
+  );
+  const questionAnswer = {
+    id: question.id,
+    revision: 1,
+    kind: "question",
+    text: "Latest",
+  } as const;
+  const planAnswer = { id: plan.id, revision: 1, kind: "plan", approve: false } as const;
+  manager.answer(key, questionAnswer);
+  manager.answer(key, planAnswer);
+  assert.deepEqual(await asked, questionAnswer);
+  assert.deepEqual(await proposed, planAnswer);
+
+  await manager.stop(key);
+  assert.equal(await ctx.request({ ...fresh, revision: 2 }), undefined);
+  assert.deepEqual(lookedUp, [key, key, key]);
+  await manager.close(key);
+});
+
+test("an unavailable action permission lookup still publishes a permission card", async () => {
+  const { manager, contexts, events } = fixture({}, () => {
+    throw new Error("Storage unavailable");
+  });
+  const key = await manager.open(spec);
+  const pending = contexts[0].request(permission);
+  assert.deepEqual(events.at(-1)?.data, { type: "offer", offer: permission });
+  contexts[0].withdraw(permission.id, permission.revision);
+  assert.equal(await pending, undefined);
+  await manager.close(key);
+});
+
 test("resume passes only the original handle; duplicate and prior-generation updates are ignored", async () => {
-  const { manager, contexts, references, calls, events } = fixture();
+  const lookups: SessionKey[] = [];
+  const { manager, contexts, references, calls, events } = fixture({}, (key) => {
+    lookups.push(key);
+    return "auto-allow";
+  });
   const key = await manager.open(spec);
   const ref = { backend: "pi", sessionFile: "/private/transcript" } as const;
   contexts[0].reference(ref);
@@ -162,9 +246,18 @@ test("resume passes only the original handle; duplicate and prior-generation upd
   contexts[0].emit({ type: "text", text: "late" });
   contexts[0].reference({ ...ref, sessionFile: "late" });
   contexts[1].emit({ type: "text", text: "replayed" }, "event");
+  assert.equal(await contexts[0].request(permission), undefined);
   assert.equal(await contexts[1].request(permission), undefined);
+  assert.deepEqual(lookups, []);
   assert.deepEqual(calls, ["open", "close", "resume"]);
   await manager.prompt(resumed, "fresh reply");
+  assert.deepEqual(await contexts[1].request(permission), {
+    kind: "permission",
+    id: permission.id,
+    revision: 1,
+    allow: true,
+  });
+  assert.deepEqual(lookups, [resumed]);
   contexts[1].emit({ type: "text", text: "current" }, "event");
   assert.deepEqual(
     events.filter((e) => e.data.type === "text").map((e) => e.sessionId),
@@ -214,7 +307,17 @@ test("First Mate cannot receive or approve requests; unavailable clients are iso
     },
   };
   const events: SessionEvent[] = [];
-  const manager = new SessionManager([broken, adapter], (e) => events.push(e));
+  let lookups = 0;
+  const manager = new SessionManager(
+    [broken, adapter],
+    (e) => events.push(e),
+    undefined,
+    undefined,
+    () => {
+      lookups++;
+      return "auto-allow";
+    },
+  );
   const connections = await manager.discover();
   assert.deepEqual(connections[0].options, []);
   assert.doesNotMatch(JSON.stringify(connections), /secret/);
@@ -234,5 +337,6 @@ test("First Mate cannot receive or approve requests; unavailable clients are iso
     () => manager.answer(key, { kind: "permission", id: permission.id, revision: 1, allow: true }),
     /expired/,
   );
+  assert.equal(lookups, 0);
   await manager.close(key);
 });
