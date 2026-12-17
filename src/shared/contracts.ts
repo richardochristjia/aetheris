@@ -67,7 +67,13 @@ export interface HomeBriefing extends Briefing {
 export const resumeRequest = z.strictObject({
   taskId: z.uuid(),
   generation: z.int().positive(),
-  text: z.string().trim().min(1).max(8000).optional(),
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(8000)
+    .refine((text) => !text.startsWith("/"), "Reply in plain text.")
+    .optional(),
 });
 export type ResumeRequest = z.infer<typeof resumeRequest>;
 export const closeRequest = z.strictObject({

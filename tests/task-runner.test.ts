@@ -637,6 +637,13 @@ test("resume with text sends the reply as the first prompt of the new session", 
   await nextTurn();
   await first.shutdown();
   const restarted = new TaskRunner(profile, [adapter]);
+  await assert.rejects(
+    restarted.resume({ taskId: task.id, generation: 1, text: "/exit" }),
+    /plain text/,
+  );
+  assert.equal(prompts.length, 1);
+  assert.equal(restarted.list()[0].state, "interrupted");
+  assert.equal(restarted.list()[0].generation, 1);
   await restarted.resume({ taskId: task.id, generation: 1, text: "Go deeper" });
   await nextTurn();
   assert.equal(prompts.length, 2);
