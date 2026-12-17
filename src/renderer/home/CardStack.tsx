@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -108,6 +109,9 @@ export function CardStack({
   const [bounds, setBounds] = useState<CardSize>({ width: Infinity, height: Infinity });
   const [drag, setDrag] = useState<CardSize | null>(null);
   const size = expanded ? null : (drag ?? parseCardSize(cardSize, bounds));
+  const sizedStyle: (CSSProperties & { "--hm-stack-height": string }) | undefined = size
+    ? { width: size.width, maxWidth: "none", "--hm-stack-height": `${size.height}px` }
+    : undefined;
   const body = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const busy = () => body.current?.querySelector('fieldset:disabled, [aria-busy="true"]');
@@ -144,7 +148,7 @@ export function CardStack({
       latest = clampCardSize(
         {
           width: wide ? rect.width + 2 * (e.clientX - from.x) : rect.width,
-          height: tall ? rect.height + (e.clientY - from.y) : rect.height,
+          height: tall ? rect.height + (e.clientY - from.y) : (size?.height ?? rect.height),
         },
         bounds,
       );
@@ -171,7 +175,10 @@ export function CardStack({
     event.preventDefault();
     onCardSize(
       clampCardSize(
-        { width: rect.width + step[0] * STEP, height: rect.height + step[1] * STEP },
+        {
+          width: rect.width + step[0] * STEP,
+          height: step[1] ? rect.height + step[1] * STEP : (size?.height ?? rect.height),
+        },
         bounds,
       ),
     );
@@ -226,7 +233,7 @@ export function CardStack({
     <section
       ref={stack}
       className={view === "list" ? "hm-stack hm-list" : "hm-stack"}
-      style={size ? { width: size.width, height: size.height, maxWidth: "none" } : undefined}
+      style={sizedStyle}
       data-sized={size ? "" : undefined}
       aria-label={view === "list" ? "Waiting cards" : "Cards"}
     >

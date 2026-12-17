@@ -97,7 +97,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 6) {
+      } else if (version > 7) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -112,6 +112,14 @@ export class TaskStore {
       if (version <= 5)
         this.transaction(() =>
           this.db.exec("ALTER TABLE tasks ADD COLUMN answer TEXT; PRAGMA user_version = 6;"),
+        );
+      if (version <= 6)
+        this.transaction(() =>
+          this.db.exec(`
+          ALTER TABLE tasks ADD COLUMN createdAt INTEGER;
+          ALTER TABLE tasks ADD COLUMN answeredAt INTEGER;
+          PRAGMA user_version = 7;
+        `),
         );
     } catch (error) {
       this.db.close();
@@ -259,10 +267,16 @@ export class TaskStore {
       this.db
         .prepare(`INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
-       repositoryId, number, crew, readOnly)
+       repositoryId, number, crew, readOnly, createdAt)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, (SELECT COUNT(*) FROM tasks) % 5, $readOnly)`)
-        .run({ ...row, readOnly: Number(row.readOnly), repositoryId, number });
+       $repositoryId, $number, (SELECT COUNT(*) FROM tasks) % 5, $readOnly, $createdAt)`)
+        .run({
+          ...row,
+          readOnly: Number(row.readOnly),
+          repositoryId,
+          number,
+          createdAt: Date.now(),
+        });
     });
   }
 
@@ -296,8 +310,8 @@ export class TaskStore {
 
   saveAnswer(id: string, generation: number, text: string) {
     this.db
-      .prepare("UPDATE tasks SET answer = ? WHERE id = ? AND generation = ?")
-      .run(text, id, generation);
+      .prepare("UPDATE tasks SET answer = ?, answeredAt = ? WHERE id = ? AND generation = ?")
+      .run(text, Date.now(), id, generation);
   }
 
   workflow(id: string): WorkflowView | undefined {
@@ -309,17 +323,20 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
+        t.createdAt, t.answeredAt,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
         FROM tasks t JOIN repositories r ON r.id = t.repositoryId ORDER BY t.rowid DESC`,
       )
       .all()
-      .map(({ workflow, sessionRef, answer, ...row }) => {
+      .map(({ workflow, sessionRef, answer, createdAt, answeredAt, ...row }) => {
         const result: TaskSummary = summary.parse(row);
         if (canRecover(result.state))
           result.recovery = reference(sessionRef, result.backend)
             ? "try-resume"
             : "missing-reference";
         if (typeof answer === "string" && answer) result.answer = answer;
+        if (typeof createdAt === "number") result.createdAt = createdAt;
+        if (typeof answeredAt === "number" && result.answer) result.answeredAt = answeredAt;
         if (typeof workflow === "string")
           result.workflow = workflowView.parse(JSON.parse(workflow));
         return result;

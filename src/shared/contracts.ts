@@ -180,6 +180,9 @@ export interface TaskSummary {
   overlaps?: TaskOverlap[];
   recovery?: "try-resume" | "missing-reference";
   answer?: string;
+  /** Milliseconds since the epoch; absent on tasks made before store v7. */
+  createdAt?: number;
+  answeredAt?: number;
   mode: z.infer<typeof taskMode>;
   id: string;
   brief: string;
