@@ -159,11 +159,11 @@ test("v4 tasks default to writable on upgrade", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 8);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 9);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -177,7 +177,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   }
 });
 
-test("a v5 store upgrades to v8 with tasks intact and saves one answer", (t) => {
+test("a v5 store upgrades to v9 with tasks intact and saves one answer", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -187,11 +187,11 @@ test("a v5 store upgrades to v8 with tasks intact and saves one answer", (t) => 
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 8);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 9);
   assert.equal(upgraded.list().length, 1);
   assert.equal(upgraded.list()[0].answer, undefined);
   // A task made before v7 has no start time; nothing invents one.
@@ -213,7 +213,7 @@ test("a v6 store keeps its saved answer without inventing timestamps", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
@@ -238,7 +238,7 @@ test("a new task records when it was created", (t) => {
 test("a store from a newer version is rejected untouched", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-version-future-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 9);
+  oldStore(profile, 10);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);
@@ -265,6 +265,46 @@ test("insert numbers per repository, rotates the crew and burns nothing on failu
       .map((task) => `${task.key}:${task.crew}`)
       .reverse(),
     ["ALP-1:he", "ALP-2:ne", "BET-1:ar", "BET-2:kr", "BET-3:rn", "BET-4:he"],
+  );
+});
+
+test("v8 migration keeps independent rotation and persists a linked task's origin and crew", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-findings-v8-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const original = new TaskStore(profile);
+  const repository = original.registerRepository("/work/alpha");
+  const first = {
+    ...record(repository.path, "/w/first"),
+    generation: 1,
+    readOnly: true,
+    state: "interrupted",
+  } as const;
+  const source = { taskId: first.id, generation: first.generation };
+  original.insert(first);
+  original.saveAnswer(first.id, first.generation, "Settled answer");
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  db.exec("ALTER TABLE tasks DROP COLUMN originTaskId; PRAGMA user_version = 8");
+  db.close();
+  const store = new TaskStore(profile);
+  const child = record(repository.path, "/w/child");
+  assert.throws(
+    () =>
+      store.insert(child, { repositoryId: repository.id, source: { ...source, generation: 2 } }),
+    /no longer available/,
+  );
+  store.insert(child, { repositoryId: repository.id, source });
+  store.insert(record(repository.path, "/w/independent"));
+  store.close();
+  const reopened = new TaskStore(profile);
+  t.after(() => reopened.close());
+  assert.deepEqual(
+    reopened.list().map(({ key, crew, originTaskId }) => [key, crew, originTaskId]),
+    [
+      ["ALP-3", "ne", undefined],
+      ["ALP-2", "he", first.id],
+      ["ALP-1", "he", undefined],
+    ],
   );
 });
 
@@ -368,7 +408,7 @@ test("a v7 store preserves answers, replaces only its owner's latest attachment 
   setup.close();
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; PRAGMA user_version = 7",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; PRAGMA user_version = 7",
   );
   db.close();
 

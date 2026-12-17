@@ -69,7 +69,10 @@ const forge: Scenario = async (spec, context, text) => {
     } else {
       context.emit({
         type: "text",
-        text: "Should the notes retain their dates?",
+        text:
+          spec.selection.backend === "pi"
+            ? "## Problem\nUnclear notes\n## Solution\nEdit notes\n## Acceptance criteria\nDates retained"
+            : "Should the notes retain their dates?",
       });
     }
   } else if (text === `/${commands.approvePlan}`) {
@@ -158,7 +161,7 @@ function withAttachments(fallback: Scenario): Scenario {
 }
 
 runWorker(process.argv[2], [
-  offlineAdapter("pi", withAttachments(working)),
+  offlineAdapter("pi", withAttachments(forge)),
   offlineAdapter("claude", withAttachments(forge)),
   offlineAdapter("antigravity", async (_spec, context, text) => {
     context.emit({ type: "text", text: `I have paused here. Prompt: ${text}` });

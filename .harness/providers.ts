@@ -69,6 +69,9 @@ export function offlineAdapter(
   backend: SessionBackend,
   scenario: Scenario = working,
 ): SessionAdapter {
+  const workflow =
+    process.env.AETHERIS_FIXTURE_NO_WORKFLOW !== "1" &&
+    (backend === "claude" || (backend === "pi" && process.env.AETHERIS_FIXTURE_PI_FORGE === "1"));
   return {
     backend,
     async discover() {
@@ -87,22 +90,17 @@ export function offlineAdapter(
                 : ["worker", "first-mate"],
             resume: true,
             interventions: backend === "pi" ? ["steer", "follow-up"] : [],
-            workflow: backend === "claude",
+            workflow,
           },
         ],
       };
     },
-    preflightWorkflow:
-      backend === "claude"
-        ? async () => ({
-            skillRoots: ["/fixture/skills/forge"],
-            commands: resolveCommands([
-              "fixture:forge",
-              "fixture:approve-plan",
-              "fixture:ship-plan",
-            ]),
-          })
-        : undefined,
+    preflightWorkflow: workflow
+      ? async () => ({
+          skillRoots: ["/fixture/skills/forge"],
+          commands: resolveCommands(["fixture:forge", "fixture:approve-plan", "fixture:ship-plan"]),
+        })
+      : undefined,
     async open(spec, context, resume) {
       if (spec.role === "worker")
         context.reference(

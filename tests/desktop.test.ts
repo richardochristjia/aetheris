@@ -155,7 +155,10 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
       await workflow.getByRole("radio", { name: /Forge/ }).check();
       await page.getByText(/Start Forge with/).waitFor();
       assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
-    } else assert.equal(await workflow.count(), 0);
+    } else {
+      assert.ok(await workflow.getByRole("radio", { name: /Ordinary/ }).isChecked());
+      await workflow.getByText(/Start work without plan review/).waitFor();
+    }
     await page.getByRole("button", { name: "Start task" }).click();
     await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
     await page.getByText(brief, { exact: false }).waitFor();
@@ -1167,6 +1170,131 @@ async function checkComposer(page: Page) {
   const input = await page.getByLabel("Message Xenon").boundingBox();
   assert.ok(input && input.width > 60 && input.y + input.height / 2 === pill.y + 23);
 }
+
+test("desktop: Use findings opens an editable draft, then Pi Forge waits for approval", {
+  timeout: 45000,
+}, async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_PI_FORGE: "1",
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const key = await askQuestion(page, button);
+  const answer = page.getByRole("article", { name: `${key} check-in` });
+  const useFindings = answer.getByRole("button", { name: "Use findings" });
+  await useFindings.waitFor();
+  const original = (await page.evaluate(() => window.aetheris.listTasks()))[0];
+  assert.ok(original?.readOnly);
+  for (const [index, size] of homeSizes.entries()) {
+    await page.setViewportSize(size);
+    await useFindings.waitFor();
+    assert.ok(await hitsInside(page, await centre(useFindings), ".hm-answer-actions button"));
+    await answer.getByRole("button", { name: `Open ${key}` }).press("Tab");
+    assert.ok(await useFindings.evaluate((el) => el.matches(":focus-visible")));
+    await captureCardFooter(page, "findings-answer");
+    await useFindings.press("Enter");
+    const form = draftForm(page);
+    await form.getByText(`From ${key} · ${crewNames[original.crew]}`).waitFor();
+    const body = form.getByLabel("Brief");
+    const prefilling = await body.inputValue();
+    assert.match(
+      prefilling,
+      /^\n\nFindings \(reference only\):\nThis fixture stores notes in notes.txt\./,
+    );
+    assert.doesNotMatch(prefilling, /fixture-secret|javascript:|example\.invalid|<img|\*\*Reader/);
+    assert.ok(await form.getByLabel("Repository").isDisabled());
+    assert.equal(
+      await form.getByLabel("Base branch, tag or commit").inputValue(),
+      git(project, "rev-parse", "HEAD"),
+    );
+    assert.equal(await form.getByLabel("Worker").inputValue(), "pi");
+    assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
+    assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+    const workflow = form.getByRole("group", { name: "Workflow" });
+    const ordinary = workflow.getByRole("radio", { name: "Ordinary" });
+    const forge = workflow.getByRole("radio", { name: "Forge" });
+    await ordinary.waitFor();
+    assert.ok(await ordinary.isChecked());
+    await ordinary.press("ArrowRight");
+    assert.ok(await forge.isChecked());
+    assert.ok(await forge.evaluate((el) => el.matches(":focus-visible")));
+    const discard = form.getByRole("button", { name: "Discard" });
+    const start = form.getByRole("button", { name: "Start task" });
+    assert.ok(await hitsInside(page, await centre(start), ".hm-frame-foot button"));
+    assert.ok(await hitsInside(page, await centre(discard), ".hm-frame-foot button"));
+    await captureCardFooter(page, "findings-draft");
+    if (index < homeSizes.length - 1) {
+      await discard.click();
+      await form.waitFor({ state: "hidden" });
+      continue;
+    }
+    await form.getByRole("button", { name: "Refresh connections" }).click();
+    await forge.waitFor();
+    assert.ok(await forge.isChecked());
+    await body.fill("Preserve the note dates\n\nFindings (reference only):\nEdited reference");
+    await start.click();
+    await form.waitFor({ state: "hidden" });
+  }
+  const approve = button("Approve plan");
+  await approve.waitFor();
+  const [editing, source] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(editing.crew, source.crew);
+  assert.equal(editing.originTaskId, source.id);
+  assert.equal(editing.backend, "pi");
+  assert.equal(editing.mode, "forge");
+  assert.equal(
+    editing.brief,
+    "Preserve the note dates\n\nFindings (reference only):\nEdited reference",
+  );
+  assert.notEqual(editing.conversation?.session.sessionId, source.conversation?.session.sessionId);
+  assert.equal(source.readOnly, true);
+  assert.equal(source.answer, original.answer);
+  assert.equal(editing.workflow?.helpers.length ?? 0, 0);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 3);
+  await captureCardFooter(page, "pi-plan");
+  await approve.click();
+  await button(/^Allow$/).click();
+  await page.waitForFunction(
+    async () => (await window.aetheris.listTasks())[0].workflow?.delivery?.status === "verified",
+  );
+  const [completed] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(completed.workflow?.helpers.filter(({ name }) => name === "Ship Plan").length, 1);
+  assert.equal(git(project, "status", "--porcelain"), "");
+  await captureCardFooter(page, "pi-delivery");
+});
+
+test("desktop: unavailable Forge stays selected through More options until switched to Ordinary", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page } = await launchWorkflow(t, project, profile, { AETHERIS_FIXTURE_NO_WORKFLOW: "1" });
+  await page.setViewportSize({ width: 900, height: 450 });
+  await page.locator(".hm-input:enabled").waitFor();
+  await page.evaluate(() => window.aetheris.registerRepository());
+  const input = page.getByLabel("Message Xenon");
+  await input.fill("Add notes with Forge");
+  await input.press("Enter");
+  const proposal = page.getByRole("article", { name: "Proposal from Xenon" });
+  const forge = proposal.getByRole("radio", { name: "Forge" });
+  await proposal.getByText("No connected worker supports Forge.").waitFor();
+  assert.ok(await forge.isChecked());
+  assert.ok(await forge.isDisabled());
+  assert.ok(await proposal.getByRole("button", { name: "Start", exact: true }).isDisabled());
+  await captureCardFooter(page, "proposal-forge-unavailable");
+  await proposal.getByLabel("Proposed work").fill("Keep these edits");
+  await proposal.getByRole("button", { name: "More options" }).click();
+  const form = draftForm(page);
+  assert.equal(await form.getByLabel("Brief").inputValue(), "Keep these edits");
+  await form.getByText("No connected worker supports Forge.").waitFor();
+  assert.ok(await form.getByRole("radio", { name: "Forge" }).isChecked());
+  const start = form.getByRole("button", { name: "Start task" });
+  assert.ok(await start.isDisabled());
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 0);
+  await form.getByRole("radio", { name: "Ordinary" }).check();
+  await start.click();
+  await form.waitFor({ state: "hidden" });
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(task.mode, "ordinary");
+  assert.equal(task.brief, "Keep these edits");
+});
 
 test("desktop: Home centers chat with both rails visible or hidden", async (t) => {
   const { profile, project } = gitFixture(t);

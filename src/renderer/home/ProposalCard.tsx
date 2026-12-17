@@ -1,10 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Repository } from "../../shared/contracts";
+import type { Connection } from "../../shared/session";
 import type { NewTaskDraft } from "./model";
 import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
-import { briefTitle, CREW_NAMES, chooseWorker, nextCrew, nextKey, type Proposal } from "./model";
+import {
+  briefTitle,
+  CREW_NAMES,
+  chooseWorker,
+  forgeUnavailable,
+  nextCrew,
+  nextKey,
+  type Proposal,
+} from "./model";
+import { WorkflowPicker } from "./WorkflowPicker";
 
 /** Xenon's proposal card. Nothing starts until Start: the text is the user's to edit first. */
 export function ProposalCard({
@@ -17,29 +27,46 @@ export function ProposalCard({
 }: {
   proposal: Proposal;
   repository: Repository;
-  /** Every task in the store: the next crewmate is `taskCount % 5`. */
+  /** Independent tasks are the only ones counted in rotation. */
   taskCount: number;
   onStarted: () => void;
   onMore: (draft: NewTaskDraft) => void;
   onDecline: () => void;
 }) {
   const [text, setText] = useState(proposal.brief);
+  const [mode, setMode] = useState(proposal.mode);
+  const [connections, setConnections] = useState<Connection[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const crew = nextCrew(taskCount);
   const brief = text.trim();
+  const worker = connections && chooseWorker(connections, mode);
+  const unavailable =
+    connections && !chooseWorker(connections, "forge") ? forgeUnavailable(connections) : undefined;
+
+  useEffect(() => {
+    let current = true;
+    void window.aetheris
+      .discover()
+      .then((result) => {
+        if (current) setConnections(result);
+      })
+      .catch(() => {
+        if (current) {
+          setConnections([]);
+          setError("Could not check connections. Refresh in More options.");
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
 
   async function start() {
-    if (busy || !brief) return;
+    if (busy || !brief || !worker) return;
     setBusy(true);
     setError(undefined);
     try {
-      // `start` needs a discovery in this app session, which only the New task form ran so far.
-      const worker = chooseWorker(await window.aetheris.discover(), proposal.mode);
-      if (!worker) {
-        setError("No worker is connected. Open More options to see why.");
-        return;
-      }
       const { backend, provider, model, account } = worker.option;
       await window.aetheris.startTask({
         repositoryId: proposal.repositoryId,
@@ -104,7 +131,12 @@ export function ProposalCard({
                 className="hm-cbtn"
                 disabled={busy}
                 onClick={() =>
-                  onMore({ repositoryId: proposal.repositoryId, brief, mode: proposal.mode })
+                  onMore({
+                    repositoryId: proposal.repositoryId,
+                    brief,
+                    mode,
+                    selection: worker?.option,
+                  })
                 }
               >
                 More options
@@ -113,7 +145,7 @@ export function ProposalCard({
                 type="submit"
                 className="hm-cbtn hm-cbtn-primary"
                 aria-keyshortcuts="Meta+Enter"
-                disabled={busy || !brief}
+                disabled={busy || !brief || !worker}
               >
                 {busy ? "Starting…" : "Start"}
                 <span className="hm-kbd" aria-hidden="true">
@@ -135,9 +167,17 @@ export function ProposalCard({
               onChange={(event) => setText(event.target.value)}
             />
           </label>
+          <WorkflowPicker
+            mode={mode}
+            onChange={setMode}
+            unavailable={unavailable}
+            disabled={busy || !connections}
+          />
           <p className="hm-card-crew">
             <Avatar agent={crew} size={18} />
-            {CREW_NAMES[crew]} takes it
+            <span>{CREW_NAMES[crew]} takes it</span> ·{" "}
+            {worker?.option.label ??
+              (connections ? "No compatible worker selected" : "Checking workers…")}
           </p>
         </CardFrame>
       </form>
