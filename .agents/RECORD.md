@@ -76,7 +76,7 @@ Entries are added or amended **only with human approval**.
 - (home) A manually resized Home card returns to its default size when another card is selected.
 - (home) The main actions of an actionable Home card stay visible while its content scrolls.
 - (home) Chat shares the card’s content area when the Home stack lacks room for a side-by-side thread.
-- (home) An answered read-only question stays waiting on the user until they press Done.
+- (home) An answered read-only question stays waiting on the user until they press Finish task.
 - (tasks) A read-only task's last answer persists to the task store.
 - (tasks) Close as done and Drop task end a task and keep its worktree.
 - (tasks) Continue resumes an interrupted task's session with the user's reply as its next prompt.

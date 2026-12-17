@@ -1655,12 +1655,24 @@ main.hm-home {
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
+.hm-answer-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
 .hm-card-title,
 .record-head h2 {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+}
+.hm-answer-heading .hm-card-title {
+  flex: 1 1 12ch;
+  min-width: 0;
+  margin: 0;
 }
 .hm-card-ask {
   font-size: 12px;
@@ -1699,6 +1711,14 @@ main.hm-home {
 }
 .hm-home .hm-cbtn:enabled:hover {
   background: rgba(255, 255, 255, 0.09);
+}
+.hm-home .hm-finish-task {
+  flex: none;
+  margin-inline-start: auto;
+  border-color: var(--hairline-strong);
+  background: var(--well);
+  color: var(--text-2);
+  white-space: nowrap;
 }
 .hm-home .hm-cbtn-primary {
   border-color: var(--accent);
