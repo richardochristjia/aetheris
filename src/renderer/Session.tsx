@@ -32,7 +32,7 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
     return (
       <section aria-label="Session">
         <p className="muted">Live session text is unavailable.</p>
-        {onShowCard && <ShowCard onShowCard={onShowCard} />}
+        {onShowCard && <ShowCard onShowCard={onShowCard} answer={task.readOnly} />}
         {task.recovery === "missing-reference" && (
           <p>No valid session reference was saved. Inspect the worktree with git worktree list.</p>
         )}
@@ -103,6 +103,7 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
           stop={index === stopAt ? <EndTask task={task} /> : undefined}
         />
       ))}
+      {onShowCard && !task.readOnly && <ShowCard onShowCard={onShowCard} answer={false} />}
       {onShowCard && task.readOnly && reply ? (
         <ShowCard onShowCard={onShowCard} />
       ) : text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
@@ -255,10 +256,10 @@ function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?:
   );
 }
 
-function ShowCard({ onShowCard }: { onShowCard: () => void }) {
+function ShowCard({ onShowCard, answer = true }: { onShowCard: () => void; answer?: boolean }) {
   return (
     <>
-      <p>The answer is on the card.</p>
+      <p>{answer ? "The answer is on the card." : "A card is waiting for you."}</p>
       <button type="button" className="btn btn-well" onClick={onShowCard}>
         Show the card
       </button>
