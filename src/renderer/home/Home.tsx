@@ -295,11 +295,11 @@ export function Home({
       setCurrent(undefined);
     } else if (closed) reopen.current?.focus();
   }, [hasItems, closed]);
-  function open(taskId: string) {
+  function open(taskId: string, from?: string) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;
     if (closed) setDisplay("compact");
-    setEntries(openRecord(entries, task));
+    setEntries(openRecord(entries, task, from));
     setCurrent(`record:${taskId}`);
     setView("stack");
   }
@@ -312,9 +312,11 @@ export function Home({
   }
   // Hide: a draft keeps its brief behind the rest, a record is dropped, a card is put aside.
   function putAside(id: string) {
-    if (entries.some((e) => e.id === id)) {
+    const entry = entries.find((e) => e.id === id);
+    if (entry) {
       setEntries(hideEntry(entries, id));
-      setCurrent((now) => (now === id ? undefined : now));
+      const back = entry.kind === "record" && visible.some((c) => c.id === entry.from);
+      setCurrent((now) => (now === id ? (back ? entry.from : undefined) : now));
     } else setAside((ids) => add(ids, id));
   }
   const nodes: Record<PanelId, ReactNode> = {
@@ -408,15 +410,17 @@ export function Home({
     timers.current.add(timer);
   }
 
-  // A crewmate with a card shows it (even one put aside); one without opens its task.
-  function openCrew(taskId: string) {
+  // The task's waiting card comes to the front, even one put aside.
+  function showCard(taskId: string) {
     const mine = all.filter((card) => card.kind !== "proposal" && card.task.id === taskId);
-    if (mine.length === 0) return open(taskId);
+    if (mine.length === 0) return;
     setAside((ids) => new Set([...ids].filter((id) => !mine.some((card) => card.id === id))));
     setDisplay("compact");
     setCurrent(mine[0].id);
     setView("stack");
   }
+  // A crewmate opens its record, as its Tasks row does.
+  const openCrew = (taskId: string) => open(taskId);
 
   function renderCard(card: StackItem, chat: boolean) {
     if (card.kind === "draft") {
@@ -435,7 +439,10 @@ export function Home({
       );
     }
     if (card.kind === "record") {
-      return card.task ? <TaskDetail task={card.task} /> : null;
+      const { task } = card;
+      if (!task) return null;
+      const waits = all.some((c) => c.kind !== "proposal" && c.task.id === task.id);
+      return <TaskDetail task={task} onShowCard={waits ? () => showCard(task.id) : undefined} />;
     }
     if (card.kind === "proposal") {
       const repository = repositories.find((r) => r.id === card.proposal.repositoryId);
@@ -465,7 +472,7 @@ export function Home({
           thread: thread[card.task.id] ?? [],
           answered: (text) => markSent(card, text),
           dismiss: () => setDismissed((ids) => add(ids, card.id)),
-          open: () => open(card.task.id),
+          open: () => open(card.task.id, card.id),
         }}
       />
     );

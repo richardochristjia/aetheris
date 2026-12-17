@@ -13,6 +13,9 @@ export const stateLabel: Record<TaskState, string> = {
 
 export function attention(task: TaskSummary) {
   const view = task.conversation;
+  // A saved answer outlives the session; it waits for Done until the user closes the task.
+  if (task.readOnly && task.answer && (task.state === "interrupted" || task.state === "failed"))
+    return "Read answer";
   if (task.state === "interrupted") return "Inspect session";
   if (view?.review) return "Review in Lavish";
   switch (view?.offers[0]?.kind) {

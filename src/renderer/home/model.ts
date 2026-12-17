@@ -615,7 +615,13 @@ export type Card =
       /** Antigravity has no slot for a deny reason, so the card hides the field. */
       messageable: boolean;
     })
-  | (TaskCardBase & { kind: "check-in"; reply: OfferKey })
+  | (TaskCardBase & {
+      kind: "check-in";
+      /** Absent on a saved answer: no live session to reply to. */
+      reply?: OfferKey;
+      /** The answer came from the store after a restart. */
+      saved?: boolean;
+    })
   | (TaskCardBase & {
       kind: "result";
       /** Absent when the task has no open conversation: no reply field. */
@@ -650,20 +656,29 @@ export type StackEntry =
       /** Hidden: pageable only while something else is on the stack. */
       parked?: boolean;
     }
-  | { kind: "record"; id: string; word: "task"; key: string; title: string; taskId: string };
+  | {
+      kind: "record";
+      id: string;
+      word: "task";
+      key: string;
+      title: string;
+      taskId: string;
+      /** The card whose key opened this record: Hide returns to it. */
+      from?: string;
+    };
 export type StackItem = Card | (StackEntry & { task?: TaskSummary });
 
-/** One record per task: an open one moves to the front, else a new one goes first. */
-export function openRecord(entries: StackEntry[], task: TaskSummary): StackEntry[] {
+/** One record per task: an open one is replaced and moves to the front; `from` names the card that opened it. */
+export function openRecord(entries: StackEntry[], task: TaskSummary, from?: string): StackEntry[] {
   const id = `record:${task.id}`;
-  const found = entries.find((e) => e.id === id);
-  const entry: StackEntry = found ?? {
+  const entry: StackEntry = {
     kind: "record",
     id,
     word: "task",
     key: task.key,
     title: firstLine(task.brief, task.key),
     taskId: task.id,
+    ...(from ? { from } : {}),
   };
   return [entry, ...entries.filter((e) => e.id !== id)];
 }
@@ -794,6 +809,23 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const offers = view?.offers ?? [];
   if (offers.length > 0) return offers.map((offer) => offerCard(task, offer));
   const reply = view?.reply;
+  if (
+    !view &&
+    task.readOnly &&
+    task.answer &&
+    (task.state === "interrupted" || task.state === "failed")
+  )
+    return [
+      {
+        ...base,
+        id: cardId(task.id, "check-in"),
+        stamp: `saved:${task.generation}`,
+        kind: "check-in",
+        word: "check-in",
+        title: `${name} answered`,
+        saved: true,
+      },
+    ];
   const work = (task.diff?.files.length ?? 0) > 0;
   const status = task.workflow?.delivery?.status;
   const delivered = status === "reported" || status === "verified";
@@ -802,11 +834,13 @@ function cardsOf(task: TaskSummary): TaskCard[] {
     return [
       {
         ...base,
-        id: cardId(task.id, "check-in", reply.id),
+        // One card per read-only task: a follow-up revises it instead of minting a new one.
+        id: task.readOnly ? cardId(task.id, "check-in") : cardId(task.id, "check-in", reply.id),
         stamp: `${reply.id}:${reply.revision}`,
         kind: "check-in",
         word: "check-in",
-        title: task.readOnly ? `${name} answered` : `${name} is waiting for you`,
+        title:
+          task.readOnly && view?.text.trim() ? `${name} answered` : `${name} is waiting for you`,
         reply,
       },
     ];
@@ -906,7 +940,12 @@ export function snapshotText(card: TaskCard) {
     case "permission":
       return `Allow ${card.offer.tool}? ${card.offer.detail}`.trim();
     default:
-      return card.task.conversation?.text.trim() ?? "";
+      return (
+        (card.kind === "check-in" && card.saved
+          ? card.task.answer
+          : card.task.conversation?.text
+        )?.trim() ?? ""
+      );
   }
 }
 

@@ -20,7 +20,7 @@ const deliveryMode = {
 };
 
 const views = ["Workflow", "Graph", "Session", "First Mate"] as const;
-export function TaskDetail({ task }: { task: TaskSummary }) {
+export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => void }) {
   const [view, setView] = useState<(typeof views)[number]>(
     attention(task) || task.mode === "ordinary" ? "Session" : "Workflow",
   );
@@ -74,7 +74,9 @@ export function TaskDetail({ task }: { task: TaskSummary }) {
         {view === "Workflow" && <Workflow task={task} />}
         {view === "Graph" && <Graph task={task} />}
         {view === "First Mate" && <FirstMate key={task.generation} task={task} />}
-        {view === "Session" && <Session key={task.generation} task={task} />}
+        {view === "Session" && (
+          <Session key={task.generation} task={task} onShowCard={onShowCard} />
+        )}
       </div>
     </section>
   );
