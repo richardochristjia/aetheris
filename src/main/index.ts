@@ -192,7 +192,12 @@ function start() {
   ipcMain.handle("tasks:resume", (event, ...args) => {
     validate(event, args.length, 1);
     const input = resumeRequest.safeParse(args[0]);
-    if (!input.success) throw new Error("Invalid resume request.");
+    // The schema's own words ("Reply in plain text.") reach the user; anything else stays generic.
+    if (!input.success)
+      throw new Error(
+        input.error.issues.find((issue) => issue.code === "custom")?.message ??
+          "Invalid resume request.",
+      );
     return worker.request({ type: "resume", input: input.data });
   });
   ipcMain.handle("tasks:close", (event, ...args) => {
