@@ -1576,6 +1576,10 @@ main.hm-home {
   gap: 12px;
   padding: 18px 20px;
 }
+/* Default card height until the user sizes the stack; a short window keeps the stack bar in view. */
+.hm-stack:not([data-sized]) .hm-card {
+  min-height: min(520px, calc(100cqh - 72px));
+}
 .hm-card,
 .hm-list,
 .hm-thread {
