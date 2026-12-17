@@ -1983,9 +1983,10 @@ button.hm-resize-se {
 .hm-pair.hm-pair-open {
   align-items: stretch;
 }
-/* Default card height until the user sizes the stack; a short window keeps the stack bar in view. */
+/* Until the user sizes the stack, a card fits its content up to 520px and scrolls past it; a short window keeps the stack bar in view. */
 .hm-stack:not([data-sized]) .hm-card {
-  min-height: min(520px, calc(100cqh - 72px));
+  max-height: min(520px, calc(100cqh - 72px));
+  overflow: auto;
 }
 .hm-stack:has(.hm-pair-open) {
   max-width: 920px;
@@ -2279,13 +2280,32 @@ pre.hm-card-text {
 }
 /* A set height: the card (and an open thread) fill the item instead of hugging their content. */
 .hm-stack[data-sized] .hm-stack-card > :is(.hm-pair, .hm-card) {
-  min-height: 100%;
+  height: 100%;
 }
 .hm-stack[data-sized] .hm-pair {
   align-items: stretch;
 }
 .hm-stack[data-sized] .hm-pair > * {
   height: auto;
+  min-height: 0;
+}
+.hm-stack[data-sized] .hm-card {
+  overflow: auto;
+}
+/* A sized card taller than its content: the reading area takes the spare height and scrolls inside. */
+.hm-stack[data-sized] .hm-card > :is(.answer-markdown, .hm-card-md, .hm-plan-body) {
+  flex: 1 1 0;
+  min-height: 80px;
+  max-height: none;
+  align-content: start;
+}
+/* With no reading area to grow, the first footer row (actions or reply) sits on the card's bottom edge. */
+.hm-stack[data-sized]
+  .hm-card
+  > :is(.hm-card-actions, .hm-card-reply):not(
+    :is(.hm-card-actions, .hm-card-reply) ~ :is(.hm-card-actions, .hm-card-reply)
+  ) {
+  margin-top: auto;
 }
 /* Sized with Chat open: the card takes what the thread leaves, so the cluster sits at the thread's edge. */
 .hm-stack[data-sized] .hm-pair-open .hm-card {
