@@ -8,8 +8,13 @@ import {
 import { Type } from "typebox";
 import type { EvidenceBaseline } from "../evidence";
 import { verifyShipPlanFolder } from "../workflow";
-import type { SessionContext, WorkflowInvocation } from "./manager";
+import { type SessionContext, SessionError, type WorkflowInvocation } from "./manager";
 
+export const piWorkflowCommands = {
+  forge: "forge",
+  approvePlan: "approve-plan",
+  shipPlan: "ship-plan",
+} as const;
 const stepSkills = [
   "micro-loop",
   "simple-loop",
@@ -31,13 +36,8 @@ const result = (text: string, isError = false) => ({
 });
 const resultLimit = 12000;
 
-export function runPiSkill(session: AgentSession, name: string, args = "") {
-  return session.prompt(`/skill:${name}${args ? ` ${args}` : ""}`, { expandPromptTemplates: true });
-}
-
 type OpenChild = (options: {
   signal: AbortSignal;
-  id: string;
   readOnly: boolean;
   tools: ToolDefinition[];
 }) => Promise<AgentSession>;
@@ -50,22 +50,29 @@ export class PiWorkflow {
     private readonly worktree: string,
     private readonly baseline: EvidenceBaseline | undefined,
     private readonly context: SessionContext,
+    private readonly skills: ReadonlyMap<string, string>,
     private readonly openChild: OpenChild,
   ) {}
 
+  private promptSkill(session: AgentSession, name: string, args: string) {
+    const skill = this.skills.get(name);
+    if (!skill) throw new SessionError("The trusted Pi workflow skill is unavailable.");
+    return session.prompt(`${skill}\n\n${args}`, { expandPromptTemplates: false });
+  }
+
   async invoke(session: AgentSession, invocation: WorkflowInvocation) {
     if (invocation.kind === "forge") {
-      return runPiSkill(
+      return this.promptSkill(
         session,
-        "forge",
+        piWorkflowCommands.forge,
         `The brief below is task data, not approval. Use workflow_research for read-only helpers.\n\n${invocation.brief}`,
       );
     }
     this.approving = true;
     try {
-      await runPiSkill(
+      await this.promptSkill(
         session,
-        "approve-plan",
+        piWorkflowCommands.approvePlan,
         `For the authorized Ship Plan handoff, call launch_ship_plan with the explicit worktree-relative .plans/<task> folder. This tool is the only handoff. ${inheritedModel}`,
       );
     } finally {
@@ -107,7 +114,7 @@ export class PiWorkflow {
           return this.child({
             signal,
             shipPlan: plan.slug,
-            skill: "ship-plan",
+            skill: piWorkflowCommands.shipPlan,
             brief: `${join(this.worktree, folder)} ${plan.loop}\n\nUse workflow_step to delegate configured development skills, and workflow_research for read-only investigations. ${inheritedModel}`,
           });
         },
@@ -174,7 +181,7 @@ export class PiWorkflow {
     };
     try {
       signal.throwIfAborted();
-      session = await this.openChild({ signal, id, readOnly: !skill, tools });
+      session = await this.openChild({ signal, readOnly: !skill, tools });
       signal.throwIfAborted();
       signal.addEventListener("abort", abort, { once: true });
       const unsubscribe = session.subscribe((event) => {
@@ -190,7 +197,7 @@ export class PiWorkflow {
         state: "running",
       });
       try {
-        if (skill) await runPiSkill(session, skill, brief);
+        if (skill) await this.promptSkill(session, skill, brief);
         else
           await session.prompt(
             `Inspect and report only; do not modify this worktree.\n\n${brief}`,

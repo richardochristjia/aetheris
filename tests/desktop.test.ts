@@ -1175,6 +1175,7 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   timeout: 45000,
 }, async (t) => {
   const { profile, project } = gitFixture(t);
+  const before = git(project, "status", "--porcelain");
   const { page, button } = await launchWorkflow(t, project, profile, {
     AETHERIS_FIXTURE_PI_FORGE: "1",
   });
@@ -1218,6 +1219,9 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
     await ordinary.press("ArrowRight");
     assert.ok(await forge.isChecked());
     assert.ok(await forge.evaluate((el) => el.matches(":focus-visible")));
+    await workflow.locator(".seg").scrollIntoViewIfNeeded();
+    assert.ok(await hitsInside(page, await centre(ordinary), ".workflow .seg"));
+    assert.ok(await hitsInside(page, await centre(forge), ".workflow .seg"));
     const discard = form.getByRole("button", { name: "Discard" });
     const start = form.getByRole("button", { name: "Start task" });
     assert.ok(await hitsInside(page, await centre(start), ".hm-frame-foot button"));
@@ -1259,7 +1263,10 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   );
   const [completed] = await page.evaluate(() => window.aetheris.listTasks());
   assert.equal(completed.workflow?.helpers.filter(({ name }) => name === "Ship Plan").length, 1);
-  assert.equal(git(project, "status", "--porcelain"), "");
+  const questionWorktree = join(profile, "worktrees", source.id);
+  assert.equal(git(questionWorktree, "status", "--porcelain"), "");
+  assert.equal(git(questionWorktree, "show", "HEAD:notes.txt"), "committed");
+  assert.equal(git(project, "status", "--porcelain"), before);
   await captureCardFooter(page, "pi-delivery");
 });
 
@@ -2266,6 +2273,7 @@ test("desktop: New task is a stack entry that Esc hides with its brief and Disca
   await page.getByText("1 / 3", { exact: true }).waitFor();
   // Keyboard-only select: Space opens, ArrowDown moves, Enter chooses, and the picker closes.
   const worker = page.getByLabel("Worker");
+  await worker.locator('option[value="pi"]').waitFor({ state: "attached" });
   const before = await worker.inputValue();
   await worker.focus();
   await page.keyboard.press("Space");

@@ -14,6 +14,7 @@ import {
   type Skill,
   SessionManager as PiHistory,
   SettingsManager,
+  stripFrontmatter,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { Connection, ModelOption } from "../../shared/session";
@@ -34,17 +35,18 @@ import {
   WORKER_DELIVERY_RULE,
 } from "./manager";
 import { piReadTools } from "./pi-read-tools";
-import { PiWorkflow } from "./pi-workflow";
+import { piWorkflowCommands, PiWorkflow } from "./pi-workflow";
 
 const opaque = (value: string) => createHash("sha256").update(value).digest("hex");
 const signIn = "Sign in with /login in Pi, then refresh connections.";
 const unavailable = "Pi history is missing or does not match this worktree. Inspect the task.";
 const tools = ["read", "bash", "edit", "write", "find", "grep", "ls"];
-const workflowCommands = { forge: "forge", approvePlan: "approve-plan", shipPlan: "ship-plan" };
 const piSettings = () =>
   SettingsManager.inMemory({ cacheWarming: "off", retry: { enabled: false } });
 
 async function piWorkflowResources(directory: string) {
+  if (typeof PiHistory.inMemory !== "function")
+    throw new SessionError("This Pi runtime does not support isolated workflow helpers.");
   const skillRoots = await resolveSkillRoots(directory);
   const skillPaths = skillRoots.map((root) => join(root, "SKILL.md"));
   const { skills, diagnostics } = loadSkills({
@@ -64,9 +66,25 @@ async function piWorkflowResources(directory: string) {
     )
   )
     throw new SessionError("Check the installed Pi workflow skills and refresh connections.");
+  const directoryPath = await realpath(directory);
+  const prompts = await Promise.all(
+    skills.map(async ({ name, filePath, baseDir }) => {
+      const canonical = await realpath(filePath).catch(() => undefined);
+      const text =
+        canonical === join(directoryPath, name, "SKILL.md")
+          ? stripFrontmatter(await readFile(canonical, "utf8").catch(() => "")).trim()
+          : "";
+      if (!text) throw new SessionError(`Restore ${name}/SKILL.md and refresh connections.`);
+      return [
+        name,
+        `<skill name="${name}">\nReferences are relative to ${baseDir}.\n\n${text}\n</skill>`,
+      ] as const;
+    }),
+  );
   return {
     skillRoots,
-    commands: workflowCommands,
+    commands: piWorkflowCommands,
+    prompts: new Map(prompts),
     skills: skills.map((skill) => ({
       ...skill,
       disableModelInvocation: true,
@@ -400,6 +418,7 @@ export class PiAdapter implements SessionAdapter {
           spec.worktree,
           spec.workflow?.baseline,
           context,
+          workflow.prompts,
           async ({ signal, readOnly, tools: childTools }) => {
             const scoped = readOnly ? await piReadTools(spec.worktree, signal) : [];
             const readTools = readOnly ? scoped.map(({ name }) => name) : undefined;
