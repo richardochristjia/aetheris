@@ -408,10 +408,13 @@ export class TaskRunner {
         throw new SessionError("Original worktree unavailable. Check git worktree list.");
       if (this.closing) return;
       const { backend, provider, account, model, worktree } = task;
-      if (task.mode === "forge" && !this.store.baseline(taskId))
+      const baseline = this.store.baseline(taskId);
+      if (task.mode === "forge" && !baseline)
         throw new SessionError("Workflow baseline unavailable. Inspect the saved worktree.");
       const workflow =
-        task.mode === "forge" ? await this.sessions.preflightWorkflow(backend) : undefined;
+        task.mode === "forge"
+          ? { ...(await this.sessions.preflightWorkflow(backend)), baseline }
+          : undefined;
       if (this.closing) return;
       const key = await this.sessions.resume(
         {
@@ -515,11 +518,9 @@ export class TaskRunner {
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       this.store.insert(task);
       try {
-        if (workflow) {
-          const baseline = await evidenceBaseline(task.worktree);
-          if (this.closing) throw new SessionError("Aetheris is shutting down.");
-          this.store.saveBaseline(task.id, task.generation, baseline);
-        }
+        const baseline = workflow ? await evidenceBaseline(task.worktree) : undefined;
+        if (this.closing) throw new SessionError("Aetheris is shutting down.");
+        if (baseline) this.store.saveBaseline(task.id, task.generation, baseline);
         // SessionManager checks the live account again before opening the adapter.
         const key = await this.sessions.open({
           role: "worker",
@@ -527,7 +528,7 @@ export class TaskRunner {
           generation: task.generation,
           worktree: task.worktree,
           readOnly: task.readOnly,
-          workflow,
+          workflow: workflow && { ...workflow, baseline },
           selection: { backend, provider, account, model },
         });
         if (!this.closing) {

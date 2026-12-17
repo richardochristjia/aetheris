@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -34,12 +34,15 @@ import {
   WORKER_DELIVERY_RULE,
 } from "./manager";
 import { piReadTools } from "./pi-read-tools";
+import { PiWorkflow } from "./pi-workflow";
 
 const opaque = (value: string) => createHash("sha256").update(value).digest("hex");
 const signIn = "Sign in with /login in Pi, then refresh connections.";
 const unavailable = "Pi history is missing or does not match this worktree. Inspect the task.";
 const tools = ["read", "bash", "edit", "write", "find", "grep", "ls"];
 const workflowCommands = { forge: "forge", approvePlan: "approve-plan", shipPlan: "ship-plan" };
+const piSettings = () =>
+  SettingsManager.inMemory({ cacheWarming: "off", retry: { enabled: false } });
 
 async function piWorkflowResources(directory: string) {
   const skillRoots = await resolveSkillRoots(directory);
@@ -202,24 +205,32 @@ function piAttachmentTool(attachImage: NonNullable<SessionContext["attachImage"]
   });
 }
 
-function connect(
+function gateTools(
   session: AgentSession,
   context: SessionContext,
   worker: boolean,
-  readTools?: string[],
-  workflow?: (invocation: WorkflowInvocation) => Promise<void>,
-): ModelSession {
+  options: {
+    readTools?: string[];
+    requirePermission?: boolean;
+    canLaunch?: () => boolean;
+  } = {},
+) {
   const before = session.agent.beforeToolCall;
   session.agent.beforeToolCall = async (call, signal) => {
     const denied = { block: true, reason: "Permission not granted." };
     if (!worker || context.signal.aborted || signal?.aborted) return denied;
     if (context.attachImage && call.toolCall.name === ATTACH_IMAGE_TOOL)
       return before?.(call, signal);
-    if (readTools) return readTools.includes(call.toolCall.name) ? before?.(call, signal) : denied;
+    if (options.readTools) {
+      if (!options.readTools.includes(call.toolCall.name)) return denied;
+      if (!options.requirePermission) return before?.(call, signal);
+    }
+    if (call.toolCall.name === "launch_ship_plan" && !options.canLaunch?.())
+      return { block: true, reason: "No current approved Ship Plan handoff is available." };
     const detail = JSON.stringify(call.args);
     if (detail.length > 32000)
       return { block: true, reason: "Split this call into smaller requests for review." };
-    const id = call.toolCall.id;
+    const id = randomUUID();
     const withdraw = () => context.withdraw(id, 1);
     signal?.addEventListener("abort", withdraw, { once: true });
     try {
@@ -240,6 +251,14 @@ function connect(
       signal?.removeEventListener("abort", withdraw);
     }
   };
+}
+
+function connect(
+  session: AgentSession,
+  context: SessionContext,
+  worker: boolean,
+  workflow?: (invocation: WorkflowInvocation) => Promise<void>,
+): ModelSession {
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta")
       context.emit({ type: "text", text: event.assistantMessageEvent.delta });
@@ -325,8 +344,7 @@ export class PiAdapter implements SessionAdapter {
             label: `${account.label} · ${model.provider} / ${model.name}`,
             roles: ["worker", "first-mate"],
             interventions: ["steer", "follow-up"],
-            // No helper runner is installed in our embedded Pi.
-            workflow: false,
+            workflow: true,
             resume: true,
           });
         }
@@ -374,35 +392,64 @@ export class PiAdapter implements SessionAdapter {
       const readTools = spec.readOnly ? customTools.map((tool) => tool.name) : undefined;
       const attach =
         worker && context.attachImage ? piAttachmentTool(context.attachImage) : undefined;
+      const sessionOptions = { modelRuntime: runtime, model, agentDir: account.dir };
+      const helpers =
+        workflow &&
+        spec.role === "worker" &&
+        new PiWorkflow(
+          spec.worktree,
+          spec.workflow?.baseline,
+          context,
+          async ({ signal, readOnly, tools: childTools }) => {
+            const scoped = readOnly ? await piReadTools(spec.worktree, signal) : [];
+            const readTools = readOnly ? scoped.map(({ name }) => name) : undefined;
+            const { session } = await createAgentSession({
+              ...sessionOptions,
+              cwd: spec.worktree,
+              sessionManager: PiHistory.inMemory(spec.worktree),
+              settingsManager: piSettings(),
+              resourceLoader: await resources(
+                { ...spec, readOnly },
+                false,
+                readOnly ? [] : workflow.skills,
+              ),
+              customTools: [...scoped, ...childTools],
+              tools: [...(readTools ?? tools), ...childTools.map(({ name }) => name)],
+            });
+            session.agent.toolExecution = "sequential";
+            gateTools(session, { ...context, signal, attachImage: undefined }, true, {
+              readTools,
+              requirePermission: true,
+            });
+            return session;
+          },
+        );
+      if (helpers) customTools.push(...helpers.tools);
       const { session } = await createAgentSession({
-        modelRuntime: runtime,
-        model,
-        agentDir: account.dir,
+        ...sessionOptions,
         cwd: spec.worktree ?? "/",
         sessionManager,
         resourceLoader: await resources(spec, !!attach, workflow?.skills),
-        settingsManager: SettingsManager.inMemory({
-          cacheWarming: "off",
-          retry: { enabled: false },
-        }),
+        settingsManager: piSettings(),
         customTools: attach ? [...customTools, attach] : customTools,
-        tools: [...(readTools ?? (worker ? tools : [])), ...(attach ? [attach.name] : [])],
+        tools: [
+          ...(worker && !readTools ? tools : []),
+          ...customTools.map(({ name }) => name),
+          ...(attach ? [attach.name] : []),
+        ],
       });
       if (session.sessionFile)
         context.reference({ backend: this.backend, sessionFile: session.sessionFile });
+      if (helpers) session.agent.toolExecution = "sequential";
+      gateTools(session, context, worker, {
+        readTools,
+        canLaunch: () => !!helpers && helpers.canLaunch,
+      });
       return connect(
         session,
         context,
         worker,
-        readTools,
-        workflow &&
-          ((invocation) =>
-            session.prompt(
-              `/skill:${workflow.commands[invocation.kind]}${invocation.kind === "forge" ? ` ${invocation.brief}` : ""}`,
-              {
-                expandPromptTemplates: true,
-              },
-            )),
+        helpers ? (invocation) => helpers.invoke(session, invocation) : undefined,
       );
     } catch (error) {
       if (error instanceof SessionError) throw error;

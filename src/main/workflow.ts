@@ -67,6 +67,32 @@ function tierMetadata(text: string) {
   return { tier, loop, mode } as const;
 }
 
+function currentEvidence(worktree: string, slug: string, baseline: EvidenceBaseline | undefined) {
+  return async (file: string) => {
+    const name = `.plans/${slug}/${file}.md`;
+    const result = await readEvidence(worktree, name);
+    if (baseline?.[name] === result.hash) throw new Error("Stale workflow file");
+    return result.text;
+  };
+}
+
+async function planMetadata(read: ReturnType<typeof currentEvidence>) {
+  const [plan, tasks, tier] = await Promise.all([read("plan"), read("tasks"), read("tier")]);
+  if (!plan.trim() || !/^- \[[ xX]\] .+/m.test(tasks)) throw new Error("Incomplete plan");
+  return tierMetadata(tier);
+}
+
+export async function verifyShipPlanFolder(
+  worktree: string,
+  folder: string,
+  baseline: EvidenceBaseline,
+) {
+  const slug = /^\.plans\/([\w-]{1,120})$/.exec(folder)?.[1];
+  if (!slug) throw new Error("Ship Plan requires a relative .plans/<task> folder.");
+  const { loop } = await planMetadata(currentEvidence(worktree, slug, baseline));
+  return { slug, loop };
+}
+
 // A named handoff is required before following a plan directory. Never discover
 // a runner by scanning .plans, by matching assistant prose or by an idle turn.
 export class WorkflowObserver {
@@ -156,20 +182,11 @@ export class WorkflowObserver {
   }
 
   private async inspect(slug: string): Promise<Evidence> {
-    const read = async (file: string) => {
-      const name = `.plans/${slug}/${file}.md`;
-      const result = await readEvidence(this.worktree, name);
-      if (this.baseline?.[name] === result.hash) throw new Error("Stale workflow file");
-      return result.text;
-    };
-    const [plan, tasks, tierText, state] = await Promise.all([
-      read("plan"),
-      read("tasks"),
-      read("tier"),
+    const read = currentEvidence(this.worktree, slug, this.baseline);
+    const [{ tier, loop, mode }, state] = await Promise.all([
+      planMetadata(read),
       read("run-state"),
     ]);
-    if (!plan.trim() || !/^- \[[ xX]\] .+/m.test(tasks)) throw new Error("Incomplete plan");
-    const { tier, loop, mode } = tierMetadata(tierText);
     const { steps, delivery } = checkpoints(state);
     const branch = mode === "local" && delivery?.match(/^branch ([^\s,]+), not pushed\.?$/)?.[1];
     const verified =
