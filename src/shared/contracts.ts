@@ -245,12 +245,17 @@ export const repositoryActionPermissionWrite = z.strictObject({
 });
 export type RepositoryActionPermissionWrite = z.infer<typeof repositoryActionPermissionWrite>;
 
-export const settingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel", "cardSize"]);
+const generalSettingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel", "cardSize"]);
+export const settingKey = z.enum([...generalSettingKey.options, "workerModel"]);
 export type SettingKey = z.infer<typeof settingKey>;
-export const settingWrite = z.strictObject({
-  key: settingKey,
-  value: z.json().refine((value) => JSON.stringify(value).length <= 16_384),
-});
+export const workerModelSetting = selection.nullable();
+export const settingWrite = z.discriminatedUnion("key", [
+  z.strictObject({
+    key: generalSettingKey,
+    value: z.json().refine((value) => JSON.stringify(value).length <= 16_384),
+  }),
+  z.strictObject({ key: z.literal("workerModel"), value: workerModelSetting }),
+]);
 export type SettingWrite = z.infer<typeof settingWrite>;
 
 export interface DesktopBridge {

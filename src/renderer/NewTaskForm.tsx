@@ -3,7 +3,16 @@ import { type Repository, type SessionBackend, taskBriefLimit } from "../shared/
 import type { Connection, Selection } from "../shared/session";
 import { FormIcon } from "./FormIcon";
 import { CardFooter, CardFrame } from "./home/CardFrame";
-import { CREW_NAMES, forgeUnavailable, type NewTaskDraft } from "./home/model";
+import {
+  CREW_NAMES,
+  forgeUnavailable,
+  forgeWorkerPreference,
+  initialWorkerSelection,
+  type NewTaskDraft,
+  readWorkerPreference,
+  unavailableWorkerPreference,
+  unreadableWorkerPreference,
+} from "./home/model";
 import { modelKey } from "./home/panels";
 import { WorkflowPicker } from "./home/WorkflowPicker";
 import { workerName as names } from "./TaskDetail";
@@ -25,6 +34,8 @@ export function NewTaskForm({
   const [brief, setBrief] = useState(draft?.brief ?? "");
   const [connections, setConnections] = useState<Connection[]>([]);
   const [selection, setSelection] = useState<Selection | undefined>(draft?.selection);
+  const [workerPreference, setWorkerPreference] = useState(draft?.workerPreference);
+  const preferenceSnapshot = useRef(draft?.workerPreference);
   const [mode, setMode] = useState<NewTaskDraft["mode"]>(draft?.mode ?? "ordinary");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -40,9 +51,16 @@ export function NewTaskForm({
     !loading && !connections.some((c) => c.options.some((o) => o.workflow))
       ? forgeUnavailable(connections)
       : undefined;
+  const isDefault =
+    workerPreference &&
+    workerPreference !== "unreadable" &&
+    selection &&
+    modelKey(workerPreference) === modelKey(selection);
   const blocked =
     mode === "forge" && selectedModel && !selectedModel.workflow
-      ? (connection?.workflowIssue ?? "Choose a Forge-capable worker or switch to Ordinary.")
+      ? isDefault
+        ? forgeWorkerPreference
+        : (connection?.workflowIssue ?? "Choose a Forge-capable worker or switch to Ordinary.")
       : undefined;
   const canStart =
     !loading &&
@@ -55,8 +73,16 @@ export function NewTaskForm({
   const report = useRef(onChange);
   report.current = onChange;
   useEffect(() => {
-    report.current?.({ repositoryId: project, brief, mode, base, selection, origin });
-  }, [project, brief, mode, base, selection, origin]);
+    report.current?.({
+      repositoryId: project,
+      brief,
+      mode,
+      base,
+      selection,
+      workerPreference,
+      origin,
+    });
+  }, [project, brief, mode, base, selection, workerPreference, origin]);
   useEffect(() => {
     if (origin && briefField.current?.value.startsWith("\n\nFindings")) {
       briefField.current.focus();
@@ -64,27 +90,36 @@ export function NewTaskForm({
     }
   }, [origin]);
 
-  const refresh = useCallback(async () => {
-    setError(undefined);
-    setLoading(true);
-    try {
-      const available = (await window.aetheris.discover()).map((c) => ({
-        ...c,
-        options: c.options.filter((o) => o.roles.includes("worker")),
-      }));
-      setConnections(available);
-      setSelection((current) => current ?? available.find((c) => c.options.length)?.options[0]);
-    } catch {
-      setConnections([]);
-      setError("Could not reach the local worker. Refresh connections or restart Aetheris.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  // A draft keeps its preference snapshot and selection when it is hidden or refreshed.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!loading) return;
+    let current = true;
+    void Promise.all([
+      window.aetheris.discover().catch(() => undefined),
+      preferenceSnapshot.current === undefined
+        ? readWorkerPreference()
+        : preferenceSnapshot.current,
+    ]).then(([discovered, preference]) => {
+      if (!current) return;
+      preferenceSnapshot.current = preference;
+      setWorkerPreference(preference);
+      if (discovered) {
+        const available = discovered.map((c) => ({
+          ...c,
+          options: c.options.filter((o) => o.roles.includes("worker")),
+        }));
+        setConnections(available);
+        setSelection((explicit) => initialWorkerSelection(available, preference, explicit, mode));
+      } else {
+        setConnections([]);
+        setError("Could not reach the local worker. Refresh connections or restart Aetheris.");
+      }
+      setLoading(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, [loading, mode]);
 
   const reload = useCallback(
     async (select?: string) => {
@@ -150,11 +185,15 @@ export function NewTaskForm({
     : loading
       ? "Checking worker connections…"
       : selection && !selectedModel
-        ? "Selected account or model unavailable. Choose a replacement."
+        ? isDefault
+          ? unavailableWorkerPreference
+          : "Selected account or model unavailable. Choose a replacement."
         : !selectedModel
-          ? "Connect a worker to start a task."
+          ? workerPreference === "unreadable"
+            ? unreadableWorkerPreference
+            : "Connect a worker to start a task."
           : blocked || (mode === "forge" && unavailable)
-            ? "Resolve Forge availability before starting."
+            ? (blocked ?? unavailable)
             : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`;
 
   return (
@@ -192,7 +231,10 @@ export function NewTaskForm({
                 type="button"
                 className="hm-cbtn"
                 aria-label="Refresh connections"
-                onClick={refresh}
+                onClick={() => {
+                  setError(undefined);
+                  setLoading(true);
+                }}
                 disabled={loading}
               >
                 Refresh

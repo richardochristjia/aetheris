@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionPermissionMode, BriefingModel, Repository } from "../shared/contracts";
+import type { ModelOption } from "../shared/session";
 import { FormIcon } from "./FormIcon";
 import { Avatar } from "./home/Avatar";
-import type { LabelMode } from "./home/model";
+import { type LabelMode, readWorkerPreference, type WorkerPreference } from "./home/model";
 import {
   movePanel,
   modelKey,
@@ -14,11 +15,12 @@ import {
   setScope,
 } from "./home/panels";
 
-export type SettingsSection = "appearance" | "panels" | "repositories";
+export type SettingsSection = "appearance" | "panels" | "repositories" | "models";
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "panels", label: "Panels" },
   { id: "repositories", label: "Repositories" },
+  { id: "models", label: "Models" },
 ];
 const LABEL_CHOICES: { id: LabelMode; label: string }[] = [
   { id: "model", label: "Model" },
@@ -124,6 +126,7 @@ export function Settings({
           )}
           {section === "panels" && <PanelsSection panels={panels} onPanels={onPanels} />}
           {section === "repositories" && <RepositoriesSection />}
+          {section === "models" && <ModelsSection />}
         </div>
       </div>
     </section>
@@ -243,8 +246,6 @@ function PanelsSection({
 
 function RepositoriesSection() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
-  const [models, setModels] = useState<BriefingModel[]>([]);
-  const [stored, setStored] = useState<unknown>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState<string>();
@@ -261,14 +262,6 @@ function RepositoriesSection() {
   );
   useEffect(() => {
     void reload();
-    window.aetheris
-      .getSetting("firstMateModel")
-      .then(setStored)
-      .catch(() => {});
-    window.aetheris
-      .briefingModels()
-      .then(setModels)
-      .catch(() => {});
   }, [reload]);
   const run = async (action: () => Promise<unknown>) => {
     if (inFlight.current) return;
@@ -295,7 +288,6 @@ function RepositoriesSection() {
     });
   };
   const locked = saving || confirming !== undefined;
-  const chosen = pickModel(models, stored);
   return (
     <>
       <div className="st-repositories-heading">
@@ -424,6 +416,86 @@ function RepositoriesSection() {
       {repositories.some((r) => r.tasks > 0) && (
         <p>Only repositories without tasks can be removed.</p>
       )}
+    </>
+  );
+}
+
+function ModelsSection() {
+  const [models, setModels] = useState<BriefingModel[]>([]);
+  const [stored, setStored] = useState<unknown>();
+  const [workers, setWorkers] = useState<ModelOption[]>();
+  const [preference, setPreference] = useState<WorkerPreference>();
+  const [discoveryFailed, setDiscoveryFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  useEffect(() => {
+    window.aetheris
+      .getSetting("firstMateModel")
+      .then(setStored)
+      .catch(() => {});
+    window.aetheris
+      .briefingModels()
+      .then(setModels)
+      .catch(() => {});
+    void readWorkerPreference().then(setPreference);
+    window.aetheris
+      .discover()
+      .then((connections) =>
+        setWorkers(connections.flatMap((c) => c.options.filter((o) => o.roles.includes("worker")))),
+      )
+      .catch(() => {
+        setWorkers([]);
+        setDiscoveryFailed(true);
+      });
+  }, []);
+
+  async function saveWorker(key: string) {
+    const worker = workers?.find((o) => modelKey(o) === key);
+    if (saving || (key !== "" && !worker)) return;
+    const value = worker
+      ? {
+          backend: worker.backend,
+          provider: worker.provider,
+          account: worker.account,
+          model: worker.model,
+        }
+      : null;
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await window.aetheris.setSetting({ key: "workerModel", value });
+      setPreference(value);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const chosen = pickModel(models, stored);
+  const loading = !workers || preference === undefined;
+  const saved = preference && preference !== "unreadable" ? preference : undefined;
+  const savedWorker = saved && workers?.find((o) => modelKey(o) === modelKey(saved));
+  const status = loading
+    ? "Checking default worker and connections…"
+    : saving
+      ? "Saving default worker…"
+      : preference === "unreadable"
+        ? "Could not read the default worker. Choose a worker or Automatic."
+        : discoveryFailed
+          ? "Could not check worker connections. Reopen Models to try again."
+          : saved && !savedWorker
+            ? `Unavailable: ${saved.backend} · ${saved.provider} · ${saved.account} · ${saved.model}. Choose a replacement or Automatic.`
+            : (savedWorker?.label ??
+              (workers?.length
+                ? "Uses the first eligible worker."
+                : "No worker models connected."));
+
+  return (
+    <>
+      <h2>Models</h2>
+      <p>Choose a First Mate model and a default worker for new Ordinary and Forge tasks.</p>
       <div className="section-heading st-model">
         <h3>First Mate model</h3>
         <select
@@ -445,6 +517,42 @@ function RepositoriesSection() {
           ))}
         </select>
       </div>
+      <div className="section-heading st-model">
+        <h3>Default worker</h3>
+        <select
+          aria-label="Default worker"
+          aria-describedby="default-worker-status"
+          value={
+            loading || preference === "unreadable" || (saved && !savedWorker)
+              ? "unresolved"
+              : savedWorker
+                ? modelKey(savedWorker)
+                : ""
+          }
+          disabled={loading || saving}
+          onChange={(event) => void saveWorker(event.target.value)}
+        >
+          <option value="unresolved" disabled hidden>
+            {loading
+              ? "Checking workers…"
+              : saved
+                ? "Default worker unavailable"
+                : "Default worker unreadable"}
+          </option>
+          <option value="">Automatic</option>
+          {workers?.map((worker) => (
+            <option key={modelKey(worker)} value={modelKey(worker)}>
+              {worker.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p id="default-worker-status" role="status">
+        {status}
+      </p>
+      {saveFailed && (
+        <p role="alert">Could not save the default worker. Previous preference kept.</p>
+      )}
     </>
   );
 }

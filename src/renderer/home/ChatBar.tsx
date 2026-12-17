@@ -67,7 +67,7 @@ export function ChatBar({
   onUnavailable: (unavailable: boolean) => void;
   /** Xenon drafted work. Nothing starts until the user accepts it. */
   onProposal: (proposal: WorkProposal, question: string) => void;
-  /** Opens Settings → Repositories, where the First Mate model is chosen. */
+  /** Opens Settings → Models, where the First Mate model is chosen. */
   onChooseModel: () => void;
   /** Changes when Settings closes: re-read the models and the stored choice. */
   rev: number;

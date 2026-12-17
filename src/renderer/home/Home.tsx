@@ -437,6 +437,7 @@ export function Home({
           proposal={card.proposal}
           repository={repository}
           taskCount={independentTasks}
+          rev={rev}
           onStarted={() => drop(card.proposal.id)}
           onMore={(draft) => {
             drop(card.proposal.id);
@@ -598,7 +599,7 @@ export function Home({
                 onThinking={setThinking}
                 onUnavailable={setUnavailable}
                 onProposal={addProposal}
-                onChooseModel={() => onSettings("repositories")}
+                onChooseModel={() => onSettings("models")}
                 rev={rev}
                 firstRun={firstRun}
               />

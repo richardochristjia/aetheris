@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { gitFixture, git, threeRepositories } from "../.harness/fixture";
-import { erfQuestion } from "../.harness/providers";
+import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
+import { modelKey } from "../src/renderer/home/panels";
 import { crewNames } from "../src/shared/contracts";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
@@ -1366,6 +1367,12 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
     AETHERIS_FIXTURE_PI_FORGE: "1",
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() =>
+    window.aetheris.setSetting({
+      key: "workerModel",
+      value: { backend: "claude", model: "demo", provider: "offline", account: "fixture" },
+    }),
+  );
   const key = await askQuestion(page, button);
   const answer = page.getByRole("article", { name: `${key} check-in` });
   const useFindings = answer.getByRole("button", { name: "Use findings" });
@@ -1719,6 +1726,10 @@ test("desktop: without a First Mate model the chat bar is disabled and offers Ch
   // No registry and no task: the first-run screen shows even without a model.
   await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
   await page.getByRole("button", { name: "Choose a model" }).click();
+  assert.equal(
+    await page.getByRole("tab", { name: "Models" }).getAttribute("aria-selected"),
+    "true",
+  );
   await page.getByRole("combobox", { name: "First Mate model" }).waitFor();
   await app.close();
 });
@@ -2737,7 +2748,7 @@ test("desktop: Settings sits in front of the orbit, switches tabs, persists the 
       .evaluate((el) => getComputedStyle(el).visibility);
     assert.equal(visibility, "hidden", `${layer} stays visible under Settings`);
   }
-  for (const name of ["Panels", "Repositories", "Appearance"]) {
+  for (const name of ["Panels", "Repositories", "Models", "Appearance"]) {
     await settings.getByRole("tab", { name }).click();
     assert.equal(await settings.getByRole("tab", { name }).getAttribute("aria-selected"), "true");
   }
@@ -2750,6 +2761,7 @@ test("desktop: Settings sits in front of the orbit, switches tabs, persists the 
   assert.ok(heading && register && content);
   assert.ok(Math.abs(heading.y + heading.height / 2 - register.y - register.height / 2) < 1);
   assert.equal(register.x + register.width, content.x + content.width);
+  await settings.getByRole("tab", { name: "Models" }).click();
   const model = settings.getByRole("combobox", { name: "First Mate model" });
   const last = model.locator("option", { hasText: "claude-b" });
   await last.waitFor({ state: "attached" });
@@ -2763,6 +2775,355 @@ test("desktop: Settings sits in front of the orbit, switches tabs, persists the 
   await settings.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "New task" }).waitFor();
   await app.close();
+});
+
+async function openModels(page: Page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Models" }).click();
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings
+    .getByRole("combobox", { name: "Default worker" })
+    .locator("option", { hasText: "Automatic" })
+    .waitFor({ state: "attached" });
+  return settings;
+}
+
+async function workerDraft(page: Page, repositoryId: string, brief: string) {
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = draftForm(page);
+  await form.getByLabel("Repository").selectOption(repositoryId);
+  await form.getByLabel("Brief").fill(brief);
+  return form;
+}
+
+async function assertStatusReadable(status: Locator) {
+  await status.scrollIntoViewIfNeeded();
+  assert.ok(
+    await status.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const lines = [...range.getClientRects()];
+      return (
+        lines.length > 0 &&
+        lines.every(({ left, right, top, bottom }) => {
+          if (left < 0 || right > innerWidth || top < 0 || bottom > innerHeight) return false;
+          return [left + 1, right - 1].every((x) =>
+            el.contains(document.elementFromPoint(x, (top + bottom) / 2)),
+          );
+        })
+      );
+    }),
+    `Status is clipped: ${await status.innerText()}`,
+  );
+}
+
+const piWorker = { backend: "pi", model: "demo", provider: "offline", account: "fixture" } as const;
+
+test("desktop: workerModel persists exact account for Ordinary, Forge and confirmed proposals", {
+  timeout: 45000,
+}, async (t) => {
+  const { profile, project } = gitFixture(t);
+  const env = { AETHERIS_FIXTURE_ALTERNATE_WORKER: "1" };
+  const first = await launchWorkflow(t, project, profile, env);
+  const repository = await first.page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  const settings = await openModels(first.page);
+  const firstMate = settings.getByRole("combobox", { name: "First Mate model" });
+  const defaultWorker = settings.getByRole("combobox", { name: "Default worker" });
+  const firstMateChoice = modelKey({ ...piWorker, backend: "claude" });
+  await firstMate.selectOption(firstMateChoice);
+  await defaultWorker.selectOption(modelKey(alternateWorker));
+  await settings.getByText(alternateWorkerLabel, { exact: true }).last().waitFor();
+  assert.deepEqual(
+    await first.page.evaluate(() => window.aetheris.getSetting("workerModel")),
+    alternateWorker,
+  );
+  assert.equal((await first.page.evaluate(() => window.aetheris.listTasks())).length, 0);
+  await first.app.close();
+
+  const { app, page } = await launchWorkflow(t, project, profile, env);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const size of [homeSizes[0], homeSizes[2]]) {
+    await page.setViewportSize(size);
+    const models = await openModels(page);
+    for (const [name, value] of [
+      ["First Mate model", firstMateChoice],
+      ["Default worker", modelKey(alternateWorker)],
+    ]) {
+      const picker = models.getByRole("combobox", { name });
+      await page.waitForFunction(
+        ([label, key]) =>
+          document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)?.value === key,
+        [name, value],
+      );
+      await picker.scrollIntoViewIfNeeded();
+      assert.ok(await hitsInside(page, await centre(picker), ".st-model select"));
+    }
+    const status = models.locator("#default-worker-status");
+    assert.equal(await status.textContent(), alternateWorkerLabel);
+    await assertStatusReadable(status);
+    assert.ok(await models.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await models.getByRole("button", { name: "Back to Home" }).click();
+    const mode = size.height === 450 ? "Forge" : "Ordinary";
+    const form = await workerDraft(page, repository.id, `Default ${mode}`);
+    await form.getByRole("radio", { name: mode }).check();
+    const start = form.getByRole("button", { name: "Start task" });
+    const feedback = form.getByRole("status").filter({ hasText: alternateWorkerLabel });
+    await feedback.waitFor();
+    await assertStatusReadable(feedback);
+    assert.equal(
+      await form.getByLabel("Account and model").inputValue(),
+      modelKey(alternateWorker),
+    );
+    assert.ok(await hitsInside(page, await centre(start), ".hm-frame-foot button"));
+    await start.click();
+    await form.waitFor({ state: "hidden" });
+  }
+
+  const override = await workerDraft(page, repository.id, "Override account");
+  await override
+    .getByLabel("Account and model")
+    .selectOption(modelKey({ ...alternateWorker, account: "fixture" }));
+  await override.getByRole("button", { name: "Refresh connections" }).click();
+  await override.getByRole("button", { name: "Start task" }).click();
+  await override.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    await page.evaluate(() => window.aetheris.getSetting("workerModel")),
+    alternateWorker,
+  );
+
+  const nextDraft = await workerDraft(page, repository.id, "Fresh draft after override");
+  await nextDraft.getByRole("status").filter({ hasText: alternateWorkerLabel }).waitFor();
+  assert.equal(
+    await nextDraft.getByLabel("Account and model").inputValue(),
+    modelKey(alternateWorker),
+  );
+  await nextDraft.getByRole("button", { name: "Discard" }).click();
+
+  const chat = page.getByLabel("Message Xenon");
+  await chat.fill("Add notes with Forge");
+  await chat.press("Enter");
+  const proposal = page.getByRole("article", { name: "Proposal from Xenon" });
+  const recommendation = proposal.getByRole("status").filter({ hasText: alternateWorkerLabel });
+  await recommendation.waitFor();
+  for (const size of [homeSizes[0], homeSizes[2]]) {
+    await page.setViewportSize(size);
+    await assertStatusReadable(recommendation);
+  }
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 3);
+  await proposal.getByRole("button", { name: "Start", exact: true }).click();
+  await proposal.waitFor({ state: "hidden" });
+  const tasks = (await page.evaluate(() => window.aetheris.listTasks())).reverse();
+  const automatic = await openModels(page);
+  await automatic.getByRole("combobox", { name: "Default worker" }).selectOption("");
+  await automatic
+    .getByRole("status")
+    .filter({ hasText: "Uses the first eligible worker" })
+    .waitFor();
+  assert.equal(await page.evaluate(() => window.aetheris.getSetting("workerModel")), null);
+  await automatic.getByRole("button", { name: "Back to Home" }).click();
+  const fresh = await workerDraft(page, repository.id, "Automatic choice");
+  await fresh.getByRole("status").filter({ hasText: "Fixture · pi" }).waitFor();
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 4);
+  await app.close();
+  const { TaskStore } = await import("../src/main/storage");
+  const store = new TaskStore(profile);
+  try {
+    assert.deepEqual(
+      tasks.map(({ id }) => {
+        const task = store.get(id);
+        assert.ok(task);
+        return [task.brief, task.mode, task.backend, task.provider, task.model, task.account];
+      }),
+      [
+        ["Default Ordinary", "ordinary", "claude", "offline", "demo", alternateWorker.account],
+        ["Default Forge", "forge", "claude", "offline", "demo", alternateWorker.account],
+        ["Override account", "ordinary", "claude", "offline", "demo", "fixture"],
+        ["Add notes with Forge", "forge", "claude", "offline", "demo", alternateWorker.account],
+      ],
+    );
+  } finally {
+    store.close();
+  }
+});
+
+test("desktop: workerModel draft keeps its saved account after discovery fails", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_ALTERNATE_WORKER: "1",
+  });
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  const connections = await page.evaluate(() => window.aetheris.discover());
+  await page.evaluate(
+    (value) => window.aetheris.setSetting({ key: "workerModel", value }),
+    alternateWorker,
+  );
+  await app.evaluate(({ ipcMain }, available) => {
+    ipcMain.removeHandler("connections:discover");
+    ipcMain.handleOnce("connections:discover", () => {
+      throw new Error("Fixture discovery failure");
+    });
+    ipcMain.once("fixture:restore-discovery", () => {
+      ipcMain.handle("connections:discover", () => available);
+    });
+  }, connections);
+  const draft = await workerDraft(page, repository.id, "Keep draft account");
+  await draft.getByRole("alert").filter({ hasText: "Could not reach the local worker" }).waitFor();
+  await page.evaluate(() => window.aetheris.setSetting({ key: "workerModel", value: null }));
+  await app.evaluate(({ ipcMain }) => ipcMain.emit("fixture:restore-discovery"));
+  await draft.getByRole("button", { name: "Refresh connections" }).click();
+  await draft.getByRole("button", { name: "Start task" }).waitFor();
+  await draft.getByRole("status").filter({ hasText: "in a separate worktree" }).waitFor();
+  assert.equal(await draft.getByLabel("Account and model").inputValue(), modelKey(alternateWorker));
+});
+
+test("desktop: workerModel Automatic keeps Forge eligibility through pending More options", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile);
+  assert.ok(await page.evaluate(() => window.aetheris.registerRepository()));
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("settings:get");
+    let waitForFirstWorkerRead = true;
+    ipcMain.handle("settings:get", (_event, key) => {
+      if (key !== "workerModel" || !waitForFirstWorkerRead) return null;
+      waitForFirstWorkerRead = false;
+      return new Promise((resolve) =>
+        ipcMain.once("fixture:release-preference", () => resolve(null)),
+      );
+    });
+  });
+  const chat = page.getByLabel("Message Xenon");
+  await chat.fill("Add notes with Forge");
+  await chat.press("Enter");
+  const proposal = page.getByRole("article", { name: "Proposal from Xenon" });
+  await proposal.getByRole("status").filter({ hasText: "Checking workers" }).waitFor();
+  assert.ok(await proposal.getByRole("button", { name: "Start", exact: true }).isDisabled());
+  await proposal.getByRole("button", { name: "More options" }).click();
+  const draft = draftForm(page);
+  assert.ok(await draft.getByRole("radio", { name: "Forge" }).isChecked());
+  await draft.getByLabel("Worker").locator("option[value=claude]").waitFor({ state: "attached" });
+  await app.evaluate(({ ipcMain }) => ipcMain.emit("fixture:release-preference"));
+  assert.equal(await draft.getByLabel("Worker").inputValue(), "claude");
+  assert.ok(await draft.getByRole("button", { name: "Start task" }).isEnabled());
+});
+
+test("desktop: workerModel blocks missing, unreadable and Forge-incompatible choices until replacement", {
+  timeout: 45000,
+}, async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page } = await launchWorkflow(t, project, profile);
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  const missing = { ...alternateWorker, account: alternateWorker.account.repeat(2) };
+  await page.evaluate(
+    (value) => window.aetheris.setSetting({ key: "workerModel", value }),
+    missing,
+  );
+  const settings = await openModels(page);
+  await settings
+    .getByRole("status")
+    .filter({ hasText: `Unavailable: ${missing.backend}` })
+    .waitFor();
+  const worker = settings.getByRole("combobox", { name: "Default worker" });
+  assert.equal(await worker.inputValue(), "unresolved");
+  await settings.getByRole("button", { name: "Back to Home" }).click();
+  const form = await workerDraft(page, repository.id, "Unavailable default");
+  await form.getByRole("status").filter({ hasText: "Default worker unavailable" }).waitFor();
+  assert.equal(await form.getByLabel("Account and model").inputValue(), "");
+  assert.ok(await form.getByRole("button", { name: "Start task" }).isDisabled());
+  await form.getByRole("button", { name: "Discard" }).click();
+
+  const chat = page.getByLabel("Message Xenon");
+  await chat.fill("Add notes with Forge");
+  await chat.press("Enter");
+  const proposal = page.getByRole("article", { name: "Proposal from Xenon" });
+  const direct = proposal.getByRole("button", { name: "Start", exact: true });
+  await proposal.getByRole("status").filter({ hasText: "Default worker unavailable" }).waitFor();
+  assert.ok(await direct.isDisabled());
+  const models = await openModels(page);
+  await models.getByRole("combobox", { name: "Default worker" }).selectOption(modelKey(piWorker));
+  await models.getByRole("status").filter({ hasText: "Fixture · pi" }).waitFor();
+  await models.getByRole("button", { name: "Back to Home" }).click();
+  await proposal
+    .getByRole("status")
+    .filter({ hasText: "Default worker does not support Forge" })
+    .waitFor();
+  assert.ok(await direct.isDisabled());
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const more = proposal.getByRole("button", { name: "More options" });
+  for (const size of [homeSizes[0], homeSizes[2]]) {
+    await page.setViewportSize(size);
+    await assertStatusReadable(
+      proposal.getByRole("status").filter({ hasText: "does not support Forge" }),
+    );
+    assert.ok(await hitsInside(page, await centre(more), ".hm-frame-foot button"));
+  }
+  await proposal.getByLabel("Proposed work").fill("Keep the edited Forge brief");
+  await more.click();
+  await form
+    .getByRole("status")
+    .filter({ hasText: "Default worker does not support Forge" })
+    .waitFor();
+  const forge = form.getByRole("radio", { name: "Forge" });
+  const start = form.getByRole("button", { name: "Start task" });
+  assert.ok(await forge.isChecked());
+  assert.ok(await start.isDisabled());
+  await form.getByLabel("Worker").selectOption("claude");
+  assert.ok(await forge.isChecked());
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 0);
+  await start.click();
+  await form.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.aetheris.getSetting("workerModel")), piWorker);
+
+  const again = await openModels(page);
+  await again.getByRole("status").filter({ hasText: "Fixture · pi" }).waitFor();
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("settings:set");
+    ipcMain.handle("settings:set", () => {
+      throw new Error("Fixture save failure");
+    });
+  });
+  await again.getByRole("combobox", { name: "Default worker" }).selectOption("");
+  await again.getByRole("alert").filter({ hasText: "Could not save the default worker" }).waitFor();
+  assert.equal(
+    await again.getByRole("combobox", { name: "Default worker" }).inputValue(),
+    modelKey(piWorker),
+  );
+  assert.deepEqual(await page.evaluate(() => window.aetheris.getSetting("workerModel")), piWorker);
+  await again.getByRole("button", { name: "Back to Home" }).click();
+
+  const firstMate = await page.evaluate(() => window.aetheris.getSetting("firstMateModel"));
+  await app.evaluate(({ ipcMain }, storedFirstMate) => {
+    ipcMain.removeHandler("settings:get");
+    ipcMain.handle("settings:get", (_event, key) => {
+      if (key === "workerModel") throw new Error("Fixture read failure");
+      return key === "firstMateModel" ? storedFirstMate : null;
+    });
+  }, firstMate);
+  await chat.fill("Add unreadable default recovery");
+  await chat.press("Enter");
+  await proposal
+    .getByRole("status")
+    .filter({ hasText: "Could not read the default worker" })
+    .waitFor();
+  assert.ok(await direct.isDisabled());
+  await proposal.getByRole("button", { name: "More options" }).click();
+  await form.getByRole("status").filter({ hasText: "Could not read the default worker" }).waitFor();
+  assert.equal(await form.getByLabel("Worker").inputValue(), "");
+  assert.ok(await start.isDisabled());
+  await form.getByLabel("Worker").selectOption("pi");
+  await start.click();
+  await form.waitFor({ state: "hidden" });
+  assert.deepEqual(
+    (await page.evaluate(() => window.aetheris.listTasks()))
+      .reverse()
+      .map((task) => [task.backend, task.mode, task.brief]),
+    [
+      ["claude", "forge", "Keep the edited Forge brief"],
+      ["pi", "ordinary", "Add unreadable default recovery"],
+    ],
+  );
 });
 
 test("desktop: explicit attachments show in image-only answers, results and persistent records", {
