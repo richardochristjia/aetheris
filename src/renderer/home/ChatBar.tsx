@@ -11,7 +11,7 @@ import {
 import type { BriefingModel, Repository, TaskSummary } from "../../shared/contracts";
 import { attention, errorText } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-import { questionTask, questionStatus, type Turn, type WorkProposal } from "./model";
+import { questionLine, questionTask, questionStatus, type Turn, type WorkProposal } from "./model";
 import { pickModel } from "./panels";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
@@ -24,6 +24,7 @@ export function ChatBar({
   repositoryId,
   turns,
   onTurns,
+  onShowCard,
   inputRef,
   onThinking,
   onUnavailable,
@@ -37,9 +38,10 @@ export function ChatBar({
   repositories: readonly Repository[];
   /** The chip's default, e.g. the focused repository; absent means "Any". */
   repositoryId?: string;
-  /** Home keeps the turns so the card stack's Conversation tab can list them. */
   turns: readonly Turn[];
   onTurns: Dispatch<SetStateAction<Turn[]>>;
+  /** Brings a task's card to the front of the stack. */
+  onShowCard: (taskId: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   onThinking: (thinking: boolean) => void;
   /** No First Mate model is signed in, so Xenon cannot answer. */
@@ -70,6 +72,13 @@ export function ChatBar({
   );
   const model = models && pickModel(models, stored);
   const chip = repositories.find((r) => r.id === (chosen ?? repositoryId));
+  // A question turn follows its task; only status words, never the crewmate's answer.
+  const lineOf = (turn: Turn) => {
+    const task = turn.taskId ? tasks.find((t) => t.id === turn.taskId) : undefined;
+    return task
+      ? questionLine(task)
+      : { text: turn.reply ?? "", showCard: false, failed: turn.failed };
+  };
   const pending = turns.some((turn) => turn.reply === null);
   const reading = tasks
     .filter((t) => !chip || t.repository === chip.name)
@@ -114,7 +123,7 @@ export function ChatBar({
     const history = turns
       .filter((turn) => turn.reply !== null && !turn.failed)
       .slice(-2)
-      .map((turn) => ({ ask: turn.ask, answer: (turn.reply ?? "").slice(0, 1600) }));
+      .map((turn) => ({ ask: turn.ask, answer: lineOf(turn).text.slice(0, 1600) }));
     setQuestion("");
     onTurns((all) => [...all, { id, ask: text, reply: null, failed: false }].slice(-KEPT_TURNS));
     const { backend, provider, model: name, account } = model;
@@ -137,7 +146,7 @@ export function ChatBar({
         // Once IPC starts, Stop can no longer cancel this submission.
         setStarting(true);
         const task = await window.aetheris.startTask(input);
-        if (live.current === id) patch({ reply: questionStatus(task) });
+        if (live.current === id) patch({ reply: questionStatus(task), taskId: task.id });
         return;
       }
       patch({ reply: result.answer });
@@ -163,29 +172,41 @@ export function ChatBar({
       {turns.length > 0 && (
         <div className="hm-turns" ref={historyRef} aria-live="polite">
           <div className="hm-transcript">
-            {turns.slice(-SHOWN_TURNS).map((turn) => (
-              <div key={turn.id} className="hm-turn">
-                <span className="hm-ask">{turn.ask}</span>
-                <span className="hm-reply" role={turn.failed ? "alert" : undefined}>
-                  {turn.reply === null ? (
-                    <>
-                      <span className="hm-think">
-                        <CoreTile size={16} state="think" />
-                      </span>
-                      <span className="hm-shimmer">
-                        Reading{reading.length ? ` ${reading.join(" and ")}` : ""}
-                      </span>
-                      <span className="hm-mono hm-muted">…</span>
-                    </>
-                  ) : (
-                    <>
-                      <CoreTile size={16} state="idle" />
-                      {turn.reply}
-                    </>
-                  )}
-                </span>
-              </div>
-            ))}
+            {turns.slice(-SHOWN_TURNS).map((turn) => {
+              const line = lineOf(turn);
+              return (
+                <div key={turn.id} className="hm-turn">
+                  <span className="hm-ask">{turn.ask}</span>
+                  <span className="hm-reply" role={line.failed ? "alert" : undefined}>
+                    {turn.reply === null ? (
+                      <>
+                        <span className="hm-think">
+                          <CoreTile size={16} state="think" />
+                        </span>
+                        <span className="hm-shimmer">
+                          Reading{reading.length ? ` ${reading.join(" and ")}` : ""}
+                        </span>
+                        <span className="hm-mono hm-muted">…</span>
+                      </>
+                    ) : (
+                      <>
+                        <CoreTile size={16} state="idle" />
+                        {line.text}
+                        {line.showCard && turn.taskId && (
+                          <button
+                            type="button"
+                            className="hm-link"
+                            onClick={() => turn.taskId && onShowCard(turn.taskId)}
+                          >
+                            Show the card
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

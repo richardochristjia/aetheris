@@ -8,11 +8,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { ageLabel, FOCUS_DIM, type StackItem, type Turn } from "./model";
+import { ageLabel, FOCUS_DIM, type StackItem } from "./model";
 import { type CardSize, clampCardSize, parseCardSize } from "./panels";
 import { type StackDisplay, useStackMotion } from "./useStackMotion";
 
-export type CardView = "stack" | "list" | "conversation";
+export type CardView = "stack" | "list";
 const icon = (...paths: string[]) => (
   <svg
     width="14"
@@ -47,7 +47,6 @@ const STEP = 16;
 const VIEWS: { id: CardView; label: string }[] = [
   { id: "stack", label: "Stack" },
   { id: "list", label: "List" },
-  { id: "conversation", label: "Conversation" },
 ];
 
 /** Keep the active item mounted across view changes and non-destructive Close. */
@@ -56,7 +55,6 @@ export function CardStack({
   current,
   view,
   display,
-  turns,
   seen,
   autoOpened,
   cardSize,
@@ -77,7 +75,6 @@ export function CardStack({
   current?: string;
   view: CardView;
   display: StackDisplay;
-  turns: readonly Turn[];
   seen: ReadonlyMap<string, number>;
   /** True when an arrival reopened the stack; the reopen then leaves focus alone. */
   autoOpened: { current: boolean };
@@ -324,20 +321,6 @@ export function CardStack({
             </button>
           )}
         </>
-      )}
-      {view === "conversation" && (
-        <div className="hm-convo">
-          {turns.length === 0 ? (
-            <p className="hm-notice">Nothing asked yet. Ask Xenon below.</p>
-          ) : (
-            turns.map((turn) => (
-              <div key={turn.id} className="hm-turn">
-                <span className="hm-ask">{turn.ask}</span>
-                <span className="hm-reply">{turn.reply ?? "Xenon is reading…"}</span>
-              </div>
-            ))
-          )}
-        </div>
       )}
       {view === "stack" && behind > 1 && <span className="hm-peek hm-peek-2" aria-hidden />}
       {view === "stack" && behind > 0 && <span className="hm-peek hm-peek-1" aria-hidden />}

@@ -1953,15 +1953,6 @@ button.hm-resize-se {
   border-radius: 14px;
   background: var(--raised);
 }
-.hm-convo {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  background: var(--raised);
-}
 @media (prefers-reduced-motion: no-preference) {
   .hm-stack-card {
     animation: hm-rise 0.2s ease-out;
@@ -2087,7 +2078,7 @@ button.hm-resize-se {
   flex: none;
   padding: 10px 20px;
 }
-[data-display="expanded"] :is(.hm-stack-card, .hm-convo, .hm-list > ul) {
+[data-display="expanded"] :is(.hm-stack-card, .hm-list > ul) {
   flex: 1;
   overflow: auto;
   max-width: none;

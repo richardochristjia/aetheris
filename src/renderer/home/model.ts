@@ -403,6 +403,14 @@ export function activityFrom(
       const id = `${offer.id}:${offer.revision}`;
       if (!seen.has(id)) add(task, `offer:${id}`, offerText[offer.kind], true);
     }
+    const reply = task.conversation?.reply;
+    if (
+      task.readOnly &&
+      reply &&
+      task.conversation?.text.trim() &&
+      reply.id !== old.conversation?.reply?.id
+    )
+      add(task, `answered:${reply.id}`, "answered");
     if (
       isRunning(old.state) &&
       (task.state === "completed" || task.state === "stopped" || task.state === "failed")
@@ -500,6 +508,28 @@ export function questionStatus(task: TaskSummary) {
   return `${CREW_NAMES[task.crew]} is reading ${task.repository} (${task.key})`;
 }
 
+/** The chat line for a question task: status words only, never the crewmate's answer. */
+export function questionLine(task: TaskSummary): {
+  text: string;
+  showCard: boolean;
+  failed: boolean;
+} {
+  const name = CREW_NAMES[task.crew];
+  const answered = `${name} answered (${task.key})`;
+  if (task.state === "failed" && !task.answer)
+    return { text: task.issue ?? "Could not finish the reader.", showCard: false, failed: true };
+  if (task.state === "stopped")
+    return { text: `${task.key} was dropped`, showCard: false, failed: false };
+  if (task.state === "completed") return { text: answered, showCard: false, failed: false };
+  if (task.conversation?.text.trim() || (task.answer && attention(task)))
+    return { text: answered, showCard: true, failed: false };
+  return {
+    text: `${name} is reading ${task.repository} (${task.key})…`,
+    showCard: false,
+    failed: false,
+  };
+}
+
 export interface ProposedRow {
   id: number;
   key: string;
@@ -583,6 +613,8 @@ export interface Turn {
   /** The reply, or null while Xenon is still reading. */
   reply: string | null;
   failed: boolean;
+  /** Set when the turn started a question task: the line follows that task. */
+  taskId?: string;
 }
 
 // ---- Cards -----------------------------------------------------------------------------------
