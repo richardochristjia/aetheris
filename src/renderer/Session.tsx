@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { ConversationView, TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
@@ -55,6 +55,8 @@ export function Session({ task }: { task: TaskSummary }) {
       </section>
     );
   const { offers, review, session, text, reply, controls } = conversation;
+  // A live session puts Stop task on the first decision row, beside the decision it would cut short.
+  const stopAt = controls ? offers.findIndex((offer) => offer.kind !== "question") : -1;
   return (
     <section aria-label="Session">
       {review && (
@@ -68,11 +70,12 @@ export function Session({ task }: { task: TaskSummary }) {
         </button>
       )}
       {error}
-      {offers.map((offer) => (
+      {offers.map((offer, index) => (
         <Decision
           key={JSON.stringify([offer.id, offer.revision])}
           session={session}
           offer={offer}
+          stop={index === stopAt ? <StopTask session={session} /> : undefined}
         />
       ))}
       {text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
@@ -92,14 +95,16 @@ export function Session({ task }: { task: TaskSummary }) {
           offer={{ ...reply, kind: "question", text: "" }}
         />
       )}
-      {controls && <Controls session={session} interventions={controls.interventions} />}
+      {controls && (stopAt < 0 || controls.interventions.length > 0) && (
+        <Controls session={session} interventions={controls.interventions} stop={stopAt < 0} />
+      )}
     </section>
   );
 }
 
 type Key = ConversationView["session"];
 
-function Decision({ offer, session }: { offer: Offer; session: Key }) {
+function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?: ReactNode }) {
   const { busy, send, error } = useRequest();
   const [text, setText] = useState("");
   const { id, revision } = offer;
@@ -127,21 +132,17 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
             >
               Allow once
             </button>
+            {stop && <span className="actions-gap" />}
+            {stop}
           </div>
         </>
       ) : offer.kind === "plan" ? (
         <>
-          <h3>Review plan</h3>
-          <div className="message">{offer.text}</div>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn-well"
-              disabled={busy}
-              onClick={() => respond({ id, revision, kind: "plan", approve: false })}
-            >
-              Request changes
-            </button>
+          <h3 className="decision-label">Review plan</h3>
+          <div className="message">
+            <AnswerMarkdown text={offer.text} />
+          </div>
+          <div className="actions actions-start">
             <button
               type="button"
               className="btn btn-primary"
@@ -150,6 +151,16 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
             >
               Approve plan
             </button>
+            <button
+              type="button"
+              className="btn btn-well"
+              disabled={busy}
+              onClick={() => respond({ id, revision, kind: "plan", approve: false })}
+            >
+              Request changes
+            </button>
+            {stop && <span className="actions-gap" />}
+            {stop}
           </div>
         </>
       ) : (
@@ -212,15 +223,59 @@ function Decision({ offer, session }: { offer: Offer; session: Key }) {
   );
 }
 
+/** Stop task, or its confirm step in the same place; it sits on a decision row or the controls row. */
+function StopTask({ session }: { session: Key }) {
+  const { busy, send, error } = useRequest();
+  const [confirm, setConfirm] = useState(false);
+  if (!confirm)
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        className="btn btn-danger"
+        onClick={() => setConfirm(true)}
+      >
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <rect width="10" height="10" rx="2" fill="currentColor" />
+        </svg>
+        Stop task
+      </button>
+    );
+  return (
+    <>
+      <span className="stop-ask">Stop this task? Its worktree and changes will be kept.</span>
+      <button
+        type="button"
+        className="btn btn-well"
+        disabled={busy}
+        onClick={() => setConfirm(false)}
+      >
+        Keep running
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        className="btn btn-danger"
+        onClick={() => send(() => window.aetheris.control({ session, action: "stop" }))}
+      >
+        Confirm stop
+      </button>
+      {error}
+    </>
+  );
+}
+
 function Controls({
   session,
   interventions,
+  stop,
 }: {
   session: Key;
   interventions: readonly Intervention[];
+  /** False when Stop task already sits on a decision row. */
+  stop: boolean;
 }) {
   const { busy, send, error } = useRequest();
-  const [confirm, setConfirm] = useState(false);
   const [text, setText] = useState("");
   const [notice, setNotice] = useState("");
   async function intervene(action: Intervention) {
@@ -232,41 +287,9 @@ function Controls({
   }
   return (
     <fieldset className="controls" disabled={busy}>
-      {confirm ? (
-        <>
-          <p>Stop this task? Its worktree and changes will be kept.</p>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn-well"
-              disabled={busy}
-              onClick={() => setConfirm(false)}
-            >
-              Keep running
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              className="btn btn-danger"
-              onClick={() => send(() => window.aetheris.control({ session, action: "stop" }))}
-            >
-              Confirm stop
-            </button>
-          </div>
-        </>
-      ) : (
+      {stop && (
         <div className="actions">
-          <button
-            type="button"
-            disabled={busy}
-            className="btn btn-danger"
-            onClick={() => setConfirm(true)}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <rect x="1" y="1" width="8" height="8" rx="2" fill="currentColor" />
-            </svg>
-            Stop task
-          </button>
+          <StopTask session={session} />
         </div>
       )}
       {interventions.length > 0 && (
@@ -282,7 +305,7 @@ function Controls({
           {interventions.map((action) => (
             <button
               type="button"
-              className="btn btn-well"
+              className={action === "steer" ? "btn btn-well" : "btn btn-ghost"}
               key={action}
               disabled={busy || !text.trim()}
               onClick={() => intervene(action)}
