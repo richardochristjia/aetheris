@@ -294,7 +294,7 @@ test("accessible names expose the key and crewmate, and the row adds title and s
     summary({ key: "ALP-4", crew: "kr", brief: "Answer" }),
     offer("q", "question"),
   );
-  assert.equal(rowName(asks), "Answer · ALP-4 · Krypton · Awaiting input · Answer question");
+  assert.equal(rowName(asks), "Answer · ALP-4 · Krypton · Waiting on you · Answer question");
 });
 
 test("crew names match the Avatar's agents", () => {

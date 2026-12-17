@@ -38,6 +38,8 @@ const ICONS = {
   restore: icon("M12 5.5H8.5V2M2 8.5h3.5V12M8.5 5.5 12 2M5.5 8.5 2 12"),
   aside: icon("M3 7h8"),
   close: icon("M3.5 3.5l7 7M10.5 3.5l-7 7"),
+  prev: icon("M8.5 3.5 5 7l3.5 3.5"),
+  next: icon("M5.5 3.5 9 7l-3.5 3.5"),
   grip: icon("M11 5 5 11M11 8.5 8.5 11"),
 };
 const STEP = 16;
@@ -256,7 +258,7 @@ export function CardStack({
                 disabled={index === 0}
                 onClick={() => onCurrent(cards[index - 1].id)}
               >
-                ‹
+                {ICONS.prev}
               </button>
               <span>
                 {index + 1} / {cards.length}
@@ -268,7 +270,7 @@ export function CardStack({
                 disabled={index >= cards.length - 1}
                 onClick={() => onCurrent(cards[index + 1].id)}
               >
-                ›
+                {ICONS.next}
               </button>
             </>
           )}
