@@ -20,6 +20,7 @@ import {
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import sharp from "sharp";
 import {
   SessionManager,
   type SessionResume,
@@ -75,6 +76,7 @@ async function fixture(t: TestContext) {
       if (event.data.type === "offer") offer?.(event.data.offer);
     },
     (_, ref) => refs.push(ref),
+    (_, snapshots) => snapshots.map(({ image }) => image),
   );
   const [connection] = await manager.discover();
   const { account, provider, model, backend: source } = connection.options[1];
@@ -197,7 +199,7 @@ test("Pi question tools are scoped on real calls, including after resume", {
       },
     ]);
     await manager.prompt(key, "explain");
-    assert.deepEqual(tools, ["find", "grep", "ls", "read"]);
+    assert.deepEqual(tools, ["attach_image", "find", "grep", "ls", "read"]);
     assert.doesNotMatch(results.join(""), /OUTSIDE_FIXTURE/);
     return results;
   };
@@ -270,7 +272,7 @@ test("Pi First Mate has no tools, project resources or transcript", async (t) =>
   assert.match(input, /supplied evidence/);
   assert.doesNotMatch(
     input,
-    /WORKTREE_CONTEXT|GLOBAL_CONTEXT|aetheris-pi-|\b(bash|write|edit|read)\b/,
+    /WORKTREE_CONTEXT|GLOBAL_CONTEXT|aetheris-pi-|attach_image|\b(bash|write|edit|read)\b/,
   );
   assert.deepEqual(refs, []);
   assert.ok(!events.some((e) => e.data.type === "offer"));
@@ -422,4 +424,44 @@ test("Pi gives the delivery and card rules to editing workers only", async (t) =
     await sent({ role: "first-mate", taskId: "mate", generation: 1, selection: spec.selection }),
     [false, false],
   );
+});
+
+test("Pi attaches only through its app tool with a bounded text receipt", async (t) => {
+  const { manager, spec, client, events } = await fixture(t);
+  const bytes = await sharp({ create: { width: 8, height: 9, channels: 3, background: "red" } })
+    .png()
+    .toBuffer();
+  await writeFile(join(spec.worktree, "preview.png"), bytes);
+  for (const readOnly of [false, true]) {
+    const key = await manager.open({ ...spec, taskId: readOnly ? "reader" : "editor", readOnly });
+    let wire = "";
+    client.setResponses([
+      (ctx) => {
+        const input = JSON.stringify(ctx);
+        assert.match(input, /Attach image tool/);
+        assert.match(input, /attach_image/);
+        return assistant(
+          [
+            fauxToolCall("attach_image", { path: "preview.png", caption: "Notes" }),
+            fauxToolCall("attach_image", { path: "../preview.png" }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        wire = JSON.stringify(ctx.messages.filter(({ role }) => role === "toolResult"));
+        return assistant("Done");
+      },
+    ]);
+    await manager.prompt(key, "Attach the preview");
+    assert.match(wire, /Image staged for this answer/);
+    assert.match(wire, /existing regular image/);
+    assert.doesNotMatch(wire, /base64|preview\.png|image\/png/);
+    const outcome = events.at(-1)?.data;
+    assert.equal(outcome?.type, "turn-end");
+    assert.equal(outcome.attachments?.[0]?.caption, "Notes");
+    assert.equal(outcome.attachments?.length, 1);
+    await manager.close(key);
+  }
+  assert.ok(!events.some(({ data }) => data.type === "offer" || data.type === "activity"));
 });

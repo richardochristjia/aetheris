@@ -158,11 +158,11 @@ test("v4 tasks default to writable on upgrade", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 8);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -176,7 +176,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   }
 });
 
-test("a v5 store upgrades to v7 with tasks intact and saves one answer", (t) => {
+test("a v5 store upgrades to v8 with tasks intact and saves one answer", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -186,11 +186,11 @@ test("a v5 store upgrades to v7 with tasks intact and saves one answer", (t) => 
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 8);
   assert.equal(upgraded.list().length, 1);
   assert.equal(upgraded.list()[0].answer, undefined);
   // A task made before v7 has no start time; nothing invents one.
@@ -212,7 +212,7 @@ test("a v6 store keeps its saved answer without inventing timestamps", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6",
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
@@ -235,9 +235,9 @@ test("a new task records when it was created", (t) => {
 });
 
 test("a store from a newer version is rejected untouched", (t) => {
-  const profile = mkdtempSync(join(tmpdir(), "aetheris-v8-"));
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-version-future-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 8);
+  oldStore(profile, 9);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);
@@ -289,4 +289,59 @@ test("repository changes are guarded and settings round-trip", (t) => {
   store.setSetting("focus", JSON.stringify({ id: used.id }));
   store.setSetting("focus", JSON.stringify(null));
   assert.equal(store.getSetting("focus"), "null");
+});
+
+test("a v7 store preserves answers, replaces only its owner's latest attachment set atomically, and survives restart", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-attachments-v7-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const task = { ...record("/repo", "/work/a"), state: "active", readOnly: true } as const;
+  const other = record("/repo", "/work/b");
+  const setup = new TaskStore(profile);
+  setup.insert(task);
+  setup.insert(other);
+  setup.saveAnswer(task.id, 1, "Kept on upgrade");
+  setup.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  db.exec(
+    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN answerAttachmentId; PRAGMA user_version = 7",
+  );
+  db.close();
+
+  const first = new TaskStore(profile);
+  assert.equal(first.list().find(({ id }) => id === task.id)?.answer, "Kept on upgrade");
+  const image = {
+    id: randomUUID(),
+    kind: "image",
+    format: "png",
+    name: "a.png",
+    width: 1,
+    height: 1,
+  } as const;
+  const snapshot = { image, bytes: Buffer.from([1, 2, 3]) };
+  assert.equal(first.saveAttachments(task.id, 2, [snapshot]), undefined);
+  first.saveAttachments(task.id, 1, [snapshot]);
+  first.saveAnswer(task.id, 1, "", image.id);
+  assert.equal(first.attachment(other.id, image.id), null);
+  first.close();
+
+  const second = new TaskStore(profile);
+  t.after(() => second.close());
+  const saved = () => second.list().find(({ id }) => id === task.id);
+  assert.deepEqual(saved()?.attachments, [image]);
+  assert.equal(saved()?.answerHasAttachments, true);
+  assert.deepEqual(second.attachment(task.id, image.id), Uint8Array.from(snapshot.bytes));
+  const replacement = {
+    image: { ...image, id: randomUUID(), name: "b.png" },
+    bytes: Buffer.from([4]),
+  };
+  // Fail inside the transaction after deleting the old set and inserting one new member.
+  assert.throws(() => second.saveAttachments(task.id, 1, [replacement, replacement]), /UNIQUE/);
+  assert.deepEqual(saved()?.attachments, [image]);
+  second.saveAttachments(task.id, 1, [replacement]);
+  assert.equal(second.attachment(task.id, image.id), null);
+  assert.equal(saved()?.answerHasAttachments, undefined);
+  assert.deepEqual(saved()?.attachments, [replacement.image]);
+  second.update(task.id, 1, { state: "stopped" });
+  assert.equal(second.saveAttachments(task.id, 1, [snapshot]), undefined);
+  assert.deepEqual(saved()?.attachments, [replacement.image]);
 });

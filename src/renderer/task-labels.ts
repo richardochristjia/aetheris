@@ -14,7 +14,9 @@ export const stateLabel: Record<TaskState, string> = {
 /** A saved answer outlives the session; it waits for Done until the user closes the task. */
 export const hasSavedAnswer = (task: TaskSummary) =>
   Boolean(
-    task.readOnly && task.answer && (task.state === "interrupted" || task.state === "failed"),
+    task.readOnly &&
+      (task.answer || task.answerHasAttachments) &&
+      (task.state === "interrupted" || task.state === "failed"),
   );
 
 export function attention(task: TaskSummary) {

@@ -3,13 +3,15 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { mock } from "node:test";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
+import sharp from "sharp";
 import { git, gitFixture } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
 import { SessionError, type SessionContext } from "../src/main/session/manager";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
 import { TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
+import { attachmentLimits, type AttachmentReceipt } from "../src/shared/session";
 
 const selection = {
   provider: "offline",
@@ -656,4 +658,151 @@ test("resume with text sends the reply as the first prompt of the new session", 
   assert.match(prompts[1], /Go deeper$/);
   assert.equal(restarted.list()[0].generation, 2);
   await restarted.shutdown();
+});
+
+test("TaskRunner publishes only successful current attachment turns and retains detached latest images", {
+  timeout: 15000,
+}, async (t) => {
+  const { project, profile } = gitFixture(t);
+  const image = await sharp({ create: { width: 10, height: 10, channels: 3, background: "blue" } })
+    .png()
+    .toBuffer();
+  writeFileSync(join(project, "preview.png"), image);
+  git(project, "add", "preview.png");
+  git(project, "commit", "-qm", "Add fixture image", "--", "preview.png");
+  let context: SessionContext | undefined;
+  let late: Promise<AttachmentReceipt> | undefined;
+  let source = "";
+  const adapter = offlineAdapter("pi", async (spec, ctx, message) => {
+    assert.equal(spec.role, "worker");
+    assert.equal(spec.readOnly, true);
+    context = ctx;
+    source = join(spec.worktree, "preview.png");
+    const text = message.split("\n").at(-1);
+    assert.ok(ctx.attachImage);
+    const attach = (caption: string) => ctx.attachImage?.({ path: "preview.png", caption });
+    if (text === "text only") {
+      assert.equal((await ctx.attachImage({ path: "../preview.png" })).ok, false);
+      ctx.emit({ type: "text", text: "Text after an invalid attachment" });
+      return;
+    }
+    if (text === "late") {
+      late = ctx.attachImage({ path: "preview.png", caption: "Too late" });
+      return;
+    }
+    assert.ok((await attach(text ?? "Initial"))?.ok);
+    if (text === "initial") {
+      for (let i = 1; i < attachmentLimits.count; i++)
+        assert.ok((await attach(`Preview ${i + 1}`))?.ok);
+      assert.deepEqual(await attach("Overflow"), {
+        ok: false,
+        error: "Attach at most 4 images per turn.",
+      });
+    }
+    if (text === "fail") throw new Error("provider failure after successful snapshot");
+    if (text === "cancel") {
+      late = ctx.attachImage({ path: "preview.png", caption: "Cancelled" });
+      await new Promise<void>((resolve) =>
+        ctx.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    }
+  });
+  const launch = async () => {
+    const runner = new TaskRunner(profile, [
+      adapter,
+      offlineAdapter("antigravity", async (_, ctx) => {
+        assert.equal(ctx.attachImage, undefined);
+      }),
+    ]);
+    await runner.discover();
+    return runner;
+  };
+  const wait = async (ready: () => unknown) => {
+    for (let i = 0; i < 200 && !ready(); i++) await sleep(10);
+    assert.ok(ready());
+  };
+  let runner = await launch();
+  const task = await runner.start({
+    ...selection,
+    project,
+    readOnly: true,
+    base: "main",
+    brief: "initial",
+  });
+  const current = () => runner.list().find(({ id }) => id === task.id);
+  const ready = () => current()?.conversation?.reply;
+  function reply(text: string) {
+    const view = current()?.conversation;
+    assert.ok(view?.reply);
+    runner.respond({ session: view.session, answer: { ...view.reply, kind: "question", text } });
+  }
+  await wait(ready);
+  const initial = current()?.attachments;
+  assert.equal(initial?.length, attachmentLimits.count);
+  assert.deepEqual(current()?.conversation?.attachments, initial);
+  assert.equal(current()?.conversation?.text, "");
+  assert.equal(current()?.answerHasAttachments, true);
+  assert.deepEqual(await context?.attachImage?.({ path: "preview.png" }), {
+    ok: false,
+    error: "No active turn for this attachment.",
+  });
+  assert.ok(initial?.[0]);
+  const lookup = { taskId: task.id, id: initial[0].id };
+  const other = await runner.start({
+    ...selection,
+    backend: "antigravity",
+    project,
+    base: "main",
+    brief: "Other task",
+  });
+  assert.equal(runner.readAttachment({ ...lookup, taskId: other.id }), null);
+  assert.throws(() => runner.readAttachment({ ...lookup, id: "../preview.png" }));
+  assert.doesNotMatch(JSON.stringify(current()), /base64|"bytes"/);
+
+  reply("text only");
+  await wait(ready);
+  assert.equal(current()?.conversation?.attachments, undefined);
+  assert.equal(current()?.answerHasAttachments, undefined);
+  assert.deepEqual(current()?.attachments, initial);
+  reply("late");
+  await wait(ready);
+  assert.deepEqual(await late, { ok: false, error: "No active turn for this attachment." });
+  assert.deepEqual(current()?.attachments, initial);
+
+  reply("replace");
+  await wait(ready);
+  const retained = current()?.attachments;
+  assert.deepEqual(
+    retained?.map(({ caption }) => caption),
+    ["replace"],
+  );
+  assert.equal(runner.readAttachment(lookup), null);
+  reply("fail");
+  await wait(() => current()?.state === "failed");
+  assert.deepEqual(current()?.attachments, retained);
+  const stale = context;
+  late = undefined;
+  await runner.resume({ taskId: task.id, generation: 1, text: "cancel" });
+  await wait(() => current()?.generation === 2 && !!late && context !== stale);
+  assert.deepEqual(await stale?.attachImage?.({ path: "preview.png" }), {
+    ok: false,
+    error: "No active turn for this attachment.",
+  });
+  const view = current()?.conversation;
+  assert.ok(view);
+  await runner.control({ session: view.session, action: "stop" });
+  assert.deepEqual(current()?.attachments, retained);
+  rmSync(source);
+  await runner.shutdown();
+  runner = await launch();
+  try {
+    assert.deepEqual(current()?.attachments, retained);
+    assert.ok(retained?.[0]);
+    assert.deepEqual(
+      runner.readAttachment({ ...lookup, id: retained[0].id }),
+      Uint8Array.from(image),
+    );
+  } finally {
+    await runner.shutdown();
+  }
 });

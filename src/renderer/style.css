@@ -2874,6 +2874,83 @@ pre.hm-card-text {
   font-size: 13px;
   overflow: hidden;
 }
+.attachment-gallery h3 {
+  margin: 0 0 8px;
+}
+.attachment-gallery ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 13rem));
+  gap: 12px;
+}
+.attachment-gallery figure {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  color: var(--text-2);
+}
+.attachment-gallery figure :is(button, p) {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 112px;
+  margin: 0;
+  padding: 4px;
+  background: var(--well);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  text-align: center;
+}
+.attachment-gallery button:enabled:hover {
+  border-color: var(--accent);
+}
+.attachment-gallery figure img {
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  object-fit: contain;
+}
+.attachment-gallery figcaption {
+  font-size: 12px;
+}
+.attachment-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 78%);
+}
+.attachment-viewer {
+  max-inline-size: calc(100vw - 40px);
+  max-block-size: calc(100vh - 32px);
+  padding: 16px;
+  color: var(--ink);
+  background: var(--raised);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  overflow: auto;
+}
+.attachment-viewer header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-block-end: 12px;
+}
+.attachment-viewer h2 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.attachment-viewer-close {
+  flex: none;
+}
+.attachment-viewer-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: calc(100vh - 120px);
+  margin-inline: auto;
+  object-fit: contain;
+}
 .stop-ask {
   flex-basis: 100%;
   font-size: 12.5px;

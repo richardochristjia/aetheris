@@ -6,6 +6,7 @@ import {
   selection,
   sessionKey,
   offerKey,
+  type ImageAttachment,
   type Intervention,
   type Offer,
   type Connection,
@@ -88,6 +89,9 @@ export type Response = z.infer<typeof response>;
 export const reviewRequest = z.strictObject({ session: sessionKey, review: offerKey });
 export type ReviewRequest = z.infer<typeof reviewRequest>;
 
+export const attachmentRequest = z.strictObject({ taskId: z.uuid(), id: z.uuid() });
+export type AttachmentRequest = z.infer<typeof attachmentRequest>;
+
 export const controlRequest = z.discriminatedUnion("action", [
   z.strictObject({ session: sessionKey, action: z.literal("stop") }),
   z.strictObject({
@@ -106,6 +110,7 @@ export interface ConversationView {
   // An idle turn without a recognized decision can be answered in Session only.
   reply?: z.infer<typeof offerKey>;
   text: string;
+  attachments?: ImageAttachment[];
   checkSession: boolean;
 }
 
@@ -180,6 +185,8 @@ export interface TaskSummary {
   overlaps?: TaskOverlap[];
   recovery?: "try-resume" | "missing-reference";
   answer?: string;
+  answerHasAttachments?: true;
+  attachments?: ImageAttachment[];
   /** Milliseconds since the epoch; absent on tasks made before store v7. */
   createdAt?: number;
   answeredAt?: number;
@@ -237,6 +244,7 @@ export interface DesktopBridge {
   startTask(details: NewTask): Promise<TaskSummary>;
   onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
+  readAttachment(input: AttachmentRequest): Promise<string | null>;
   resume(input: ResumeRequest): Promise<void>;
   closeTask(input: CloseRequest): Promise<void>;
   control(input: ControlRequest): Promise<void>;
