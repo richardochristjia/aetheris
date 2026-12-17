@@ -499,7 +499,7 @@ export function questionTask(
     c.options.filter((o) => o.backend !== "antigravity" && o.roles.includes("worker")),
   );
   const choice = workers.find((o) => modelKey(o) === modelKey(selection)) ?? workers[0];
-  if (!choice) throw new Error("Connect a Pi or Claude worker, then ask Xenon again.");
+  if (!choice) throw new Error("No compatible reader. Connect a Pi or Claude worker.");
   const { backend, provider, account, model } = choice;
   return {
     backend,
@@ -511,12 +511,6 @@ export function questionTask(
     base: "HEAD",
     readOnly: true,
   };
-}
-
-export function questionStatus(task: TaskSummary) {
-  if (task.state === "failed")
-    throw new Error(task.issue ?? "Could not start the reader. Check the worker connection.");
-  return `${CREW_NAMES[task.crew]} is reading ${task.repository} (${task.key})`;
 }
 
 /** The chat line for a question task: status words only, never the crewmate's answer. */
@@ -626,6 +620,10 @@ export const isDimmed = (focus: string | null, repository: string | undefined) =
 export interface Turn {
   id: number;
   ask: string;
+  selection: HomeAsk["selection"];
+  scope?: Pick<Repository, "id" | "name">;
+  /** Only recoverable replies offer direct reading. An Any turn starts without a target. */
+  recovery?: { repositoryId?: string };
   /** The reply, or null while Xenon is still reading. */
   reply: string | null;
   failed: boolean;

@@ -7,7 +7,8 @@ import {
   type Briefing,
   type BriefingRequest,
   type HomeAsk,
-  type HomeBriefing,
+  type HomeReply,
+  type HomeReplyFailure,
   type TaskSummary,
 } from "../shared/contracts";
 import type { SessionKey } from "../shared/session";
@@ -169,24 +170,31 @@ export function askFirstMate(
   });
 }
 
-const homeReply = z.strictObject({
+const homeEnvelope = z.strictObject({
+  answer: z.unknown().optional(),
+  citations: z.unknown().optional(),
+  proposal: z.unknown().optional(),
+});
+const homeAnswer = homeEnvelope.extend({
   answer: reply.shape.answer,
   citations: z.array(z.string().max(24)).max(4),
-  proposal: z
-    .strictObject({
-      repository: z.string().max(200),
-      brief: z
-        .string()
-        .trim()
-        .min(1)
-        .max(2000)
-        .regex(/^[^<>]+$/),
-      mode: proposalMode,
-    })
-    .optional()
-    // A bad proposal is dropped, not repaired, so the answer still reaches the user.
-    .catch(undefined),
 });
+const homeProposal = z.strictObject({
+  repository: z.string().min(1).max(200),
+  brief: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .regex(/^[^<>]+$/),
+  mode: proposalMode,
+});
+const questionRoute = z.object({ mode: z.literal("question") });
+
+function homeRecovery(reason: HomeReplyFailure): HomeReply {
+  console.warn("Home First Mate reply rejected:", reason);
+  return { recovery: reason };
+}
 
 const HOME_TASKS = 12;
 const HOME_RECENT = 4;
@@ -200,7 +208,7 @@ export async function askHome(
   adapters: SessionAdapter[],
   cancellation: AbortSignal,
   timeout = 60000,
-): Promise<HomeBriefing> {
+): Promise<HomeReply> {
   const focus = repositories.find((r) => r.id === request.repositoryId);
   if (request.repositoryId && !focus) throw new SessionError("Select the repository again.");
   // `tasks` is newest first: every running task, then the newest few others.
@@ -233,26 +241,50 @@ export async function askHome(
     }),
   ].join("\n");
 
-  function read(text: string): HomeBriefing {
-    const parsed = homeReply.parse(JSON.parse(text));
-    const citations = cite(parsed.citations, facts);
-    const { proposal } = parsed;
-    const repository = proposal && repositories.find((r) => r.name === proposal.repository);
-    // A proposal for another repository than the focus is dropped like an invalid one.
-    const kept = repository && (!focus || repository.id === focus.id) ? proposal : undefined;
-    // A proposal-only reply may cite nothing; so may any reply with no tasks to cite.
-    if (!citations.length && !kept && shown.length && proposal?.mode !== "question")
-      throw new Error("No evidence");
-    const result: HomeBriefing = { answer: mask(parsed.answer), citations };
-    if (kept && repository) {
-      result.proposal = {
+  function read(text: string): HomeReply {
+    const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(text.trim());
+    let json: unknown;
+    try {
+      json = JSON.parse(fenced?.[1] ?? text);
+    } catch {
+      return homeRecovery("invalid-reply");
+    }
+    const envelope = homeEnvelope.safeParse(json);
+    if (!envelope.success) return homeRecovery("invalid-reply");
+
+    const rawProposal = envelope.data.proposal;
+    const proposal = homeProposal.safeParse(rawProposal).data;
+    const matches = proposal
+      ? repositories.filter((r) => r.name === proposal.repository && (!focus || r.id === focus.id))
+      : [];
+    const repository = matches.length === 1 ? matches[0] : undefined;
+    const route = proposal &&
+      repository && {
         repositoryId: repository.id,
         repository: repository.name,
-        brief: mask(kept.brief),
-        mode: kept.mode,
+        brief: mask(proposal.brief),
+        mode: proposal.mode,
       };
+    // A reader checks the code independently. Never display the model's answer on this path.
+    if (questionRoute.safeParse(rawProposal).success) {
+      if (!proposal) return homeRecovery("invalid-route");
+      if (!route) return homeRecovery("unresolved-repository");
+      return { answer: "Read-only code question.", citations: [], proposal: route };
     }
-    return result;
+
+    const parsed = homeAnswer.safeParse(envelope.data);
+    if (!parsed.success) return homeRecovery("invalid-reply");
+    if (parsed.data.citations.some((id) => !Object.hasOwn(facts, id)))
+      return homeRecovery("unknown-citation");
+    const citations = cite(parsed.data.citations, facts);
+    if (!citations.length && !route) {
+      // Only a grounded answer survives a dropped editing proposal.
+      if (rawProposal !== undefined)
+        return homeRecovery(proposal ? "unresolved-repository" : "invalid-route");
+      if (shown.length) return homeRecovery("missing-evidence");
+    }
+    const result = { answer: mask(parsed.data.answer), citations };
+    return route ? { ...result, proposal: route } : result;
   }
   return oneTurn({
     taskId: randomUUID(),

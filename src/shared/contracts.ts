@@ -65,6 +65,14 @@ export interface HomeBriefing extends Briefing {
   };
 }
 
+export type HomeReplyFailure =
+  | "invalid-reply"
+  | "invalid-route"
+  | "unresolved-repository"
+  | "unknown-citation"
+  | "missing-evidence";
+export type HomeReply = HomeBriefing | { recovery: HomeReplyFailure };
+
 export const resumeRequest = z.strictObject({
   taskId: z.uuid(),
   generation: z.int().positive(),
@@ -257,7 +265,7 @@ export interface DesktopBridge {
   discover(): Promise<Connection[]>;
   briefingModels(): Promise<BriefingModel[]>;
   askFirstMate(input: BriefingRequest): Promise<Briefing>;
-  askHome(input: HomeAsk): Promise<HomeBriefing>;
+  askHome(input: HomeAsk): Promise<HomeReply>;
   startTask(details: NewTask): Promise<TaskSummary>;
   onTasksChanged(listener: () => void): () => void;
   listTasks(): Promise<TaskSummary[]>;
