@@ -254,12 +254,14 @@ export async function askHome(
 
     const rawProposal = envelope.data.proposal;
     const proposal = homeProposal.safeParse(rawProposal).data;
-    const matches = proposal
-      ? repositories.filter((r) => r.name === proposal.repository && (!focus || r.id === focus.id))
-      : [];
-    const repository = matches.length === 1 ? matches[0] : undefined;
+    const matches = proposal ? repositories.filter((r) => r.name === proposal.repository) : [];
+    const scoped = focus ? matches.filter((r) => r.id === focus.id) : matches;
+    // A read route starts without confirmation, so it must identify exactly one repository.
+    const repository =
+      proposal?.mode === "question" ? (scoped.length === 1 ? scoped[0] : undefined) : matches[0];
     const route = proposal &&
-      repository && {
+      repository &&
+      (!focus || repository.id === focus.id) && {
         repositoryId: repository.id,
         repository: repository.name,
         brief: mask(proposal.brief),
