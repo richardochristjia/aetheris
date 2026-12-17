@@ -1848,6 +1848,8 @@ button.hm-resize-se {
   white-space: nowrap;
 }
 .hm-home .hm-iconbtn {
+  display: grid;
+  place-items: center;
   width: 26px;
   height: 26px;
   padding: 0;

@@ -1961,7 +1961,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
   await captureCardFooter(page, "answer-forced-colors");
 });
 
-test("desktop: Stack pager keeps control positions from one to two digits and List keeps its actions", async (t) => {
+test("desktop: Stack pager keeps icons centered and controls steady from one to two digits", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
   await page.setViewportSize({ width: 900, height: 450 });
@@ -1992,6 +1992,10 @@ test("desktop: Stack pager keeps control positions from one to two digits and Li
   assert.equal(await prev.isDisabled(), true);
   const positions = () => Promise.all([prev, count, next, close].map(centre));
   const initial = await positions();
+  for (const control of [prev, next, close]) {
+    assert.deepEqual(await centre(control.locator("svg")), await centre(control));
+  }
+  assert.ok(initial.every(({ y }) => y === initial[1].y));
   for (let i = 0; i < 9; i++) await next.press("Space");
   await page.getByText("10 / 10", { exact: true }).waitFor();
   assert.deepEqual(await positions(), initial);
