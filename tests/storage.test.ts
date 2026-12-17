@@ -30,22 +30,27 @@ test("a task is durable, generation-checked and projected without resume handles
   store.insert(task);
   assert.throws(() => store.insert({ ...task, id: randomUUID() }), /UNIQUE/);
   assert.throws(() => store.update(task.id, 2, { state: "completed" }), /Stale/);
-  assert.deepEqual(store.list(), [
-    {
-      id: task.id,
-      projectName: "project",
-      key: "PRO-1",
-      repository: "project",
-      crew: "he",
-      modelLabel: "example",
-      mode: "ordinary",
-      readOnly: true,
-      brief: task.brief,
-      backend: "pi",
-      generation: 1,
-      state: "active",
-    },
-  ]);
+  const tasks = store.list();
+  assert.equal(typeof tasks[0].createdAt, "number");
+  assert.deepEqual(
+    tasks.map(({ createdAt, ...rest }) => rest),
+    [
+      {
+        id: task.id,
+        projectName: "project",
+        key: "PRO-1",
+        repository: "project",
+        crew: "he",
+        modelLabel: "example",
+        mode: "ordinary",
+        readOnly: true,
+        brief: task.brief,
+        backend: "pi",
+        generation: 1,
+        state: "active",
+      },
+    ],
+  );
   store.update(task.id, 1, { generation: 2, sessionRef: null });
   store.close();
   const reopened = new TaskStore(profile);
@@ -153,11 +158,11 @@ test("v4 tasks default to writable on upgrade", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; PRAGMA user_version = 4",
+    "ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4",
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 6);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -171,7 +176,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   }
 });
 
-test("a v5 store upgrades to v6 with tasks intact and saves one answer", (t) => {
+test("a v5 store upgrades to v7 with tasks intact and saves one answer", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -180,21 +185,59 @@ test("a v5 store upgrades to v6 with tasks intact and saves one answer", (t) => 
   original.close();
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
-  db.exec("ALTER TABLE tasks DROP COLUMN answer; PRAGMA user_version = 5");
+  db.exec(
+    "ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5",
+  );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 6);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
   assert.equal(upgraded.list().length, 1);
   assert.equal(upgraded.list()[0].answer, undefined);
+  // A task made before v7 has no start time; nothing invents one.
+  assert.equal(upgraded.list()[0].createdAt, undefined);
   upgraded.saveAnswer(row.id, 1, "Final text");
   upgraded.saveAnswer(row.id, 2, "Stale generation");
   assert.equal(upgraded.list()[0].answer, "Final text");
+  assert.equal(typeof upgraded.list()[0].answeredAt, "number");
+});
+
+test("a v6 store keeps its saved answer without inventing timestamps", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v6-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const original = new TaskStore(profile);
+  const row = record("/repo", "/w1");
+  original.insert(row);
+  original.saveAnswer(row.id, 1, "Saved before upgrade");
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  t.after(() => db.close());
+  db.exec(
+    "ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6",
+  );
+  const upgraded = new TaskStore(profile);
+  t.after(() => upgraded.close());
+  const [task] = upgraded.list();
+  assert.equal(task.answer, "Saved before upgrade");
+  assert.equal(task.createdAt, undefined);
+  assert.equal(task.answeredAt, undefined);
+});
+
+test("a new task records when it was created", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v7-new-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const before = Date.now();
+  store.insert(record("/repo", "/w1"));
+  const [task] = store.list();
+  assert.ok(task.createdAt !== undefined && task.createdAt >= before);
+  assert.equal(task.answeredAt, undefined);
 });
 
 test("a store from a newer version is rejected untouched", (t) => {
-  const profile = mkdtempSync(join(tmpdir(), "aetheris-v7-"));
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v8-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 7);
+  oldStore(profile, 8);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);

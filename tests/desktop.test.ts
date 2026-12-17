@@ -57,7 +57,9 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
   });
   const first = await instance.firstWindow({ timeout: 15000 });
   await first.waitForFunction(() => window.aetheris !== undefined, undefined, { timeout: 5000 });
-  const tasks = await first.evaluate(() => window.aetheris.listTasks());
+  const listed = await first.evaluate(() => window.aetheris.listTasks());
+  assert.ok(listed.every((task) => typeof task.createdAt === "number"));
+  const tasks = listed.map(({ createdAt, ...rest }) => rest);
   assert.deepEqual(tasks, [
     {
       id,
@@ -687,6 +689,11 @@ async function askQuestion(page: Page, button: (name: string) => Locator) {
 test("desktop: a question's chat line follows its task, Show the card finds the card, and Done closes it", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.evaluate(() =>
+    window.aetheris.setSetting({ key: "cardSize", value: { width: 600, height: 520 } }),
+  );
+  await page.reload();
   const key = await askQuestion(page, button);
   const card = page.getByRole("article", { name: `${key} check-in` });
   await card.getByText("This fixture stores notes in notes.txt.").waitFor();
@@ -705,8 +712,33 @@ test("desktop: a question's chat line follows its task, Show the card finds the 
   const record = page.getByRole("region", { name: "Task details" });
   await record.getByRole("button", { name: "Show the card" }).waitFor();
   assert.equal(await record.getByText("Latest message").count(), 0);
+  // The record shows when and who, a faded peek at the answer, and the end buttons in that row.
+  await record.getByText(/^Asked \d\d:\d\d · Answered \d\d:\d\d · /).waitFor();
+  await record
+    .locator(".card-pointer-peek")
+    .getByText("This fixture stores notes in notes.txt.")
+    .waitFor();
+  const row = record.locator(".card-pointer .actions");
+  const positions = await Promise.all(
+    ["Show the card", "Close as done", "Drop task"].map(async (name) => {
+      const box = await row.getByRole("button", { name }).boundingBox();
+      assert.ok(box, name);
+      return box.y;
+    }),
+  );
+  assert.ok(Math.max(...positions) - Math.min(...positions) <= 1, "actions share one row");
+  const stack = page.locator(".hm-stack[data-sized]");
+  const stackBox = await stack.boundingBox();
+  const rowBox = await row.boundingBox();
+  assert.ok(stackBox && rowBox);
+  assert.ok(stackBox.height < 520, "record shrinks below saved height");
+  assert.ok(
+    stackBox.y + stackBox.height - (rowBox.y + rowBox.height) <= 24,
+    "no gap below actions",
+  );
   await page.getByRole("button", { name: /^Hide$/ }).click();
-  await page.getByRole("article", { name: `${key} check-in` }).waitFor();
+  await card.waitFor();
+  assert.equal(await stack.evaluate((el) => el.clientHeight), 520, "answer card keeps saved size");
   // Show the card from the chat line brings it forward after the card was put aside.
   await page.getByRole("button", { name: "Show the card" }).click();
   await page
@@ -749,10 +781,21 @@ test("desktop: after a relaunch the saved answer shows with Reply, and Reply res
     .getByText("This fixture stores notes in notes.txt.")
     .waitFor();
   await first.app.close();
-  const { app, page } = await launchWorkflow(t, project, profile);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
   const card = page.getByRole("article", { name: `${key} check-in` });
   await card.getByText("This fixture stores notes in notes.txt.").waitFor();
   await card.getByRole("button", { name: "Done" }).waitFor();
+  await button(`Open ${key}`).click();
+  const record = recordOf(page);
+  await record
+    .locator(".card-pointer-facts")
+    .getByText(/^Asked .+ · Answered .+ · /)
+    .waitFor();
+  await record
+    .locator(".card-pointer-peek")
+    .getByText("This fixture stores notes in notes.txt.")
+    .waitFor();
+  await record.getByRole("button", { name: "Show the card" }).click();
   await card.getByLabel("Reply").fill("Continue please");
   await card.getByRole("button", { name: "Send", exact: true }).click();
   await page.waitForFunction(async () => {
@@ -871,10 +914,14 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
     .getByRole("region", { name: "Tasks" })
     .getByRole("button", { name: /What does this app do/ })
     .click();
-  // While the card waits, the answer and the reply live on the card; the record points to it.
+  // The record previews the answer without duplicating the full-size viewer or reply form.
   const record = recordOf(page);
   await record.getByRole("button", { name: "Show the card" }).waitFor();
-  assert.equal(await record.locator(".answer-markdown").count(), 0);
+  const preview = record.locator(".card-pointer-peek");
+  await checkAnswer(preview.locator(".answer-markdown"));
+  assert.ok(await preview.evaluate((el) => el.scrollHeight > el.clientHeight));
+  assert.equal(await record.getByText("Latest message").count(), 0);
+  assert.equal(await record.getByLabel("Reply", { exact: false }).count(), 0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await button("Expand cards").click();
   assert.equal(await waitMotion(), 0);

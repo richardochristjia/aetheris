@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import type { ConversationView, TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
+import { CREW_NAMES, clockTime } from "./home/model";
 import { errorText } from "./task-labels";
 
 function useRequest() {
@@ -28,11 +29,17 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
   const { send, busy, error } = useRequest();
   const [draft, setDraft] = useState("");
   const ended = task.state === "completed" || task.state === "stopped";
+  if (!conversation && onShowCard && task.readOnly && task.answer)
+    return (
+      <section aria-label="Session">
+        <CardPointer task={task} answer={task.answer} onShowCard={onShowCard} end={!ended} />
+      </section>
+    );
   if (!conversation)
     return (
       <section aria-label="Session">
         <p className="muted">Live session text is unavailable.</p>
-        {onShowCard && <ShowCard onShowCard={onShowCard} answer={task.readOnly} />}
+        {onShowCard && <CardPointer task={task} onShowCard={onShowCard} end={false} />}
         {task.recovery === "missing-reference" && (
           <p>No valid session reference was saved. Inspect the worktree with git worktree list.</p>
         )}
@@ -82,6 +89,9 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
   const { offers, review, session, text, reply, controls } = conversation;
   // A live session puts Close as done and Drop task on the first decision row, beside the decision it would cut short.
   const stopAt = controls ? offers.findIndex((offer) => offer.kind !== "question") : -1;
+  // A question task's answer card waits: the record shows a preview and the end buttons beside Show the card.
+  const pointsAtAnswer = !!onShowCard && task.readOnly && !!reply;
+  const endOnControls = stopAt < 0 && !pointsAtAnswer;
   return (
     <section aria-label="Session">
       {review && (
@@ -103,9 +113,11 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
           stop={index === stopAt ? <EndTask task={task} /> : undefined}
         />
       ))}
-      {onShowCard && !task.readOnly && <ShowCard onShowCard={onShowCard} answer={false} />}
-      {onShowCard && task.readOnly && reply ? (
-        <ShowCard onShowCard={onShowCard} />
+      {onShowCard && !task.readOnly && (
+        <CardPointer task={task} onShowCard={onShowCard} end={false} />
+      )}
+      {pointsAtAnswer && onShowCard ? (
+        <CardPointer task={task} answer={text.trim()} onShowCard={onShowCard} end={stopAt < 0} />
       ) : text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
         <>
           <h3>Latest message</h3>
@@ -116,19 +128,19 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
         !offers.length &&
         !review && <p className="muted">No message available for this turn.</p>
       )}
-      {reply && !(onShowCard && task.readOnly) && (
+      {reply && !pointsAtAnswer && (
         <Decision
           key={reply.id}
           session={session}
           offer={{ ...reply, kind: "question", text: "" }}
         />
       )}
-      {controls && (stopAt < 0 || controls.interventions.length > 0) && (
+      {controls && (endOnControls || controls.interventions.length > 0) && (
         <Controls
           task={task}
           session={session}
           interventions={controls.interventions}
-          stop={stopAt < 0}
+          stop={endOnControls}
         />
       )}
     </section>
@@ -256,14 +268,60 @@ function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?:
   );
 }
 
-function ShowCard({ onShowCard, answer = true }: { onShowCard: () => void; answer?: boolean }) {
+/** "10:44", or "Dec 16, 10:44" when it was not today. */
+function when(at: number) {
+  const date = new Date(at);
+  const time = clockTime(at);
+  return date.toDateString() === new Date().toDateString()
+    ? time
+    : `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+}
+
+/**
+ * Points the record at the task's waiting card. A question task also shows when it was asked and
+ * answered, who answered, and the start of the answer, faded; the full answer stays on the card.
+ */
+function CardPointer({
+  task,
+  answer,
+  onShowCard,
+  end,
+}: {
+  task: TaskSummary;
+  answer?: string;
+  onShowCard: () => void;
+  /** Close as done and Drop task share the row, unless they sit on a decision row. */
+  end: boolean;
+}) {
+  const facts = [
+    task.createdAt !== undefined && `Asked ${when(task.createdAt)}`,
+    task.answeredAt !== undefined && `Answered ${when(task.answeredAt)}`,
+    CREW_NAMES[task.crew],
+  ].filter(Boolean);
   return (
-    <>
-      <p>{answer ? "The answer is on the card." : "A card is waiting for you."}</p>
-      <button type="button" className="btn btn-well" onClick={onShowCard}>
-        Show the card
-      </button>
-    </>
+    <div className="card-pointer">
+      {answer ? (
+        <>
+          <p className="card-pointer-facts">{facts.join(" · ")}</p>
+          <div className="card-pointer-peek">
+            <AnswerMarkdown text={answer} />
+          </div>
+        </>
+      ) : (
+        <p>A card is waiting for you.</p>
+      )}
+      <div className="actions">
+        <button type="button" className="btn btn-well" onClick={onShowCard}>
+          Show the card
+        </button>
+        {end && (
+          <>
+            <span className="actions-gap" />
+            <EndTask task={task} />
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

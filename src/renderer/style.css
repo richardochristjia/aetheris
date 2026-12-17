@@ -1716,10 +1716,15 @@ main.hm-home {
   position: relative;
   width: 100%;
   max-width: 560px;
-  height: fit-content;
+  height: var(--hm-stack-height, fit-content);
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+/* A waiting answer's record uses the saved height as a ceiling, not a minimum. */
+.hm-stack[data-sized]:has(:where(.hm-entry-record:not([hidden]) .card-pointer-peek)) {
+  height: fit-content;
+  max-height: var(--hm-stack-height);
 }
 .hm-resize {
   position: absolute;
@@ -2882,6 +2887,33 @@ pre.hm-card-text {
   color: var(--amber);
 }
 .actions-start {
+  justify-content: flex-start;
+}
+/* The record's pointer at a waiting card: facts, a faded peek at the answer, then one action row. */
+.card-pointer {
+  display: grid;
+  gap: 12px;
+}
+.card-pointer-facts {
+  margin: 0;
+  font: 11px var(--mono);
+  color: var(--text-3);
+}
+.card-pointer-peek {
+  max-height: 9.5em;
+  overflow: hidden;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+.record .card-pointer-peek .answer-markdown {
+  gap: 8px;
+  font-size: 13px;
+  overflow: hidden;
+}
+.card-pointer .actions {
   justify-content: flex-start;
 }
 .actions-gap {
