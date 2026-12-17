@@ -183,6 +183,8 @@ export interface TaskSummary {
   repository: string;
   crew: Crew;
   modelLabel: string;
+  originTaskId?: string;
+  findings?: { repositoryId: string; base: string; selection: z.infer<typeof selection> };
   workflow?: WorkflowView;
   conversation?: ConversationView;
   diff?: TaskDiff;
@@ -203,9 +205,14 @@ export interface TaskSummary {
   issue?: string;
 }
 
+const findingsSource = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
+export type FindingsSource = z.infer<typeof findingsSource>;
+export const taskBriefLimit = 8000;
+
 export const newTask = selection.extend({
   mode: taskMode.optional(),
   readOnly: z.boolean().optional(),
+  source: findingsSource.optional(),
   repositoryId: z.uuid(),
   base: z
     .string()
@@ -214,7 +221,7 @@ export const newTask = selection.extend({
     .max(512)
     .regex(/^[^-\s][^\s]*$/)
     .refine((value) => !value.includes("\0")),
-  brief: z.string().trim().min(1).max(8000),
+  brief: z.string().trim().min(1).max(taskBriefLimit),
 });
 export type NewTask = z.infer<typeof newTask>;
 

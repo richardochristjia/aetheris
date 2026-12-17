@@ -5,13 +5,15 @@ import {
   crewNames,
   type HomeBriefing,
   type HomeAsk,
+  type FindingsSource,
   type NewTask,
+  taskBriefLimit,
   isRunning,
   type Repository,
   type TaskDiff,
   type TaskSummary,
 } from "../../shared/contracts";
-import type { Connection, ModelOption, Offer } from "../../shared/session";
+import type { Connection, ModelOption, Offer, Selection } from "../../shared/session";
 import { modelKey } from "./panels";
 import { attention, hasSavedAnswer, overlapFiles, stateLabel } from "../task-labels";
 
@@ -452,7 +454,7 @@ export function clockTime(at: number) {
 export type WorkProposal = NonNullable<HomeBriefing["proposal"]> & { mode: TaskSummary["mode"] };
 export type Proposal = WorkProposal & { id: number; question: string };
 
-/** The store hands out crewmates in this order: `COUNT(*) % 5` over every task. */
+/** Store rotation counts only tasks without a findings origin. */
 const CREW_ORDER = ["he", "ne", "ar", "kr", "rn"] as const satisfies readonly Crew[];
 
 /** The crewmate the next started task gets, given how many tasks exist. */
@@ -466,17 +468,26 @@ export function nextKey(repository: Pick<Repository, "prefix" | "tasks">) {
 }
 
 /**
- * The worker a proposal starts on, chosen like the New task form does: the first worker option,
- * or for a Forge proposal the first one that supports workflow, else an ordinary session.
+ * A proposal can recommend a compatible worker before confirmation. An existing
+ * preference is exact and cannot silently switch account, model or workflow.
  */
 export function chooseWorker(
   connections: readonly Connection[],
   mode: "ordinary" | "forge",
+  preferred?: Selection,
 ): { option: ModelOption; mode: "ordinary" | "forge" } | undefined {
   const options = connections.flatMap((c) => c.options.filter((o) => o.roles.includes("worker")));
-  const option = (mode === "forge" ? options.find((o) => o.workflow) : undefined) ?? options[0];
-  if (!option) return undefined;
-  return { option, mode: mode === "forge" && option.workflow ? "forge" : "ordinary" };
+  const option = options.find(
+    (o) =>
+      (mode === "ordinary" || o.workflow) && (!preferred || modelKey(o) === modelKey(preferred)),
+  );
+  return option && { option, mode };
+}
+
+export function forgeUnavailable(connections: readonly Connection[]) {
+  return (
+    connections.find((c) => c.workflowIssue)?.workflowIssue ?? "No connected worker supports Forge."
+  );
 }
 
 export function questionTask(
@@ -674,12 +685,32 @@ export type TaskCard = Exclude<Card, { kind: "proposal" }>;
 // ---- Stack entries ---------------------------------------------------------------------------
 // A new-task draft and a task's record sit on the card stack in front of the waiting cards.
 
-/** Work Xenon proposed, carried here by More options, or a draft kept while its entry is hidden. */
+/** New work, a proposal, or findings carried into the Home stack. */
 export interface NewTaskDraft {
   repositoryId?: string;
   brief: string;
   mode: "ordinary" | "forge";
   base?: string;
+  selection?: Selection;
+  origin?: { source: FindingsSource; key: string; crew: Crew; trimmed: boolean };
+}
+
+export function findingsDraft(
+  task: TaskSummary,
+  displayedAnswer: string,
+): NewTaskDraft | undefined {
+  const { findings, id, generation, key, crew } = task;
+  const answer = displayedAnswer.trim();
+  if (!task.readOnly || !findings || !answer) return;
+  const intro = "\n\nFindings (reference only):\n";
+  // Leave room above the findings for the user's instructions.
+  const limit = taskBriefLimit - intro.length - 1000;
+  return {
+    ...findings,
+    mode: "ordinary",
+    brief: intro + answer.slice(0, limit).trimEnd(),
+    origin: { source: { taskId: id, generation }, key, crew, trimmed: answer.length > limit },
+  };
 }
 
 export type StackEntry =

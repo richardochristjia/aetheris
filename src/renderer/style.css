@@ -1674,6 +1674,21 @@ main.hm-home {
   min-width: 0;
   margin: 0;
 }
+.hm-answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hm-use-findings.hm-cbtn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+.hm-use-findings.hm-cbtn:enabled:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
 .hm-card-ask {
   font-size: 12px;
   color: var(--text-3);
@@ -2731,6 +2746,13 @@ pre.hm-card-text {
   font-size: 15px;
   font-weight: 600;
 }
+.hm-draft-source {
+  color: var(--text-2);
+  font-size: 12px;
+  margin: 4px 0 0;
+  padding-right: 64px;
+  overflow-wrap: anywhere;
+}
 .new-task .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2745,6 +2767,12 @@ pre.hm-card-text {
 }
 .workflow {
   gap: 6px;
+  min-width: 0;
+}
+.workflow p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .workflow legend {
   padding: 0;
@@ -2765,6 +2793,12 @@ pre.hm-card-text {
   margin: 0;
   opacity: 0;
   cursor: pointer;
+}
+.seg > label:has(:disabled) {
+  opacity: 0.55;
+}
+.seg input[type="radio"]:disabled {
+  cursor: not-allowed;
 }
 .seg > label:has(:focus-visible) {
   box-shadow: 0 0 0 3px rgba(140, 200, 255, 0.3);

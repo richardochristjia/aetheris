@@ -8,6 +8,7 @@ import {
   actionPermissionMode,
   backend,
   type Crew,
+  type FindingsSource,
   type Repository,
   type TaskSummary,
   taskMode,
@@ -101,7 +102,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 8) {
+      } else if (version > 9) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -137,6 +138,13 @@ export class TaskStore {
             PRIMARY KEY (taskId, id), UNIQUE (taskId, position)
           ) STRICT;
           PRAGMA user_version = 8;
+        `),
+        );
+      if (version <= 8)
+        this.transaction(() =>
+          this.db.exec(`
+          ALTER TABLE tasks ADD COLUMN originTaskId TEXT REFERENCES tasks(id);
+          PRAGMA user_version = 9;
         `),
         );
     } catch (error) {
@@ -302,11 +310,31 @@ export class TaskStore {
       .run(key, json);
   }
 
-  insert(record: Task) {
+  findingsSource({ taskId, generation }: FindingsSource) {
+    const row = this.db
+      .prepare(`SELECT t.repositoryId, t.crew, t.base, t.backend, t.provider, t.account, t.model, t.answer, t.state
+      FROM tasks t JOIN repositories r ON r.id = t.repositoryId
+      WHERE t.id = ? AND t.generation = ? AND t.readOnly = 1 AND t.state IN ('active', 'awaiting-input', 'interrupted', 'failed')
+        AND length(trim(t.answer)) > 0`)
+      .get(taskId, generation);
+    const source = row && findingsRow.parse(row);
+    return source?.answer.trim() ? source : undefined;
+  }
+
+  insert(record: Task, origin?: { repositoryId: string; source: FindingsSource }) {
     const row = task.parse(record);
     // One transaction: a failed insert burns no number and registers no repository.
     this.transaction(() => {
       const { id: repositoryId } = this.ensureRepository(row.project);
+      const source = origin && this.findingsSource(origin.source);
+      if (
+        origin &&
+        (row.readOnly ||
+          !source ||
+          source.repositoryId !== repositoryId ||
+          origin.repositoryId !== repositoryId)
+      )
+        throw new Error("Findings source is no longer available.");
       const number = z
         .int()
         .parse(
@@ -317,14 +345,16 @@ export class TaskStore {
       this.db
         .prepare(`INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
-       repositoryId, number, crew, readOnly, createdAt)
+       repositoryId, number, crew, readOnly, createdAt, originTaskId)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, (SELECT COUNT(*) FROM tasks) % 5, $readOnly, $createdAt)`)
+       $repositoryId, $number, COALESCE($crew, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5), $readOnly, $createdAt, $originTaskId)`)
         .run({
           ...row,
           readOnly: Number(row.readOnly),
           repositoryId,
           number,
+          crew: source?.crew ?? null,
+          originTaskId: origin?.source.taskId ?? null,
           createdAt: Date.now(),
         });
     });
@@ -402,7 +432,7 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
-        t.createdAt, t.answeredAt, t.answerAttachmentId,
+        t.createdAt, t.answeredAt, t.answerAttachmentId, t.originTaskId,
         (SELECT json_group_array(json(a.metadata) ORDER BY a.position)
           FROM attachments a WHERE a.taskId = t.id) AS attachments,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
@@ -418,9 +448,11 @@ export class TaskStore {
           answeredAt,
           attachments,
           answerAttachmentId,
+          originTaskId,
           ...row
         }) => {
           const result: TaskSummary = summary.parse(row);
+          if (typeof originTaskId === "string") result.originTaskId = originTaskId;
           if (typeof attachments === "string" && attachments !== "[]")
             result.attachments = attachmentSet.parse(JSON.parse(attachments));
           if (canRecover(result.state))
@@ -495,6 +527,9 @@ const crews = { 0: "he", 1: "ne", 2: "ar", 3: "kr", 4: "rn" } as const satisfies
   number,
   Crew
 >;
+const findingsRow = task
+  .pick({ base: true, backend: true, provider: true, account: true, model: true, state: true })
+  .extend({ repositoryId: z.uuid(), crew: z.literal([0, 1, 2, 3, 4]), answer: z.string() });
 const summary = storedTask
   .pick({
     readOnly: true,

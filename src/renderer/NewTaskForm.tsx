@@ -1,10 +1,11 @@
 import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
-import type { Repository, SessionBackend } from "../shared/contracts";
-import type { Connection } from "../shared/session";
-
+import { type Repository, type SessionBackend, taskBriefLimit } from "../shared/contracts";
+import type { Connection, Selection } from "../shared/session";
 import { FormIcon } from "./FormIcon";
 import { CardFooter, CardFrame } from "./home/CardFrame";
-import type { NewTaskDraft } from "./home/model";
+import { CREW_NAMES, forgeUnavailable, type NewTaskDraft } from "./home/model";
+import { modelKey } from "./home/panels";
+import { WorkflowPicker } from "./home/WorkflowPicker";
 import { workerName as names } from "./TaskDetail";
 import { errorText } from "./task-labels";
 
@@ -15,49 +16,66 @@ export function NewTaskForm({
 }: {
   close(): void;
   draft?: NewTaskDraft;
-  /** Reports the draft as it changes, so a hidden entry keeps it. */
   onChange?(draft: NewTaskDraft): void;
 }) {
+  const origin = draft?.origin;
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [project, setProject] = useState(draft?.repositoryId);
   const [base, setBase] = useState(draft?.base ?? "HEAD");
   const [brief, setBrief] = useState(draft?.brief ?? "");
-  // Forge from the draft applies once, to the first load that offers a workflow.
-  const draftForge = useRef(draft?.mode === "forge");
   const [connections, setConnections] = useState<Connection[]>([]);
-  const [backend, setBackend] = useState<SessionBackend>();
-  const [index, setIndex] = useState(0);
-  const [forge, setForge] = useState(false);
+  const [selection, setSelection] = useState<Selection | undefined>(draft?.selection);
+  const [mode, setMode] = useState<NewTaskDraft["mode"]>(draft?.mode ?? "ordinary");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const briefField = useRef<HTMLTextAreaElement>(null);
+  const submitting = useRef(false);
+  const repository = repositories.find((r) => r.id === project);
+  const backend = selection?.backend;
   const connection = connections.find((c) => c.backend === backend);
   const options = connection?.options ?? [];
-  const selectedModel = options[index];
+  const selectedModel = selection && options.find((o) => modelKey(o) === modelKey(selection));
+  const unavailable =
+    !loading && !connections.some((c) => c.options.some((o) => o.workflow))
+      ? forgeUnavailable(connections)
+      : undefined;
+  const blocked =
+    mode === "forge" && selectedModel && !selectedModel.workflow
+      ? (connection?.workflowIssue ?? "Choose a Forge-capable worker or switch to Ordinary.")
+      : undefined;
+  const canStart =
+    !loading &&
+    selectedModel &&
+    repository &&
+    base.trim() &&
+    brief.trim() &&
+    (mode === "ordinary" || selectedModel.workflow);
 
   const report = useRef(onChange);
   report.current = onChange;
   useEffect(() => {
-    report.current?.({ repositoryId: project, brief, mode: forge ? "forge" : "ordinary", base });
-  }, [project, brief, forge, base]);
+    report.current?.({ repositoryId: project, brief, mode, base, selection, origin });
+  }, [project, brief, mode, base, selection, origin]);
+  useEffect(() => {
+    if (origin && briefField.current?.value.startsWith("\n\nFindings")) {
+      briefField.current.focus();
+      briefField.current.setSelectionRange(0, 0);
+    }
+  }, [origin]);
 
   const refresh = useCallback(async () => {
     setError(undefined);
     setLoading(true);
-    setConnections([]);
-    setForge(false);
     try {
       const available = (await window.aetheris.discover()).map((c) => ({
         ...c,
         options: c.options.filter((o) => o.roles.includes("worker")),
       }));
       setConnections(available);
-      const first = available.find((c) => c.options.length);
-      setBackend(first?.backend);
-      setIndex(0);
-      if (first?.options[0]?.workflow && draftForge.current) setForge(true);
-      draftForge.current = false;
+      setSelection((current) => current ?? available.find((c) => c.options.length)?.options[0]);
     } catch {
+      setConnections([]);
       setError("Could not reach the local worker. Refresh connections or restart Aetheris.");
     } finally {
       setLoading(false);
@@ -68,17 +86,21 @@ export function NewTaskForm({
     void refresh();
   }, [refresh]);
 
-  const reload = useCallback(async (select?: string) => {
-    try {
-      const list = await window.aetheris.listRepositories();
-      setRepositories(list);
-      setProject(
-        select ?? ((current) => (list.some((r) => r.id === current) ? current : undefined)),
-      );
-    } catch {
-      setError("Could not read the repository list. Try again.");
-    }
-  }, []);
+  const reload = useCallback(
+    async (select?: string) => {
+      try {
+        const list = await window.aetheris.listRepositories();
+        setRepositories(list);
+        if (!origin)
+          setProject(
+            select ?? ((current) => (list.some((r) => r.id === current) ? current : undefined)),
+          );
+      } catch {
+        setError("Could not read the repository list. Try again.");
+      }
+    },
+    [origin],
+  );
 
   useEffect(() => {
     void reload();
@@ -96,14 +118,16 @@ export function NewTaskForm({
 
   async function start(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !project || !selectedModel || loading) return;
+    if (submitting.current || !canStart || !selectedModel || !repository) return;
+    submitting.current = true;
     setBusy(true);
     setError(undefined);
     try {
       const { backend, provider, model, account } = selectedModel;
       await window.aetheris.startTask({
-        repositoryId: project,
-        mode: forge ? "forge" : "ordinary",
+        repositoryId: repository.id,
+        source: origin?.source,
+        mode,
         base,
         brief,
         backend,
@@ -116,15 +140,37 @@ export function NewTaskForm({
       void reload();
       setError(errorText(reason, "Could not start task. Select the repository and try again."));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
+
+  const status = busy
+    ? "Creating worktree and starting session…"
+    : loading
+      ? "Checking worker connections…"
+      : selection && !selectedModel
+        ? "Selected account or model unavailable. Choose a replacement."
+        : !selectedModel
+          ? "Connect a worker to start a task."
+          : blocked || (mode === "forge" && unavailable)
+            ? "Resolve Forge availability before starting."
+            : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`;
 
   return (
     <form className="new-task fx hm-frame-form" aria-label="New task" onSubmit={start}>
       <fieldset className="hm-frame-form" disabled={busy}>
         <CardFrame
-          header={<h2>New task</h2>}
+          header={
+            <>
+              <h2>New task</h2>
+              {origin && (
+                <p className="hm-draft-source">
+                  From {origin.key} · {CREW_NAMES[origin.crew]}
+                </p>
+              )}
+            </>
+          }
           footer={
             <CardFooter
               leading={
@@ -138,26 +184,14 @@ export function NewTaskForm({
                     {error}
                   </p>
                 ) : (
-                  <p role="status">
-                    {busy
-                      ? "Creating worktree and starting session…"
-                      : loading
-                        ? "Checking worker connections…"
-                        : !selectedModel
-                          ? "Connect a worker to start a task."
-                          : `Start ${forge ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`}
-                  </p>
+                  <p role="status">{status}</p>
                 )
               }
             >
               <button type="button" className="hm-cbtn" onClick={refresh} disabled={loading}>
                 Refresh connections
               </button>
-              <button
-                className="hm-cbtn hm-cbtn-primary"
-                type="submit"
-                disabled={loading || !selectedModel || !project || !base.trim() || !brief.trim()}
-              >
+              <button className="hm-cbtn hm-cbtn-primary" type="submit" disabled={!canStart}>
                 Start task
               </button>
             </CardFooter>
@@ -169,9 +203,12 @@ export function NewTaskForm({
               <select
                 required
                 value={project ?? ""}
+                disabled={!!origin}
                 onChange={(event) => setProject(event.target.value || undefined)}
               >
-                <option value="">Choose repository</option>
+                <option value="">
+                  {origin ? "Source repository unavailable" : "Choose repository"}
+                </option>
                 {repositories.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
@@ -189,87 +226,81 @@ export function NewTaskForm({
               />
             </label>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm register" onClick={pick}>
-            <FormIcon name="plus" />
-            Register…
-          </button>
+          {!origin && (
+            <button type="button" className="btn btn-ghost btn-sm register" onClick={pick}>
+              <FormIcon name="plus" />
+              Register…
+            </button>
+          )}
           <label className="brief">
             Brief
             <textarea
+              ref={briefField}
               required
               rows={5}
               placeholder="What should the worker do?"
-              maxLength={8000}
+              maxLength={taskBriefLimit}
               value={brief}
               onChange={(event) => setBrief(event.target.value)}
             />
           </label>
-          {backend && !loading && (
-            <>
-              <div className="fields">
-                <label>
-                  Worker
-                  <select
-                    value={backend}
-                    onChange={(event) => {
-                      setBackend(event.target.value as SessionBackend);
-                      setForge(false);
-                      setIndex(0);
-                    }}
-                  >
-                    {connections
-                      .filter((c) => c.options.length)
-                      .map((c) => (
-                        <option key={c.backend} value={c.backend}>
-                          {names[c.backend]}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label>
-                  Account and model
-                  <select
-                    value={index}
-                    onChange={(event) => {
-                      setIndex(Number(event.target.value));
-                      setForge(false);
-                    }}
-                  >
-                    {options.map((o, i) => (
-                      <option key={JSON.stringify([o.account, o.provider, o.model])} value={i}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {selectedModel?.workflow ? (
-                <fieldset className="workflow">
-                  <legend>Workflow</legend>
-                  <div className="seg">
-                    {[
-                      { name: "Ordinary", hint: "Start work right away", plan: false },
-                      { name: "Forge", hint: "Review a plan before coding", plan: true },
-                    ].map(({ name, hint, plan }) => (
-                      <label key={name} title={hint}>
-                        <input
-                          type="radio"
-                          name="workflow"
-                          checked={forge === plan}
-                          onChange={() => setForge(plan)}
-                        />
-                        {name}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              ) : (
-                <p className="muted">
-                  {connection?.workflowIssue ?? "This worker supports ordinary sessions only."}
-                </p>
-              )}
-            </>
+          {origin && (
+            <p className="muted">
+              {origin.trimmed ? "Findings were trimmed to leave room for your prompt. " : ""}Add
+              your instructions above the findings, or edit the brief.
+            </p>
           )}
+          <div className="fields">
+            <label>
+              Worker
+              <select
+                disabled={loading}
+                value={backend ?? ""}
+                onChange={(event) => {
+                  const chosen = event.target.value as SessionBackend;
+                  const option = connections.find((c) => c.backend === chosen)?.options[0];
+                  if (option) setSelection(option);
+                }}
+              >
+                {!backend && <option value="">Choose worker</option>}
+                {backend && !options.length && (
+                  <option value={backend}>{names[backend]} (unavailable)</option>
+                )}
+                {connections
+                  .filter((c) => c.options.length)
+                  .map((c) => (
+                    <option key={c.backend} value={c.backend}>
+                      {names[c.backend]}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Account and model
+              <select
+                disabled={loading || !options.length}
+                value={selectedModel ? modelKey(selectedModel) : ""}
+                onChange={(event) => {
+                  const option = options.find((o) => modelKey(o) === event.target.value);
+                  if (option) setSelection(option);
+                }}
+              >
+                {!selectedModel && <option value="">Choose account and model</option>}
+                {options.map((o) => (
+                  <option key={modelKey(o)} value={modelKey(o)}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <WorkflowPicker
+            mode={mode}
+            onChange={setMode}
+            unavailable={unavailable}
+            blocked={blocked}
+            disabled={loading}
+          />
           {connections.map(
             (c) =>
               c.issue && (

@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
@@ -6,7 +6,13 @@ import { errorText, overlapFiles } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
-import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
+import {
+  CREW_NAMES,
+  findingsDraft,
+  type NewTaskDraft,
+  type TaskCard,
+  type ThreadEntry,
+} from "./model";
 import { planTabs } from "./plan-tabs";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
@@ -23,6 +29,7 @@ export interface CardApi {
   dismiss(): void;
   /** Open TaskDetail for this task. */
   open(): void;
+  draftFromFindings(draft: NewTaskDraft): void;
 }
 
 const PR_MODES = ["pr", "draft-pr"];
@@ -52,6 +59,13 @@ export function CardBody({
   const name = CREW_NAMES[card.task.crew];
   const conversation = card.task.conversation;
   const readOnlyAnswer = card.kind === "check-in" && card.task.readOnly;
+  const shownAnswer =
+    card.kind === "check-in" ? (card.saved ? card.task.answer : conversation?.text) : undefined;
+  const answerBody = useRef<HTMLDivElement>(null);
+  const [hasFindings, setHasFindings] = useState(false);
+  useLayoutEffect(() => {
+    setHasFindings(Boolean(shownAnswer && answerBody.current?.textContent?.trim()));
+  }, [shownAnswer]);
   const typed = text.trim();
 
   async function run(request: () => Promise<void>, sentText?: string, notify = true) {
@@ -329,7 +343,6 @@ export function CardBody({
       break;
     }
     case "check-in": {
-      const shown = card.saved ? card.task.answer : conversation?.text;
       const images = card.saved
         ? card.task.answerHasAttachments
           ? card.task.attachments
@@ -338,7 +351,11 @@ export function CardBody({
       body = (
         <>
           {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
-          {card.task.readOnly && shown && <AnswerMarkdown text={shown} />}
+          {readOnlyAnswer && shownAnswer && (
+            <div ref={answerBody}>
+              <AnswerMarkdown text={shownAnswer} />
+            </div>
+          )}
         </>
       );
       next = (
@@ -480,38 +497,54 @@ export function CardBody({
             {readOnlyAnswer && !api.sent ? (
               <div className="hm-answer-heading">
                 <h2 className="hm-card-title">{card.title}</h2>
-                <button
-                  type="button"
-                  className="hm-cbtn hm-finish-task"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () =>
-                        window.aetheris.closeTask({
-                          taskId: card.task.id,
-                          generation: card.task.generation,
-                          outcome: "done",
-                        }),
-                      undefined,
-                      false,
-                    )
-                  }
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
+                <div className="hm-answer-actions">
+                  {hasFindings && card.task.findings && (
+                    <button
+                      type="button"
+                      className="hm-cbtn hm-use-findings"
+                      disabled={busy}
+                      onClick={() => {
+                        // biome-ignore lint/performance/useDomNodeTextContent: Copy the displayed line breaks, not concatenated DOM text.
+                        const draft = findingsDraft(card.task, answerBody.current?.innerText ?? "");
+                        if (draft) api.draftFromFindings(draft);
+                      }}
+                    >
+                      Use findings
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="hm-cbtn hm-finish-task"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          window.aetheris.closeTask({
+                            taskId: card.task.id,
+                            generation: card.task.generation,
+                            outcome: "done",
+                          }),
+                        undefined,
+                        false,
+                      )
+                    }
                   >
-                    <path d="m5 12 4 4L19 6" />
-                  </svg>
-                  Finish task
-                </button>
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m5 12 4 4L19 6" />
+                    </svg>
+                    Finish task
+                  </button>
+                </div>
               </div>
             ) : (
               <h2 className="hm-card-title">{card.title}</h2>

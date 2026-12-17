@@ -242,7 +242,8 @@ export function Home({
   const scopedGroups = groups
     .map((g) => ({ ...g, tasks: scoped("tasks", g.tasks, (t) => t.repository) }))
     .filter((g) => g.tasks.length > 0);
-  const proposed = proposedRows(proposals, repositories, tasks?.length ?? 0);
+  const independentTasks = tasks?.filter((task) => !task.originTaskId).length ?? 0;
+  const proposed = proposedRows(proposals, repositories, independentTasks);
   const drop = (id: number) => setProposals((all) => all.filter((p) => p.id !== id));
   // A proposal whose repository left the registry has nowhere to start.
   const drafts = useMemo(
@@ -435,7 +436,7 @@ export function Home({
         <ProposalCard
           proposal={card.proposal}
           repository={repository}
-          taskCount={tasks?.length ?? 0}
+          taskCount={independentTasks}
           onStarted={() => drop(card.proposal.id)}
           onMore={(draft) => {
             drop(card.proposal.id);
@@ -457,6 +458,7 @@ export function Home({
           answered: (text) => markSent(card, text),
           dismiss: () => setDismissed((ids) => add(ids, card.id)),
           open: () => open(card.task.id, card.id),
+          draftFromFindings: newTask,
         }}
       />
     );

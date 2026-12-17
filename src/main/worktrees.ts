@@ -72,7 +72,7 @@ export async function diffSummary(
   };
 }
 
-export type Preparation = Omit<NewTask, "repositoryId"> & { project: string };
+export type Preparation = Omit<NewTask, "repositoryId" | "source"> & { project: string };
 
 // Returns the resolved root, so the registry and a task store the same path.
 export async function assertRepositoryRoot(path: string): Promise<string> {
@@ -88,7 +88,11 @@ export async function assertRepositoryRoot(path: string): Promise<string> {
   return project;
 }
 
-export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
+export async function prepareTask(
+  profile: string,
+  input: Preparation,
+  validate?: () => void,
+): Promise<Task> {
   const project = await assertRepositoryRoot(input.project);
   const base = await git(
     project,
@@ -108,6 +112,7 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
   if ((await realpath(root)) !== root)
     throw new PreparationError("The task directory cannot be a symbolic link.");
 
+  validate?.();
   const id = randomUUID();
   const worktree = join(root, id);
   await mkdir(worktree, { mode: 0o700 });
@@ -133,6 +138,11 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     sessionRef: null,
     state: "starting",
   };
+}
+
+// A linked task can lose its source while Git is still preparing the new checkout.
+export function discardPreparedTask(task: Task) {
+  return git(task.project, "worktree", "remove", "--", task.worktree);
 }
 
 // A missing checkout must never cause a worker to run in the source repository,

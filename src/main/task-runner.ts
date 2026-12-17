@@ -10,7 +10,9 @@ import {
   controlRequest,
   type ControlRequest,
   isRunning,
+  type FindingsSource,
   type NewTask,
+  newTask,
   type RenamePrefixRequest,
   renamePrefixRequest,
   type Repository,
@@ -49,6 +51,7 @@ import {
   type Preparation,
   PreparationError,
   diffSummary,
+  discardPreparedTask,
   prepareTask,
   hasOriginalWorktree,
 } from "./worktrees";
@@ -90,6 +93,7 @@ export class TaskRunner {
   private readonly issues = new Map<string, string>();
   private connections: Connection[] = [];
   private preparing = 0;
+  private readonly preparingFindings = new Set<string>();
   private closing = false;
   // Git is too slow for list(), which runs on every streamed event.
   private readonly diffs = new Map<string, TaskDiff>();
@@ -298,8 +302,27 @@ export class TaskRunner {
         task.conversation = conversation;
         if (conversation.offers.length || conversation.review) task.state = "awaiting-input";
       }
+      if (task.readOnly && task.answer?.trim()) {
+        const source = this.findings({ taskId: task.id, generation: task.generation });
+        if (source) {
+          const { repositoryId, base, backend, account, model, provider } = source;
+          task.findings = { repositoryId, base, selection: { backend, account, model, provider } };
+        }
+      }
       return task;
     });
+  }
+
+  private findings(source: FindingsSource) {
+    const row = this.store.findingsSource(source);
+    if (!row) return;
+    const view = this.conversations.get(source.taskId)?.view();
+    if (
+      view
+        ? view.reply && !view.offers.length && view.text.trim()
+        : ["interrupted", "failed"].includes(row.state)
+    )
+      return row;
   }
 
   readAttachment(input: AttachmentRequest) {
@@ -482,13 +505,28 @@ export class TaskRunner {
   }
 
   async startTask(input: NewTask) {
-    const { repositoryId: id, ...details } = input;
+    const { repositoryId: id, source, ...details } = newTask.parse(input);
     const project = this.store.repositories().find((r) => r.id === id)?.path;
     if (!project) throw new SessionError("Select the repository again.");
-    return this.start({ ...details, project });
+    if (!source) return this.start({ ...details, project });
+    if (this.preparingFindings.has(source.taskId))
+      throw new SessionError("A task is already starting from these findings.");
+    this.preparingFindings.add(source.taskId);
+    try {
+      return await this.start({ ...details, project }, { repositoryId: id, source });
+    } finally {
+      this.preparingFindings.delete(source.taskId);
+    }
   }
 
-  async start(input: Preparation) {
+  async start(input: Preparation, origin?: { repositoryId: string; source: FindingsSource }) {
+    const validateFindings =
+      origin &&
+      (() => {
+        if (input.readOnly || this.findings(origin.source)?.repositoryId !== origin.repositoryId)
+          throw new SessionError("Findings source is no longer available for this editing task.");
+      });
+    validateFindings?.();
     const { backend, provider, model, account } = input;
     if (input.readOnly && (input.mode === "forge" || backend === "antigravity"))
       throw new SessionError("Read-only tasks require an ordinary Pi or Claude worker.");
@@ -512,11 +550,26 @@ export class TaskRunner {
 
     this.preparing++;
     try {
+      const currentOption = await this.sessions.workerOption(input);
+      if (!currentOption)
+        throw new SessionError(
+          "Selected worker account or model is no longer available. Refresh connections.",
+        );
+      if (forge && !currentOption.workflow)
+        throw new SessionError(
+          "Forge is no longer available for this worker. Choose a Forge worker or switch to Ordinary.",
+        );
       const workflow = forge ? await this.sessions.preflightWorkflow(backend) : undefined;
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      const task = await prepareTask(this.profile, input);
-      if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      this.store.insert(task);
+      const task = await prepareTask(this.profile, input, validateFindings);
+      try {
+        if (this.closing) throw new SessionError("Aetheris is shutting down.");
+        validateFindings?.();
+        this.store.insert(task, origin);
+      } catch (error) {
+        if (origin) await discardPreparedTask(task);
+        throw error;
+      }
       try {
         const baseline = workflow ? await evidenceBaseline(task.worktree) : undefined;
         if (this.closing) throw new SessionError("Aetheris is shutting down.");

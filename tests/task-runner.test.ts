@@ -103,6 +103,82 @@ test("concurrent workers receive one prompt each and persist separate task and s
   }
 });
 
+test("findings start validates the current settled source and launch selection, then inherits only crew", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const answers: string[] = [];
+  const adapter = offlineAdapter("pi", async (spec, context, text) => {
+    if (spec.readOnly) {
+      if (text.includes("pending follow-up")) {
+        await new Promise<void>((resolve) =>
+          context.signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      } else context.emit({ type: "text", text: "Current findings" });
+    } else answers.push(text);
+  });
+  let available = true;
+  const discover = adapter.discover;
+  adapter.discover = async () => (available ? discover() : { backend: "pi", options: [] });
+  const runner = new TaskRunner(profile, [adapter]);
+  const repository = await runner.registerRepository(project);
+  await runner.discover();
+  const request = {
+    ...selection,
+    repositoryId: repository.id,
+    base: "baseline",
+    brief: "Find the notes",
+  };
+  const question = await runner.startTask({ ...request, readOnly: true });
+  await nextTurn();
+  const original = runner.list().find(({ id }) => id === question.id);
+  assert.ok(original?.findings);
+  assert.deepEqual(original.findings.selection, selection);
+  assert.equal(original.findings.base, git(project, "rev-parse", "baseline"));
+  const source = { taskId: question.id, generation: question.generation };
+  const start = {
+    ...request,
+    base: original.findings.base,
+    brief: "Add the notes\n\nFindings (reference only):\nEdited findings",
+    source,
+  };
+  await assert.rejects(
+    runner.startTask({ ...start, source: { ...source, generation: 2 } }),
+    /Findings source/,
+  );
+  await assert.rejects(runner.startTask({ ...start, readOnly: true }), /Findings source/);
+  available = false;
+  await assert.rejects(runner.startTask(start), /model is no longer available/);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+  available = true;
+  const child = await runner.startTask(start);
+  assert.equal(child.crew, question.crew);
+  assert.equal(child.originTaskId, question.id);
+  assert.notEqual(child.id, question.id);
+  assert.equal(child.readOnly, false);
+  assert.deepEqual(answers, [start.brief]);
+  assert.deepEqual(
+    runner.list().find(({ id }) => id === question.id)?.conversation,
+    original.conversation,
+  );
+  const conversation = original.conversation;
+  assert.ok(conversation?.reply);
+  runner.respond({
+    session: conversation.session,
+    answer: { ...conversation.reply, kind: "question", text: "pending follow-up" },
+  });
+  await assert.rejects(runner.startTask(start), /Findings source/);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 3);
+  await runner.shutdown();
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const read = store.get(question.id);
+  const edit = store.get(child.id);
+  assert.ok(read && edit);
+  assert.notEqual(read.worktree, edit.worktree);
+  assert.notEqual(read.sessionRef, edit.sessionRef);
+  assert.equal(edit.base, read.base);
+  assert.equal(git(read.worktree, "status", "--short"), "");
+});
+
 test("read-only prevents incompatible checkouts and survives restart, resume and replies", async (t) => {
   const { project, profile } = gitFixture(t);
   const prompts: string[] = [];

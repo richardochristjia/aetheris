@@ -55,6 +55,7 @@ import {
   wrapAngle,
   briefTitle,
   chooseWorker,
+  findingsDraft,
   questionTask,
   questionLine,
   questionStatus,
@@ -671,9 +672,34 @@ test("the worker is the first worker option; Forge takes the first that supports
   assert.deepEqual(chooseWorker(connections, "forge"), { option: claude, mode: "forge" });
 });
 
-test("a Forge proposal without a workflow worker starts an ordinary session", () => {
+test("a Forge proposal never falls back and preferences require an exact match", () => {
   const pi = option("pi");
-  assert.deepEqual(chooseWorker([connection(pi)], "forge"), { option: pi, mode: "ordinary" });
+  const claude = option("claude", { workflow: true });
+  const available = [connection(pi), connection(claude)];
+  assert.equal(chooseWorker([connection(pi)], "forge"), undefined);
+  assert.equal(chooseWorker(available, "forge", pi), undefined);
+  assert.equal(chooseWorker(available, "ordinary", { ...claude, account: "gone" }), undefined);
+  assert.deepEqual(chooseWorker(available, "ordinary", claude), {
+    option: claude,
+    mode: "ordinary",
+  });
+});
+
+test("findingsDraft leaves editable prompt space and carries only its displayed answer", () => {
+  const task = summary({
+    readOnly: true,
+    answer: "NOT DISPLAYED",
+    findings: { repositoryId: "r", base: "pinned", selection: option("pi") },
+  });
+  assert.equal(findingsDraft(task, " "), undefined);
+  assert.equal(findingsDraft({ ...task, findings: undefined }, "Verified"), undefined);
+  const draft = findingsDraft(task, "Verified ".repeat(4000));
+  assert.ok(draft?.origin?.trimmed);
+  assert.equal(draft.mode, "ordinary");
+  assert.equal(draft.base, "pinned");
+  assert.match(draft.brief, /^\n\nFindings \(reference only\):\nVerified/);
+  assert.doesNotMatch(draft.brief, /NOT DISPLAYED/);
+  assert.ok(draft.brief.length <= 7000);
 });
 
 test("options that cannot work are skipped and no worker gives undefined", () => {

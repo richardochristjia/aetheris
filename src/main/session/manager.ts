@@ -188,6 +188,19 @@ export class SessionManager {
     );
   }
 
+  async workerOption(chosen: Selection) {
+    const adapter = this.adapters.find((candidate) => candidate.backend === chosen.backend);
+    if (!adapter) return;
+    const connection = await this.discoverOne(adapter);
+    return connection.options.find(
+      (option) =>
+        option.roles.includes("worker") &&
+        option.account === chosen.account &&
+        option.provider === chosen.provider &&
+        option.model === chosen.model,
+    );
+  }
+
   async preflightWorkflow(backend: SessionBackend) {
     const adapter = this.adapters.find((a) => a.backend === backend);
     if (!adapter?.preflightWorkflow)
