@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { ageLabel, FOCUS_DIM, type StackItem } from "./model";
-import { type CardSize, clampCardSize, parseCardSize } from "./panels";
+import { type CardSize, clampCardSize } from "./panels";
 import { type StackDisplay, useStackMotion } from "./useStackMotion";
 
 export type CardView = "stack" | "list";
@@ -58,8 +58,6 @@ export function CardStack({
   display,
   seen,
   autoOpened,
-  cardSize,
-  onCardSize,
   now,
   asideCount,
   renderCard,
@@ -79,9 +77,6 @@ export function CardStack({
   seen: ReadonlyMap<string, number>;
   /** True when an arrival reopened the stack; the reopen then leaves focus alone. */
   autoOpened: { current: boolean };
-  /** The stored stack size, unvalidated. */
-  cardSize: unknown;
-  onCardSize: (size: CardSize | null) => void;
   now: number;
   asideCount: number;
   renderCard: (card: StackItem, chat: boolean) => ReactNode;
@@ -107,8 +102,12 @@ export function CardStack({
   const chat = chatCard && chatId === card.id;
   const behind = Math.min(2, cards.length - 1);
   const [bounds, setBounds] = useState<CardSize>({ width: Infinity, height: Infinity });
-  const [drag, setDrag] = useState<CardSize | null>(null);
-  const size = expanded ? null : (drag ?? parseCardSize(cardSize, bounds));
+  const [sizing, setSizing] = useState<{ id: string; size?: CardSize; drag?: CardSize }>({
+    id: card.id,
+  });
+  if (sizing.id !== card.id) setSizing({ id: card.id });
+  const manual = sizing.id === card.id ? (sizing.drag ?? sizing.size) : undefined;
+  const size = !expanded && manual ? clampCardSize(manual, bounds) : undefined;
   const sizedStyle: (CSSProperties & { "--hm-stack-height": string }) | undefined = size
     ? { width: size.width, maxWidth: "none", "--hm-stack-height": `${size.height}px` }
     : undefined;
@@ -116,23 +115,23 @@ export function CardStack({
   const lastFocus = useRef<HTMLElement | null>(null);
   const busy = () => body.current?.querySelector('fieldset:disabled, [aria-busy="true"]');
 
-  // The room the slot leaves; it differs between compact and expanded, so measure on both.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `display` only re-measures
+  // Rail changes also change the room, without necessarily resizing the window.
   useLayoutEffect(() => {
+    const slot = stack.current?.closest(".hm-card-slot");
+    if (!slot) return;
     const measure = () => {
-      const slot = stack.current?.closest(".hm-card-slot");
-      if (!slot) return;
       const css = getComputedStyle(slot);
-      const room = (a: string, b: string) => Number.parseFloat(a) + Number.parseFloat(b);
+      const padding = (a: string, b: string) => Number.parseFloat(a) + Number.parseFloat(b);
       setBounds({
-        width: slot.clientWidth - room(css.paddingLeft, css.paddingRight),
-        height: slot.clientHeight - room(css.paddingTop, css.paddingBottom),
+        width: Math.max(0, slot.clientWidth - padding(css.paddingLeft, css.paddingRight)),
+        height: Math.max(0, slot.clientHeight - padding(css.paddingTop, css.paddingBottom)),
       });
     };
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [display]);
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [stack]);
 
   /** Drag from an edge or the corner; the stack is centred, so a pointer moves its edge at half speed. */
   function startResize(event: ReactPointerEvent<HTMLElement>, wide: boolean, tall: boolean) {
@@ -145,6 +144,7 @@ export function CardStack({
     // Stays null on a bare click, so a click never pins the current size.
     let latest: CardSize | null = null;
     const move = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId || !target.isConnected) return;
       latest = clampCardSize(
         {
           width: wide ? rect.width + 2 * (e.clientX - from.x) : rect.width,
@@ -152,18 +152,23 @@ export function CardStack({
         },
         bounds,
       );
-      setDrag(latest);
+      const drag = latest;
+      setSizing((current) => (current.id === card.id ? { ...current, drag } : current));
     };
-    const end = () => {
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return;
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", end);
-      target.removeEventListener("pointercancel", end);
-      setDrag(null);
-      if (latest) onCardSize(latest);
+      target.removeEventListener("lostpointercapture", end);
+      if (!target.isConnected) return;
+      const finished = e.type === "pointerup" ? (latest ?? undefined) : undefined;
+      setSizing((current) =>
+        current.id === card.id ? { id: card.id, size: finished ?? current.size } : current,
+      );
     };
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", end);
-    target.addEventListener("pointercancel", end);
+    target.addEventListener("lostpointercapture", end);
   }
 
   function resizeKey(event: ReactKeyboardEvent) {
@@ -173,15 +178,16 @@ export function CardStack({
     ];
     if (!rect || !step) return;
     event.preventDefault();
-    onCardSize(
-      clampCardSize(
+    setSizing({
+      id: card.id,
+      size: clampCardSize(
         {
           width: rect.width + step[0] * STEP,
           height: step[1] ? rect.height + step[1] * STEP : (size?.height ?? rect.height),
         },
         bounds,
       ),
-    );
+    });
   }
 
   function toggleSize() {
@@ -254,7 +260,7 @@ export function CardStack({
         </div>
         <div className="hm-pager">
           {view === "stack" && (
-            <>
+            <div className="hm-pagination">
               <button
                 type="button"
                 className="hm-iconbtn"
@@ -264,7 +270,7 @@ export function CardStack({
               >
                 {ICONS.prev}
               </button>
-              <span>
+              <span style={{ inlineSize: `${2 * Math.max(2, String(cards.length).length) + 3}ch` }}>
                 {index + 1} / {cards.length}
               </span>
               <button
@@ -276,7 +282,7 @@ export function CardStack({
               >
                 {ICONS.next}
               </button>
-            </>
+            </div>
           )}
           {view === "list" && (
             <button
@@ -383,21 +389,24 @@ export function CardStack({
         <>
           <div
             className="hm-resize hm-resize-e"
+            key={`${card.id}-e`}
             aria-hidden
             onPointerDown={(e) => startResize(e, true, false)}
           />
           <div
             className="hm-resize hm-resize-s"
+            key={`${card.id}-s`}
             aria-hidden
             onPointerDown={(e) => startResize(e, false, true)}
           />
           <button
             type="button"
             className="hm-resize hm-resize-se"
+            key={`${card.id}-se`}
             aria-label="Resize cards"
             title="Drag to resize · double-click to reset"
             onPointerDown={(e) => startResize(e, true, true)}
-            onDoubleClick={() => onCardSize(null)}
+            onDoubleClick={() => setSizing({ id: card.id })}
             onKeyDown={resizeKey}
           >
             {ICONS.grip}

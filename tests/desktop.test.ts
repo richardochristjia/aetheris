@@ -309,16 +309,22 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Invalid session control/,
   );
-  // Drop task sits above the message row and the confirm buttons replace it in the same row.
-  const stop = await button("Drop task").boundingBox();
-  const messageRow = await page.getByLabel("Message the worker").boundingBox();
-  assert.ok(stop && messageRow && stop.y + stop.height <= messageRow.y, "Drop task row");
-  await button("Drop task").click();
-  const keep = await button("Keep it").boundingBox();
-  const confirm = await button("Confirm drop").boundingBox();
-  assert.ok(keep && confirm, "confirm buttons render");
-  assert.ok(Math.abs(confirm.x + confirm.width - (stop.x + stop.width)) <= 1, "same row end");
-  await button("Keep it").click();
+  // The worker field stays in the body. Task endings and confirmation share the leading footer group.
+  assert.equal(
+    await recordOf(page).locator(".hm-frame-body").getByLabel("Message the worker").count(),
+    1,
+  );
+  const ending = recordOf(page)
+    .locator(".hm-frame-foot .hm-foot-group")
+    .filter({ has: button("Drop task") });
+  await ending.getByRole("button", { name: "Drop task" }).click();
+  const confirmation = recordOf(page)
+    .locator(".hm-frame-foot .hm-foot-actions > .hm-foot-group")
+    .first();
+  await confirmation.getByRole("button", { name: "Confirm drop" }).waitFor();
+  assert.equal(await button("Drop task").count(), 0);
+  await confirmation.getByRole("button", { name: "Keep it" }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Drop task");
   await button("Drop task").click();
   await button("Confirm drop").click();
   await page.getByText("Live session text is unavailable.").waitFor();
@@ -618,7 +624,17 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
   assert.equal(await page.getByRole("button", { name: new RegExp(key) }).count(), 0);
 
-  await card.getByRole("button", { name: "Start", exact: true }).click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 900, height: 450 });
+  const start = card.locator(".hm-frame-foot").getByRole("button", { name: "Start", exact: true });
+  assert.ok(await hitsInside(page, await centre(start), ".hm-frame-foot button"));
+  await proposed.fill("");
+  await proposed.press("Meta+Enter");
+  assert.equal(await start.isDisabled(), true);
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks())).length, 1);
+  await proposed.fill(ask);
+  await captureCardFooter(page, "proposal");
+  await proposed.press("Meta+Enter");
   await card.waitFor({ state: "hidden" });
   // The Tasks row names the title, the orbit crewmate only the key and crewmate.
   await page.getByRole("button", { name: `${ask} · ${key} · ${crewNames.ne} · Active` }).waitFor();
@@ -712,13 +728,13 @@ test("desktop: a question's chat line follows its task, Show the card finds the 
   const record = page.getByRole("region", { name: "Task details" });
   await record.getByRole("button", { name: "Show the card" }).waitFor();
   assert.equal(await record.getByText("Latest message").count(), 0);
-  // The record shows when and who, a faded peek at the answer, and the end buttons in that row.
+  // The record shows when and who, a faded peek at the answer, and a separate action footer.
   await record.getByText(/^Asked \d\d:\d\d · Answered \d\d:\d\d · /).waitFor();
   await record
     .locator(".card-pointer-peek")
     .getByText("This fixture stores notes in notes.txt.")
     .waitFor();
-  const row = record.locator(".card-pointer .actions");
+  const row = record.locator(".hm-frame-foot");
   const positions = await Promise.all(
     ["Show the card", "Close as done", "Drop task"].map(async (name) => {
       const box = await row.getByRole("button", { name }).boundingBox();
@@ -727,18 +743,15 @@ test("desktop: a question's chat line follows its task, Show the card finds the 
     }),
   );
   assert.ok(Math.max(...positions) - Math.min(...positions) <= 1, "actions share one row");
-  const stack = page.locator(".hm-stack[data-sized]");
-  const stackBox = await stack.boundingBox();
+  const stack = page.locator(".hm-stack");
+  const recordGlass = await record.locator("..").boundingBox();
   const rowBox = await row.boundingBox();
-  assert.ok(stackBox && rowBox);
-  assert.ok(stackBox.height < 520, "record shrinks below saved height");
-  assert.ok(
-    stackBox.y + stackBox.height - (rowBox.y + rowBox.height) <= 24,
-    "no gap below actions",
-  );
+  assert.ok(recordGlass && rowBox);
+  assert.ok(recordGlass.height < 520, "record fits its content by default");
+  assert.ok(recordGlass.y + recordGlass.height - (rowBox.y + rowBox.height) <= 24);
   await page.getByRole("button", { name: /^Hide$/ }).click();
   await card.waitFor();
-  assert.equal(await stack.evaluate((el) => el.clientHeight), 520, "answer card keeps saved size");
+  assert.equal(await stack.getAttribute("data-sized"), null, "legacy size is ignored");
   // Show the card from the chat line brings it forward after the card was put aside.
   await page.getByRole("button", { name: "Show the card" }).click();
   await page
@@ -839,7 +852,8 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await page.getByLabel("Message Xenon").fill("What does this app do?");
   await button("Send").click();
   const article = page.getByRole("article");
-  const viewer = article.locator(".answer-markdown");
+  const reader = article.locator(".hm-frame-body");
+  const viewer = reader.locator(".answer-markdown");
   await checkAnswer(viewer);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await app.evaluate(({ BrowserWindow }) =>
@@ -852,7 +866,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
     );
   }
   assert.ok(
-    await viewer.evaluate(
+    await reader.evaluate(
       (el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth,
     ),
   );
@@ -860,7 +874,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await article.getByText("Reply", { exact: true }).waitFor();
   await draft.fill("**Keep** this draft");
   const node = await draft.elementHandle();
-  await viewer.evaluate((el) => {
+  await reader.evaluate((el) => {
     el.scrollTop = 125;
   });
   const stack = page.locator(".hm-stack");
@@ -875,7 +889,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   assert.ok(
     await stack.evaluate((el) => el.clientWidth === innerWidth && el.clientHeight === innerHeight),
   );
-  assert.ok(await viewer.evaluate((el) => el.clientHeight > 180));
+  assert.ok(await reader.evaluate((el) => el.clientHeight > 180));
   assert.ok(await viewer.locator(".answer-table").evaluate((el) => el.clientHeight > 60));
   assert.ok(await viewer.locator("pre").evaluate((el) => el.clientHeight > 30));
   await page.locator(".hm-input").evaluate((input) => input.focus());
@@ -885,8 +899,8 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 900);
   await page.keyboard.press("Escape");
   assert.equal(await waitMotion(), 1);
-  assert.equal(await viewer.evaluate((el) => el.scrollTop), 125);
-  const end = await viewer.evaluate((el) => {
+  assert.equal(await reader.evaluate((el) => el.scrollTop), 125);
+  const end = await reader.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
     return el.scrollTop;
   });
@@ -894,7 +908,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await waitMotion();
   await button("Restore cards").click();
   await waitMotion();
-  assert.equal(await viewer.evaluate((el) => el.scrollTop), end);
+  assert.equal(await reader.evaluate((el) => el.scrollTop), end);
   await draft.focus();
   await page.keyboard.press("Escape");
   await button(/Reopen cards · 1/).waitFor();
@@ -903,7 +917,23 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   assert.equal(await draft.inputValue(), "**Keep** this draft");
   assert.ok(await node.evaluate((el) => el === document.activeElement));
   await button("Chat").click();
-  await checkAnswer(page.locator(".hm-thread .answer-markdown"));
+  const thread = page.getByRole("complementary", { name: /Thread with/ });
+  const switcher = page.getByRole("group", { name: "Card and Chat views" });
+  await checkAnswer(thread.locator(".answer-markdown"));
+  assert.equal(await reader.isVisible(), false);
+  assert.equal(await thread.isVisible(), true);
+  assert.equal(await draft.inputValue(), "**Keep** this draft");
+  assert.equal(await article.getByRole("button", { name: "Done" }).isVisible(), true);
+  const threadTop = await thread.evaluate((el) => {
+    el.scrollTop = 70;
+    return el.scrollTop;
+  });
+  assert.ok(threadTop > 0);
+  await switcher.getByRole("button", { name: "Card", exact: true }).click();
+  assert.equal(await thread.isVisible(), false);
+  assert.equal(await reader.evaluate((el) => el.scrollTop), end);
+  await switcher.getByRole("button", { name: "Chat", exact: true }).press("Space");
+  assert.equal(await thread.evaluate((el) => el.scrollTop), threadTop);
   await page.getByRole("tab", { name: "List" }).click();
   await button("Close cards").click();
   await button(/Reopen cards/).click();
@@ -1344,7 +1374,7 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   const question = page.getByRole("article").filter({ hasText: "Should the notes retain" });
   await question.waitFor();
   await reply(page).fill("Keep the dates");
-  await question.getByRole("button", { name: "Answer" }).click();
+  await reply(page).press("Enter");
   const plan = page.getByRole("article").filter({ hasText: "Prompt: Keep the dates" });
   await plan.waitFor();
   assert.doesNotMatch(await plan.innerText(), /revised/);
@@ -1499,6 +1529,50 @@ test("desktop: a new card reopens a closed stack without taking focus, and waits
   await app.close();
 });
 
+test("desktop: record Session submits only the selected decision and keeps separate drafts", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await page.setViewportSize({ width: 900, height: 450 });
+  await startFrom(page, button, "Prepare changes [decisions]", "claude", "forge");
+  await page.waitForFunction(
+    async () => (await window.aetheris.listTasks())[0]?.conversation?.offers.length === 3,
+  );
+  await showRecord(page);
+  const record = recordOf(page);
+  const current = record.getByRole("combobox", { name: "Current decision" });
+  const answer = record.getByLabel("Your answer");
+  const footer = record.locator(".hm-frame-foot");
+  await current.selectOption({ label: "Which dates?" });
+  await answer.fill("Every date");
+  await current.selectOption({ label: "Which notes?" });
+  assert.equal(await answer.inputValue(), "");
+  await answer.fill("Archive notes");
+  await current.selectOption({ label: "Allow Read?" });
+  assert.equal(await answer.count(), 0);
+  assert.equal(await footer.getByRole("button", { name: "Deny" }).count(), 1);
+  await footer.getByRole("button", { name: "Drop task" }).click();
+  await footer.getByRole("button", { name: "Confirm drop" }).waitFor();
+  const glass = await record.locator("..").boundingBox();
+  assert.ok(glass);
+  for (const action of await footer.getByRole("button").all()) {
+    const box = await action.boundingBox();
+    assert.ok(box && box.y + box.height <= glass.y + glass.height - 3, await action.innerText());
+  }
+  await captureCardFooter(page, "record-confirm-drop");
+  await current.selectOption({ label: "Which dates?" });
+  assert.equal(await footer.getByRole("button", { name: "Confirm drop" }).count(), 0);
+  assert.equal(await answer.inputValue(), "Every date");
+  await footer.getByRole("button", { name: "Send answer" }).click();
+  await current.selectOption({ label: "Which notes?" });
+  assert.equal(await answer.inputValue(), "Archive notes");
+  await footer.getByRole("button", { name: "Send answer" }).click();
+  await footer.getByRole("button", { name: "Allow once" }).click();
+  await page.waitForFunction(async () => {
+    const [task] = await window.aetheris.listTasks();
+    return task.conversation?.text.includes("Every date / Archive notes / true");
+  });
+});
+
 test("desktop: an arrival comes to the front of a record", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -1536,7 +1610,7 @@ test("desktop: an arrival waits behind a record while a field in it has focus", 
   await app.close();
 });
 
-test("desktop: the card stack resizes from its corner, remembers the size and resets", async (t) => {
+test("desktop: resizing moves the selected glass and resets on selection or restart", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   // The stack can grow only into the centre column, so give it room between the rails.
@@ -1545,10 +1619,14 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
   await page.getByRole("article").filter({ hasText: "Question 1 of 2" }).waitFor();
   const stack = page.getByRole("region", { name: "Cards" });
   const box = async () => (await stack.boundingBox()) ?? assert.fail("no stack");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() =>
+    window.aetheris.setSetting({ key: "cardSize", value: { width: 920, height: 570 } }),
+  );
   const first = await box();
   // A bare click never pins the size.
   await button("Resize cards").click();
-  assert.equal(await page.evaluate(() => window.aetheris.getSetting("cardSize")), null);
+  assert.equal(await stack.getAttribute("data-sized"), null);
   const grip = await button("Resize cards").boundingBox();
   assert.ok(grip);
   const x = grip.x + grip.width / 2;
@@ -1574,11 +1652,10 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
     Math.abs(tallCard.height - item.height) <= 1,
     `card ${tallCard.height} vs item ${item.height}`,
   );
-  // The reply row sits on the taller card's bottom edge, not under the content.
-  const replyRow = (await page.locator(".hm-card-reply").boundingBox()) ?? assert.fail("no reply");
-  const gap = tallCard.y + tallCard.height - (replyRow.y + replyRow.height);
-  assert.ok(gap <= 24, `reply row ${gap}px above the card's bottom`);
-  await page.waitForFunction(async () => (await window.aetheris.getSetting("cardSize")) !== null);
+  const footer = (await page.locator(".hm-frame-foot").boundingBox()) ?? assert.fail("no footer");
+  const gap = tallCard.y + tallCard.height - (footer.y + footer.height);
+  assert.ok(gap <= 24, `footer ${gap}px above the card's bottom`);
+  assert.equal(await stack.getAttribute("data-sized"), "");
   // Chat open: the header cluster stays inside the card's own corner.
   await button("Chat").click();
   const tools = (await page.locator(".hm-item-tools").boundingBox()) ?? assert.fail("no tools");
@@ -1592,6 +1669,39 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
     grown.width,
   );
   await button("Restore cards").click();
+  const restored = await box();
+  assert.ok(Math.abs(restored.width - grown.width) <= 1);
+  assert.ok(Math.abs(restored.height - grown.height) <= 1);
+  await button("New task").click();
+  assert.equal(await stack.getAttribute("data-sized"), null);
+  const draftGlass = page.locator(".hm-entry-draft");
+  const draftStart = await draftGlass.boundingBox();
+  assert.ok(draftStart);
+  await button("Resize cards").press("ArrowRight");
+  const draftGrown = await draftGlass.boundingBox();
+  assert.ok(draftGrown && draftGrown.width === draftStart.width + 16);
+  await button("Next card").click();
+  assert.equal(await stack.getAttribute("data-sized"), null);
+  assert.ok(Math.abs((await box()).width - first.width) <= 1);
+  await button("Previous card").click();
+  assert.equal(await stack.getAttribute("data-sized"), null);
+  assert.equal((await draftGlass.boundingBox())?.width, draftStart.width);
+  await showRecord(page);
+  const recordGlass = page.locator(".hm-entry-record");
+  const recordStart = await recordGlass.boundingBox();
+  assert.ok(recordStart);
+  await button("Resize cards").press("ArrowRight");
+  await button("Resize cards").press("ArrowDown");
+  const recordGrown = await recordGlass.boundingBox();
+  assert.ok(
+    recordGrown &&
+      recordGrown.width === recordStart.width + 16 &&
+      recordGrown.height > recordStart.height,
+  );
+  assert.deepEqual(await page.evaluate(() => window.aetheris.getSetting("cardSize")), {
+    width: 920,
+    height: 570,
+  });
   await app.close();
 
   const again = await launchWorkflow(t, project, profile);
@@ -1600,7 +1710,8 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
   const reopened = again.page.getByRole("region", { name: "Cards" });
   await reopened.waitFor();
   const kept = (await reopened.boundingBox()) ?? assert.fail("no stack");
-  assert.ok(Math.abs(kept.width - grown.width) <= 1, `restart ${grown.width} -> ${kept.width}`);
+  assert.equal(kept.width, draftStart.width);
+  assert.equal(await reopened.getAttribute("data-sized"), null);
   const corner = again.button("Resize cards");
   await corner.focus();
   await again.page.keyboard.press("ArrowRight");
@@ -1610,7 +1721,8 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
   );
   await corner.dblclick();
   await again.page.waitForFunction(
-    (w) => (document.querySelector(".hm-stack")?.getBoundingClientRect().width ?? 0) < w - 20,
+    (w) =>
+      Math.abs((document.querySelector(".hm-stack")?.getBoundingClientRect().width ?? 0) - w) <= 1,
     kept.width,
   );
 });
@@ -1710,6 +1822,14 @@ test("desktop: the window never gets narrower than the Tasks rail needs", async 
 
 const draftForm = (page: Page) => page.getByRole("form", { name: "New task" });
 const recordOf = (page: Page) => page.getByRole("region", { name: "Task details" });
+
+async function captureCardFooter(page: Page, label: string) {
+  const dir = process.env.AETHERIS_CARD_FOOTER_CAPTURES;
+  const size = page.viewportSize();
+  if (dir && size)
+    await page.screenshot({ path: join(dir, `${label}-${size.width}x${size.height}.png`) });
+}
+
 const hitsInside = (page: Page, point: { x: number; y: number }, selector: string) =>
   page.evaluate(({ x, y, selector }) => !!document.elementFromPoint(x, y)?.closest(selector), {
     ...point,
@@ -1720,6 +1840,165 @@ const centre = async (locator: Locator) => {
   assert.ok(box);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
+
+test("desktop: Home footers stay reachable and Chat fits the available frame", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const reachable = async (scope: Locator, name: string) => {
+    const footer = scope.locator(".hm-frame-foot");
+    const action = footer.getByRole("button", { name, exact: true });
+    assert.ok(await hitsInside(page, await centre(action), ".hm-frame-foot button"), name);
+    assert.equal(await footer.locator(".hm-cbtn-primary").count(), 1);
+    assert.ok(
+      await scope.evaluate((el) => el.scrollHeight === el.clientHeight),
+      `${name} frame does not scroll`,
+    );
+    return action;
+  };
+  const key = await askQuestion(page, button);
+  const article = page.getByRole("article", { name: `${key} check-in` });
+  const chat = page.locator(".hm-item-tools").getByRole("button", { name: "Chat", exact: true });
+  const reader = article.locator(".hm-frame-body");
+  const thread = article.getByRole("complementary", { name: /Thread with/ });
+  const views = article.getByRole("group", { name: "Card and Chat views" });
+  for (const [width, height] of [
+    [900, 450],
+    [1100, 760],
+    [1800, 1000],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await article.waitFor();
+    const send = await reachable(article, "Send");
+    const replyField = article.getByLabel(/^Reply to /);
+    await replyField.fill("A draft that stays put");
+    await replyField.press("Tab");
+    assert.ok(await send.evaluate((el) => el.matches(":focus-visible")));
+    await captureCardFooter(page, "answer");
+    if (width === 900 && process.env.AETHERIS_CARD_FOOTER_CAPTURES) {
+      const footer = article.locator(".hm-frame-foot");
+      await footer.evaluate((el: HTMLElement) => {
+        el.style.filter = "grayscale(1)";
+      });
+      await captureCardFooter(page, "answer-grayscale");
+      await footer.evaluate((el: HTMLElement) => {
+        el.style.removeProperty("filter");
+      });
+    }
+    await chat.click();
+    await captureCardFooter(page, "chat");
+    if (width === 900) {
+      assert.equal(await views.isVisible(), true);
+      assert.equal(await reader.isVisible(), false);
+    }
+    if (width === 1800) {
+      assert.equal(await views.isVisible(), false);
+      const cardBox = await article.boundingBox();
+      const threadBox = await thread.boundingBox();
+      assert.ok(cardBox && threadBox && threadBox.x > cardBox.x + cardBox.width);
+    }
+    await reachable(article, "Done");
+    assert.equal(await replyField.inputValue(), "A draft that stays put");
+    assert.equal(await thread.isVisible(), true);
+    await chat.click();
+    await button("New task").click();
+    const form = draftForm(page);
+    await form.getByLabel("Worker").waitFor();
+    const start = await reachable(form, "Start task");
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(await form.evaluate((el: HTMLFormElement) => el.checkValidity()), false);
+    if (width === 900)
+      assert.ok(
+        await form.locator(".hm-frame-body").evaluate((el) => el.scrollHeight > el.clientHeight),
+      );
+    await form.getByLabel("Repository").selectOption({ index: 1 });
+    await form.getByLabel("Brief").fill("Keep the notes");
+    await form.getByRole("button", { name: "Refresh connections" }).press("Tab");
+    assert.ok(await start.evaluate((el) => el.matches(":focus-visible")));
+    await captureCardFooter(page, "new-task");
+    await form.getByRole("button", { name: "Discard" }).click();
+    await article.waitFor();
+  }
+  await page.setViewportSize({ width: 900, height: 450 });
+  await reader.focus();
+  await page.keyboard.press("PageDown");
+  await page.waitForFunction(() => (document.querySelector(".hm-frame-body")?.scrollTop ?? 0) > 0);
+  await reader.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await reader.hover();
+  await page.mouse.wheel(0, 90);
+  await page.waitForFunction(() => (document.querySelector(".hm-frame-body")?.scrollTop ?? 0) > 0);
+  const gutter = () => reader.evaluate((el) => getComputedStyle(el, "::-webkit-scrollbar").width);
+  assert.equal(await gutter(), "6px");
+  await reader.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const track = await reader.boundingBox();
+  assert.ok(track);
+  await page.mouse.move(track.x + track.width - 3, track.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width - 3, track.y + 52, { steps: 5 });
+  await page.mouse.up();
+  assert.ok(
+    await reader.evaluate((el) => el.scrollTop > 0),
+    "dragging the thumb scrolls the reader",
+  );
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.notEqual(await gutter(), "6px");
+  await reachable(article, "Done");
+  await captureCardFooter(page, "answer-forced-colors");
+});
+
+test("desktop: Stack pager keeps control positions from one to two digits and List keeps its actions", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await page.setViewportSize({ width: 900, height: 450 });
+  await button("New task").waitFor();
+  await page.evaluate(async () => {
+    const repository = await window.aetheris.registerRepository();
+    if (!repository) throw new Error("fixture repository not registered");
+    await window.aetheris.discover();
+    for (let index = 1; index <= 10; index++) {
+      await window.aetheris.startTask({
+        repositoryId: repository.id,
+        base: "HEAD",
+        brief: `Inspect note ${index}`,
+        backend: "antigravity",
+        account: "fixture",
+        provider: "offline",
+        model: "demo",
+      });
+    }
+  });
+  const count = page.locator(".hm-pagination span");
+  await count.filter({ hasText: / \/ 10$/ }).waitFor();
+  const prev = button("Previous card");
+  const next = button("Next card");
+  const close = button("Close cards");
+  for (let i = 0; i < 9 && (await prev.isEnabled()); i++) await prev.press("Space");
+  await page.getByText("1 / 10", { exact: true }).waitFor();
+  assert.equal(await prev.isDisabled(), true);
+  const positions = () => Promise.all([prev, count, next, close].map(centre));
+  const initial = await positions();
+  for (let i = 0; i < 9; i++) await next.press("Space");
+  await page.getByText("10 / 10", { exact: true }).waitFor();
+  assert.deepEqual(await positions(), initial);
+  assert.equal(await next.isDisabled(), true);
+  assert.ok(await hitsInside(page, initial[3], ".hm-pager button"));
+  await captureCardFooter(page, "pager");
+  await page.getByRole("tab", { name: "List" }).click();
+  const aside = button("Put every card aside");
+  const listClose = await centre(close);
+  assert.ok((await centre(aside)).x < listClose.x);
+  assert.ok(await hitsInside(page, listClose, ".hm-pager button"));
+  await aside.press("Space");
+  const restore = button("Bring back cards put aside");
+  await restore.waitFor();
+  assert.equal(await restore.innerText(), "Put aside · 10");
+  await restore.click();
+  await count.filter({ hasText: / \/ 10$/ }).waitFor();
+});
 
 test("desktop: New task is a stack entry that Esc hides with its brief and Discard removes", async (t) => {
   const { profile, project } = gitFixture(t);

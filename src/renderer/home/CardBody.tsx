@@ -3,6 +3,7 @@ import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { errorText, overlapFiles } from "../task-labels";
 import { Avatar } from "./Avatar";
+import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
 import { CREW_NAMES, type TaskCard, type ThreadEntry } from "./model";
 import { planTabs } from "./plan-tabs";
@@ -36,6 +37,10 @@ export function CardBody({
   chat: boolean;
 }) {
   const replyId = useId();
+  const formId = `${replyId}-form`;
+  const [chatView, setChatView] = useState<"Card" | "Chat">("Chat");
+  const [chatIntroduced, setChatIntroduced] = useState(false);
+  if (chat && !chatIntroduced) setChatIntroduced(true);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -102,14 +107,20 @@ export function CardBody({
       }}
     />
   );
-  const send = (
-    <button type="submit" className="hm-cbtn" disabled={busy || !typed}>
+  const send = (primary = true) => (
+    <button
+      type="submit"
+      className={primary ? "hm-cbtn hm-cbtn-primary" : "hm-cbtn"}
+      disabled={busy || !typed}
+    >
       Send
     </button>
   );
 
   const step = card.kind === "question" ? card.offer.step : undefined;
   let body: ReactNode;
+  let leading: ReactNode;
+  let next: ReactNode;
   let head: ReactNode = card.word;
   switch (card.kind) {
     case "plan": {
@@ -150,32 +161,42 @@ export function CardBody({
           <form className="hm-card-reply" onSubmit={sendReply}>
             {field("Request changes…")}
           </form>
-          <div className="hm-card-actions">
-            <button
-              type="button"
-              className="hm-cbtn hm-cbtn-primary"
-              disabled={busy}
-              onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: true })}
-            >
-              Approve plan
-            </button>
-            <button
-              type="button"
-              className="hm-cbtn"
-              disabled={busy}
-              onClick={() => (typed ? void answerText() : replyRef.current?.focus())}
-            >
-              Request changes
-            </button>
-            <button
-              type="button"
-              className="hm-cbtn hm-cbtn-quiet"
-              disabled={busy}
-              onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: false })}
-            >
-              Decline
-            </button>
-          </div>
+        </>
+      );
+      leading = (
+        <button
+          type="button"
+          className="hm-cbtn hm-cbtn-danger"
+          disabled={busy}
+          onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: false })}
+        >
+          Decline
+        </button>
+      );
+      next = (
+        <>
+          <button
+            type="button"
+            className="hm-cbtn"
+            disabled={busy}
+            onClick={() => {
+              if (typed) void answerText();
+              else {
+                setChatView("Card");
+                requestAnimationFrame(() => replyRef.current?.focus());
+              }
+            }}
+          >
+            Request changes
+          </button>
+          <button
+            type="button"
+            className="hm-cbtn hm-cbtn-primary"
+            disabled={busy}
+            onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: true })}
+          >
+            Approve plan
+          </button>
         </>
       );
       break;
@@ -240,13 +261,20 @@ export function CardBody({
               })}
             </div>
           ) : null}
-          <form className="hm-card-reply" onSubmit={submit}>
+          <form id={formId} className="hm-card-reply" onSubmit={submit}>
             {field(options?.length ? "Something else…" : undefined)}
-            <button type="submit" className="hm-cbtn hm-cbtn-primary" disabled={busy || !chosen}>
-              Answer
-            </button>
           </form>
         </>
+      );
+      next = (
+        <button
+          type="submit"
+          form={formId}
+          className="hm-cbtn hm-cbtn-primary"
+          disabled={busy || !chosen}
+        >
+          Answer
+        </button>
       );
       break;
     }
@@ -264,51 +292,51 @@ export function CardBody({
           <p>Allow {card.offer.tool}?</p>
           <pre className="hm-card-text">{card.offer.detail}</pre>
           {card.messageable && field("Why not? (optional)", deny)}
-          <div className="hm-card-actions">
-            <button
-              type="button"
-              className="hm-cbtn hm-cbtn-primary"
-              disabled={busy}
-              onClick={() => void respond({ ...key(card.offer), kind: "permission", allow: true })}
-            >
-              Allow
-            </button>
-            <button type="button" className="hm-cbtn" disabled={busy} onClick={deny}>
-              Deny
-            </button>
-          </div>
         </>
+      );
+      leading = (
+        <button type="button" className="hm-cbtn hm-cbtn-danger" disabled={busy} onClick={deny}>
+          Deny
+        </button>
+      );
+      next = (
+        <button
+          type="button"
+          className="hm-cbtn hm-cbtn-primary"
+          disabled={busy}
+          onClick={() => void respond({ ...key(card.offer), kind: "permission", allow: true })}
+        >
+          Allow
+        </button>
       );
       break;
     }
     case "check-in": {
       const shown = card.saved ? card.task.answer : conversation?.text;
       const { id: taskId, generation } = card.task;
-      body = (
-        <>
-          {card.task.readOnly && shown && <AnswerMarkdown text={shown} />}
-          <form className="hm-card-reply" onSubmit={sendReply}>
-            {card.task.readOnly && <label htmlFor={replyId}>Reply</label>}
-            {field()}
-            {send}
-            {card.task.readOnly && (
-              <button
-                type="button"
-                className="hm-cbtn hm-cbtn-quiet"
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    () => window.aetheris.closeTask({ taskId, generation, outcome: "done" }),
-                    undefined,
-                    false,
-                  )
-                }
-              >
-                Done
-              </button>
-            )}
-          </form>
-        </>
+      body = card.task.readOnly && shown && <AnswerMarkdown text={shown} />;
+      leading = card.task.readOnly && (
+        <button
+          type="button"
+          className="hm-cbtn"
+          disabled={busy}
+          onClick={() =>
+            void run(
+              () => window.aetheris.closeTask({ taskId, generation, outcome: "done" }),
+              undefined,
+              false,
+            )
+          }
+        >
+          Done
+        </button>
+      );
+      next = (
+        <form className="hm-card-reply" onSubmit={sendReply}>
+          {card.task.readOnly && <label htmlFor={replyId}>Reply</label>}
+          {field()}
+          {send()}
+        </form>
       );
       break;
     }
@@ -356,36 +384,40 @@ export function CardBody({
               </ul>
             </section>
           )}
-          <div className="hm-card-actions">
-            {mode && PR_MODES.includes(mode) ? (
-              <button type="button" className="hm-cbtn hm-cbtn-primary" onClick={api.open}>
-                Open task ↗
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="hm-cbtn hm-cbtn-primary"
-                disabled={busy}
-                onClick={() =>
-                  review && conversation
-                    ? void run(() =>
-                        window.aetheris.openReview({ session: conversation.session, review }),
-                      )
-                    : api.open()
-                }
-              >
-                Review changes
-              </button>
-            )}
-            <button type="button" className="hm-cbtn hm-cbtn-quiet" onClick={api.dismiss}>
-              Close task
-            </button>
-          </div>
+        </>
+      );
+      leading = (
+        <button type="button" className="hm-cbtn" onClick={api.dismiss}>
+          Close task
+        </button>
+      );
+      next = (
+        <>
           {card.reply && (
             <form className="hm-card-reply" onSubmit={sendReply}>
               {field()}
-              {send}
+              {send(false)}
             </form>
+          )}
+          {mode && PR_MODES.includes(mode) ? (
+            <button type="button" className="hm-cbtn hm-cbtn-primary" onClick={api.open}>
+              Open task ↗
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="hm-cbtn hm-cbtn-primary"
+              disabled={busy}
+              onClick={() =>
+                review && conversation
+                  ? void run(() =>
+                      window.aetheris.openReview({ session: conversation.session, review }),
+                    )
+                  : api.open()
+              }
+            >
+              Review changes
+            </button>
           )}
         </>
       );
@@ -393,42 +425,83 @@ export function CardBody({
   }
 
   return (
-    <div className={chat ? "hm-pair hm-pair-open" : "hm-pair"}>
-      <article className="hm-card" aria-busy={busy} aria-label={`${card.key} ${card.word}`}>
-        <div className="hm-card-head">
-          <Avatar agent={card.task.crew} size={18} />
-          <span>
-            <button
-              type="button"
-              className="hm-key"
-              aria-label={`Open ${card.key}`}
-              onClick={api.open}
-            >
-              <b>{card.key}</b>
-            </button>{" "}
-            · {name} · <span className="hm-amber">{head}</span>
-            {api.revised && " · revised"}
-            {step && step.total > 1 && (
-              <>
-                {" · "}
-                <span className="hm-sr">Question </span>
-                {step.index} of {step.total}
-              </>
-            )}
-          </span>
-        </div>
-        <h2 className="hm-card-title">{card.title}</h2>
-        {api.sent ? (
-          <p role="status">Sent · {name} is working</p>
-        ) : (
+    <article
+      className="hm-card"
+      data-chat-view={chat ? chatView : undefined}
+      aria-busy={busy}
+      aria-label={`${card.key} ${card.word}`}
+      onFocus={(event) => {
+        if (!chat) return;
+        if (event.target.closest(".hm-thread")) setChatView("Chat");
+        else if (event.target.closest(".hm-frame-body")) setChatView("Card");
+      }}
+    >
+      <CardFrame
+        bodyId={`${replyId}-card`}
+        header={
           <>
-            {body}
-            {error && <p role="alert">{error}</p>}
+            <div className="hm-card-head">
+              <Avatar agent={card.task.crew} size={18} />
+              <span>
+                <button
+                  type="button"
+                  className="hm-key"
+                  aria-label={`Open ${card.key}`}
+                  onClick={api.open}
+                >
+                  <b>{card.key}</b>
+                </button>{" "}
+                · {name} · <span className="hm-amber">{head}</span>
+                {api.revised && " · revised"}
+                {step && step.total > 1 && (
+                  <>
+                    {" · "}
+                    <span className="hm-sr">Question </span>
+                    {step.index} of {step.total}
+                  </>
+                )}
+              </span>
+            </div>
+            <h2 className="hm-card-title">{card.title}</h2>
+            {chat && (
+              <fieldset className="hm-chat-views" aria-label="Card and Chat views">
+                {(["Card", "Chat"] as const).map((view) => (
+                  <button
+                    type="button"
+                    key={view}
+                    className="hm-cbtn"
+                    aria-controls={`${replyId}-${view.toLowerCase()}`}
+                    aria-pressed={view === chatView}
+                    onClick={() => setChatView(view)}
+                  >
+                    {view}
+                  </button>
+                ))}
+              </fieldset>
+            )}
           </>
-        )}
-      </article>
-      {chat && <CardThread card={card} thread={api.thread} revised={api.revised} />}
-    </div>
+        }
+        alternateBody={
+          chatIntroduced && (
+            <CardThread
+              id={`${replyId}-chat`}
+              card={card}
+              thread={api.thread}
+              revised={api.revised}
+            />
+          )
+        }
+        footer={
+          api.sent ? undefined : (
+            <CardFooter leading={leading} feedback={error && <p role="alert">{error}</p>}>
+              {next}
+            </CardFooter>
+          )
+        }
+      >
+        {api.sent ? <p role="status">Sent · {name} is working</p> : body}
+      </CardFrame>
+    </article>
   );
 }
 

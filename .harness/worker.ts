@@ -13,7 +13,29 @@ const forge: Scenario = async (spec, context, text) => {
     context.emit({ type: "text", text: `New reply received: ${text}` });
   } else if (text.startsWith(`/${commands.forge} `)) {
     if (text.includes("[pr]")) pull.add(spec.taskId);
-    if (text.includes("[ask]")) {
+    if (text.includes("[decisions]")) {
+      const answers = await Promise.all([
+        context.request({ kind: "question", id: "dates", revision: 1, text: "Which dates?" }),
+        context.request({ kind: "question", id: "notes", revision: 1, text: "Which notes?" }),
+        context.request({
+          kind: "permission",
+          id: "read",
+          revision: 1,
+          tool: "Read",
+          detail: "Read notes.txt",
+        }),
+      ]);
+      context.emit({
+        type: "text",
+        text: answers
+          .map((answer) =>
+            answer?.kind === "question"
+              ? answer.text
+              : String(answer?.kind === "permission" && answer.allow),
+          )
+          .join(" / "),
+      });
+    } else if (text.includes("[ask]")) {
       await context.request({
         kind: "question",
         id: "ask-0",

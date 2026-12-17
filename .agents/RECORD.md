@@ -72,7 +72,10 @@ Entries are added or amended **only with human approval**.
 - (sessions) Claude and Pi editing workers are told to ask questions and present plans through Aetheris, keeping Lavish for visual mocks.
 - (home) A new waiting or finished card reopens a closed card stack and comes to the front unless the user is typing inside the stack.
 - (home) Home's chat bar and stage stay centred whichever rails show.
-- (settings) The card stack size persists to the task store.
+- (settings) Manual Home card size is not persisted to the task store.
+- (home) A manually resized Home card returns to its default size when another card is selected.
+- (home) The main actions of an actionable Home card stay visible while its content scrolls.
+- (home) Chat shares the card’s content area when the Home stack lacks room for a side-by-side thread.
 - (home) An answered read-only question stays waiting on the user until they press Done.
 - (tasks) A read-only task's last answer persists to the task store.
 - (tasks) Close as done and Drop task end a task and keep its worktree.

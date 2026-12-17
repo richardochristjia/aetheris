@@ -1,14 +1,15 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import type { ConversationView, TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
+import { CardFooter, CardFrame } from "./home/CardFrame";
 import { CREW_NAMES, clockTime } from "./home/model";
 import { errorText } from "./task-labels";
 
-function useRequest() {
+function useRequest(activeDecision?: string) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  async function send(request: () => Promise<void>) {
+  const [error, setError] = useState<{ text: string; decision?: string }>();
+  async function send(request: () => Promise<void>, decision?: string) {
     if (busy) return;
     setBusy(true);
     setError(undefined);
@@ -16,42 +17,252 @@ function useRequest() {
       await request();
       return true;
     } catch (error) {
-      setError(errorText(error, "Check the current session and try again."));
+      setError({ text: errorText(error, "Check the current session and try again."), decision });
     } finally {
       setBusy(false);
     }
   }
-  return { busy, send, error: error && <p role="alert">{error}</p> };
+  return {
+    busy,
+    send,
+    error: error && (!error.decision || error.decision === activeDecision) && (
+      <p role="alert">{error.text}</p>
+    ),
+  };
 }
 
-export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => void }) {
+const offerKey = ({ id, revision }: Offer) => JSON.stringify([id, revision]);
+
+function decisionLabel(offer: Offer) {
+  switch (offer.kind) {
+    case "permission":
+      return `Allow ${offer.tool}?`;
+    case "plan":
+      return "Review plan";
+    case "question":
+      return offer.text.split("\n", 1)[0] || "Reply to worker";
+  }
+}
+
+export function Session({
+  task,
+  onShowCard,
+  header,
+  notices,
+}: {
+  task: TaskSummary;
+  onShowCard?: () => void;
+  header: ReactNode;
+  notices: ReactNode;
+}) {
   const conversation = task.conversation;
-  const { send, busy, error } = useRequest();
-  const [draft, setDraft] = useState("");
+  const formId = useId();
+  const [resumeDraft, setResumeDraft] = useState("");
+  const [picked, setPicked] = useState<string>();
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
   const ended = task.state === "completed" || task.state === "stopped";
-  if (!conversation && onShowCard && task.readOnly && task.answer)
-    return (
-      <section aria-label="Session">
-        <CardPointer task={task} answer={task.answer} onShowCard={onShowCard} end={!ended} />
-      </section>
-    );
-  if (!conversation)
-    return (
-      <section aria-label="Session">
-        <p className="muted">Live session text is unavailable.</p>
-        {onShowCard && <CardPointer task={task} onShowCard={onShowCard} end={false} />}
-        {task.recovery === "missing-reference" && (
-          <p>No valid session reference was saved. Inspect the worktree with git worktree list.</p>
+  const pointsAtAnswer = !!onShowCard && task.readOnly && !!conversation?.reply;
+  const canShowCard = !!onShowCard && (!conversation || !task.readOnly || pointsAtAnswer);
+  const savedAnswer = !conversation && canShowCard && task.readOnly ? task.answer : undefined;
+  const canResume = !conversation && !savedAnswer && task.recovery === "try-resume";
+  const canEnd = conversation ? !!conversation.controls || pointsAtAnswer : !ended;
+  const decisions = [...(conversation?.offers ?? [])];
+  if (conversation?.reply && !pointsAtAnswer) {
+    decisions.push({ ...conversation.reply, kind: "question", text: "" });
+  }
+  const decision = decisions.find((offer) => offerKey(offer) === picked) ?? decisions[0];
+  const decisionKey = decision ? offerKey(decision) : undefined;
+  const { send, busy, error } = useRequest(decisionKey);
+  const draft = decisionKey ? (drafts[decisionKey] ?? "") : "";
+  const interventions = conversation?.controls?.interventions ?? [];
+  const review = conversation?.review;
+  const latest = conversation?.text;
+  const showLatest =
+    latest &&
+    !pointsAtAnswer &&
+    !conversation?.offers.some((offer) => offer.kind !== "permission" && offer.text === latest);
+
+  function respond(answer: Answer) {
+    if (conversation)
+      return send(
+        () => window.aetheris.respond({ session: conversation.session, answer }),
+        decisionKey,
+      );
+  }
+
+  async function intervene(action: Intervention, session: ConversationView["session"]) {
+    setNotice("");
+    if (await send(() => window.aetheris.control({ session, action, text: message }))) {
+      setMessage("");
+      setNotice(action === "steer" ? "Direction sent." : "Follow-up queued.");
+    }
+  }
+
+  return (
+    <section className="hm-frame-form" aria-label="Session" aria-busy={busy}>
+      <CardFrame
+        header={header}
+        footer={
+          <CardFooter
+            leading={
+              (canEnd || decision?.kind === "permission") && (
+                <>
+                  {canEnd && <EndTask key={decisionKey} task={task} disabled={busy} />}
+                  {decision?.kind === "permission" && (
+                    <button
+                      type="button"
+                      className="hm-cbtn hm-cbtn-danger"
+                      disabled={busy}
+                      onClick={() =>
+                        respond({
+                          id: decision.id,
+                          revision: decision.revision,
+                          kind: "permission",
+                          allow: false,
+                        })
+                      }
+                    >
+                      Deny
+                    </button>
+                  )}
+                </>
+              )
+            }
+            feedback={error || (notice && <p role="status">{notice}</p>)}
+          >
+            {canShowCard && (
+              <button
+                type="button"
+                className={!decision && !canResume ? "hm-cbtn hm-cbtn-primary" : "hm-cbtn"}
+                onClick={onShowCard}
+              >
+                Show the card
+              </button>
+            )}
+            {conversation && review && (
+              <button
+                type="button"
+                className={decision || canShowCard ? "hm-cbtn" : "hm-cbtn hm-cbtn-primary"}
+                disabled={busy}
+                onClick={() =>
+                  send(() => window.aetheris.openReview({ session: conversation.session, review }))
+                }
+              >
+                Open Lavish review ↗
+              </button>
+            )}
+            {conversation &&
+              interventions.map((action, index) => (
+                <button
+                  key={action}
+                  type="button"
+                  className={
+                    !decision && !canShowCard && !review && index === interventions.length - 1
+                      ? "hm-cbtn hm-cbtn-primary"
+                      : "hm-cbtn"
+                  }
+                  disabled={busy}
+                  onClick={() => intervene(action, conversation.session)}
+                >
+                  {action === "steer" ? "Steer now" : "Queue follow-up"}
+                </button>
+              ))}
+            {decision &&
+              (decision.kind === "permission" ? (
+                <button
+                  type="button"
+                  className="hm-cbtn hm-cbtn-primary"
+                  disabled={busy}
+                  onClick={() =>
+                    respond({
+                      id: decision.id,
+                      revision: decision.revision,
+                      kind: "permission",
+                      allow: true,
+                    })
+                  }
+                >
+                  Allow once
+                </button>
+              ) : decision.kind === "plan" ? (
+                <>
+                  <button
+                    type="button"
+                    className="hm-cbtn"
+                    disabled={busy}
+                    onClick={() =>
+                      respond({
+                        id: decision.id,
+                        revision: decision.revision,
+                        kind: "plan",
+                        approve: false,
+                      })
+                    }
+                  >
+                    Request changes
+                  </button>
+                  <button
+                    type="button"
+                    className="hm-cbtn hm-cbtn-primary"
+                    disabled={busy}
+                    onClick={() =>
+                      respond({
+                        id: decision.id,
+                        revision: decision.revision,
+                        kind: "plan",
+                        approve: true,
+                      })
+                    }
+                  >
+                    Approve plan
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="submit"
+                  form={formId}
+                  className="hm-cbtn hm-cbtn-primary"
+                  disabled={busy || !draft.trim()}
+                >
+                  {decision.text ? "Send answer" : "Send reply"}
+                </button>
+              ))}
+            {canResume && (
+              <button
+                type="submit"
+                form={formId}
+                className="hm-cbtn hm-cbtn-primary"
+                disabled={busy || !resumeDraft.trim()}
+              >
+                Continue
+              </button>
+            )}
+          </CardFooter>
+        }
+      >
+        {notices}
+        {!conversation && !savedAnswer && (
+          <>
+            <p className="muted">Live session text is unavailable.</p>
+            {task.recovery === "missing-reference" && (
+              <p>
+                No valid session reference was saved. Inspect the worktree with git worktree list.
+              </p>
+            )}
+          </>
         )}
-        {task.recovery === "try-resume" && (
+        {canResume && (
           <form
+            id={formId}
             onSubmit={(event) => {
               event.preventDefault();
               void send(() =>
                 window.aetheris.resume({
                   taskId: task.id,
                   generation: task.generation,
-                  text: draft.trim(),
+                  text: resumeDraft.trim(),
                 }),
               );
             }}
@@ -63,123 +274,105 @@ export function Session({ task, onShowCard }: { task: TaskSummary; onShowCard?: 
                 rows={3}
                 maxLength={8000}
                 disabled={busy}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+                value={resumeDraft}
+                onChange={(event) => setResumeDraft(event.target.value)}
               />
             </label>
             <p className="muted">
               Reconnects to the original worker and worktree. Earlier prompts and approvals will not
               be resent.
             </p>
-            <div className="actions">
-              <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim()}>
-                Continue
-              </button>
-            </div>
           </form>
         )}
-        {!ended && (
-          <div className="actions">
-            <EndTask task={task} />
-          </div>
+        {decisions.length > 1 && (
+          <label>
+            Current decision
+            <select
+              disabled={busy}
+              value={decisionKey}
+              onChange={(event) => setPicked(event.target.value)}
+            >
+              {decisions.map((offer) => (
+                <option key={offerKey(offer)} value={offerKey(offer)}>
+                  {decisionLabel(offer)}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
-        {error}
-      </section>
-    );
-  const { offers, review, session, text, reply, controls } = conversation;
-  // A live session puts Close as done and Drop task on the first decision row, beside the decision it would cut short.
-  const stopAt = controls ? offers.findIndex((offer) => offer.kind !== "question") : -1;
-  // A question task's answer card waits: the record shows a preview and the end buttons beside Show the card.
-  const pointsAtAnswer = !!onShowCard && task.readOnly && !!reply;
-  const endOnControls = stopAt < 0 && !pointsAtAnswer;
-  return (
-    <section aria-label="Session">
-      {review && (
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy}
-          onClick={() => send(() => window.aetheris.openReview({ session, review }))}
-        >
-          Open Lavish review ↗
-        </button>
-      )}
-      {error}
-      {offers.map((offer, index) => (
-        <Decision
-          key={JSON.stringify([offer.id, offer.revision])}
-          session={session}
-          offer={offer}
-          stop={index === stopAt ? <EndTask task={task} /> : undefined}
-        />
-      ))}
-      {onShowCard && !task.readOnly && (
-        <CardPointer task={task} onShowCard={onShowCard} end={false} />
-      )}
-      {pointsAtAnswer && onShowCard ? (
-        <CardPointer task={task} answer={text.trim()} onShowCard={onShowCard} end={stopAt < 0} />
-      ) : text && !offers.some((offer) => offer.kind !== "permission" && offer.text === text) ? (
-        <>
-          <h3>Latest message</h3>
-          <div className="message">{task.readOnly ? <AnswerMarkdown text={text} /> : text}</div>
-        </>
-      ) : (
-        !text &&
-        !offers.length &&
-        !review && <p className="muted">No message available for this turn.</p>
-      )}
-      {reply && !pointsAtAnswer && (
-        <Decision
-          key={reply.id}
-          session={session}
-          offer={{ ...reply, kind: "question", text: "" }}
-        />
-      )}
-      {controls && (endOnControls || controls.interventions.length > 0) && (
-        <Controls
-          task={task}
-          session={session}
-          interventions={controls.interventions}
-          stop={endOnControls}
-        />
-      )}
+        {decision && (
+          <DecisionBody
+            key={decisionKey}
+            offer={decision}
+            formId={formId}
+            busy={busy}
+            text={draft}
+            onChange={(text) =>
+              setDrafts((current) => ({ ...current, [offerKey(decision)]: text }))
+            }
+            onSubmit={() =>
+              respond({
+                id: decision.id,
+                revision: decision.revision,
+                kind: "question",
+                text: draft,
+              })
+            }
+          />
+        )}
+        {canShowCard && (
+          <CardPreview task={task} answer={pointsAtAnswer ? latest?.trim() : savedAnswer} />
+        )}
+        {showLatest && (
+          <>
+            <h3>Latest message</h3>
+            <div className="message">
+              {task.readOnly ? <AnswerMarkdown text={latest} /> : latest}
+            </div>
+          </>
+        )}
+        {conversation && !latest && !decisions.length && !review && (
+          <p className="muted">No message available for this turn.</p>
+        )}
+        {interventions.length > 0 && (
+          <fieldset className="controls" disabled={busy}>
+            <label>
+              Message the worker
+              <input
+                placeholder="Message the worker"
+                maxLength={8000}
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+              />
+            </label>
+          </fieldset>
+        )}
+      </CardFrame>
     </section>
   );
 }
 
-type Key = ConversationView["session"];
-
-function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?: ReactNode }) {
-  const { busy, send, error } = useRequest();
-  const [text, setText] = useState("");
-  const { id, revision } = offer;
-  const respond = (answer: Answer) => send(() => window.aetheris.respond({ session, answer }));
+function DecisionBody({
+  offer,
+  formId,
+  busy,
+  text,
+  onChange,
+  onSubmit,
+}: {
+  offer: Offer;
+  formId: string;
+  busy: boolean;
+  text: string;
+  onChange: (text: string) => void;
+  onSubmit: () => void;
+}) {
   return (
     <fieldset className="decision" disabled={busy}>
       {offer.kind === "permission" ? (
         <>
           <h3>Allow {offer.tool}?</h3>
           <pre className="message">{offer.detail}</pre>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn-well"
-              disabled={busy}
-              onClick={() => respond({ id, revision, kind: "permission", allow: false })}
-            >
-              Deny
-            </button>
-            <button
-              type="button"
-              className="btn btn-well"
-              disabled={busy}
-              onClick={() => respond({ id, revision, kind: "permission", allow: true })}
-            >
-              Allow once
-            </button>
-            {stop && <span className="actions-gap" />}
-            {stop}
-          </div>
         </>
       ) : offer.kind === "plan" ? (
         <>
@@ -187,32 +380,13 @@ function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?:
           <div className="message">
             <AnswerMarkdown text={offer.text} />
           </div>
-          <div className="actions actions-start">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() => respond({ id, revision, kind: "plan", approve: true })}
-            >
-              Approve plan
-            </button>
-            <button
-              type="button"
-              className="btn btn-well"
-              disabled={busy}
-              onClick={() => respond({ id, revision, kind: "plan", approve: false })}
-            >
-              Request changes
-            </button>
-            {stop && <span className="actions-gap" />}
-            {stop}
-          </div>
         </>
       ) : (
         <form
+          id={formId}
           onSubmit={(event) => {
             event.preventDefault();
-            void respond({ id, revision, kind: "question", text });
+            if (text.trim()) onSubmit();
           }}
         >
           {offer.text && <div className="message">{offer.text}</div>}
@@ -231,15 +405,10 @@ function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?:
           )}
           {offer.multiSelect && <p className="muted">Separate multiple answers with commas.</p>}
           {offer.options?.length ? (
-            <div className="actions">
-              {offer.options.map(({ label: choice }) => (
-                <button
-                  type="button"
-                  className="btn btn-well"
-                  key={choice}
-                  disabled={busy}
-                  onClick={() => setText(choice)}
-                >
+            <div className="hm-foot-group">
+              {offer.options.map(({ label: choice }, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
+                <button type="button" className="hm-cbtn" key={i} onClick={() => onChange(choice)}>
                   {choice}
                 </button>
               ))}
@@ -251,24 +420,16 @@ function Decision({ offer, session, stop }: { offer: Offer; session: Key; stop?:
               required
               rows={3}
               maxLength={8000}
-              disabled={busy}
               value={text}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => onChange(event.target.value)}
             />
           </label>
-          <div className="actions">
-            <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
-              {offer.text ? "Send answer" : "Send reply"}
-            </button>
-          </div>
         </form>
       )}
-      {error}
     </fieldset>
   );
 }
 
-/** "10:44", or "Dec 16, 10:44" when it was not today. */
 function when(at: number) {
   const date = new Date(at);
   const time = clockTime(at);
@@ -277,22 +438,7 @@ function when(at: number) {
     : `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }
 
-/**
- * Points the record at the task's waiting card. A question task also shows when it was asked and
- * answered, who answered, and the start of the answer, faded; the full answer stays on the card.
- */
-function CardPointer({
-  task,
-  answer,
-  onShowCard,
-  end,
-}: {
-  task: TaskSummary;
-  answer?: string;
-  onShowCard: () => void;
-  /** Close as done and Drop task share the row, unless they sit on a decision row. */
-  end: boolean;
-}) {
+function CardPreview({ task, answer }: { task: TaskSummary; answer?: string }) {
   const facts = [
     task.createdAt !== undefined && `Asked ${when(task.createdAt)}`,
     task.answeredAt !== undefined && `Answered ${when(task.answeredAt)}`,
@@ -310,17 +456,6 @@ function CardPointer({
       ) : (
         <p>A card is waiting for you.</p>
       )}
-      <div className="actions">
-        <button type="button" className="btn btn-well" onClick={onShowCard}>
-          Show the card
-        </button>
-        {end && (
-          <>
-            <span className="actions-gap" />
-            <EndTask task={task} />
-          </>
-        )}
-      </div>
     </div>
   );
 }
@@ -330,29 +465,30 @@ const ENDINGS = {
   drop: { label: "Drop task", ask: "Drop this task?", confirm: "Confirm drop" },
 } as const;
 
-/** Close as done and Drop task, or the confirm step in the same place. Both keep the worktree. */
-function EndTask({ task }: { task: TaskSummary }) {
+function EndTask({ task, disabled }: { task: TaskSummary; disabled: boolean }) {
   const { busy, send, error } = useRequest();
   const [asked, setAsked] = useState<keyof typeof ENDINGS>();
+  const close = useRef<HTMLButtonElement>(null);
+  const drop = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   if (!asked)
     return (
       <>
-        <button
-          type="button"
-          disabled={busy}
-          className="btn btn-well"
-          onClick={() => setAsked("done")}
-        >
-          {ENDINGS.done.label}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          className="btn btn-danger"
-          onClick={() => setAsked("drop")}
-        >
-          {ENDINGS.drop.label}
-        </button>
+        {(["done", "drop"] as const).map((outcome) => (
+          <button
+            key={outcome}
+            ref={outcome === "done" ? close : drop}
+            type="button"
+            disabled={busy || disabled}
+            className={outcome === "done" ? "hm-cbtn" : "hm-cbtn hm-cbtn-danger"}
+            onClick={() => {
+              setAsked(outcome);
+              requestAnimationFrame(() => cancel.current?.focus());
+            }}
+          >
+            {ENDINGS[outcome].label}
+          </button>
+        ))}
       </>
     );
   const { ask, confirm } = ENDINGS[asked];
@@ -360,17 +496,23 @@ function EndTask({ task }: { task: TaskSummary }) {
     <>
       <span className="stop-ask">{ask} Its worktree and changes will be kept.</span>
       <button
+        ref={cancel}
         type="button"
-        className="btn btn-well"
-        disabled={busy}
-        onClick={() => setAsked(undefined)}
+        className="hm-cbtn"
+        disabled={busy || disabled}
+        onClick={() => {
+          const previous = asked === "done" ? close : drop;
+          setAsked(undefined);
+          requestAnimationFrame(() => previous.current?.focus());
+        }}
       >
         Keep it
       </button>
       <button
         type="button"
-        disabled={busy}
-        className={asked === "drop" ? "btn btn-danger" : "btn btn-primary"}
+        disabled={busy || disabled}
+        aria-busy={busy}
+        className={asked === "drop" ? "hm-cbtn hm-cbtn-danger" : "hm-cbtn"}
         onClick={() =>
           send(() =>
             window.aetheris.closeTask({
@@ -385,63 +527,5 @@ function EndTask({ task }: { task: TaskSummary }) {
       </button>
       {error}
     </>
-  );
-}
-
-function Controls({
-  task,
-  session,
-  interventions,
-  stop,
-}: {
-  task: TaskSummary;
-  session: Key;
-  interventions: readonly Intervention[];
-  /** False when the end buttons already sit on a decision row. */
-  stop: boolean;
-}) {
-  const { busy, send, error } = useRequest();
-  const [text, setText] = useState("");
-  const [notice, setNotice] = useState("");
-  async function intervene(action: Intervention) {
-    setNotice("");
-    if (await send(() => window.aetheris.control({ session, action, text }))) {
-      setText("");
-      setNotice(action === "steer" ? "Direction sent." : "Follow-up queued.");
-    }
-  }
-  return (
-    <fieldset className="controls" disabled={busy}>
-      {stop && (
-        <div className="actions">
-          <EndTask task={task} />
-        </div>
-      )}
-      {interventions.length > 0 && (
-        <div className="session-message">
-          <input
-            aria-label="Message the worker"
-            placeholder="Message the worker"
-            maxLength={8000}
-            disabled={busy}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          {interventions.map((action) => (
-            <button
-              type="button"
-              className={action === "steer" ? "btn btn-well" : "btn btn-ghost"}
-              key={action}
-              disabled={busy || !text.trim()}
-              onClick={() => intervene(action)}
-            >
-              {action === "steer" ? "Steer now" : "Queue follow-up"}
-            </button>
-          ))}
-        </div>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {error}
-    </fieldset>
   );
 }
