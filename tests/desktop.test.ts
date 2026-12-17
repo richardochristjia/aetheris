@@ -1404,6 +1404,9 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
   const stack = page.getByRole("region", { name: "Cards" });
   const box = async () => (await stack.boundingBox()) ?? assert.fail("no stack");
   const first = await box();
+  // A bare click never pins the size.
+  await button("Resize cards").click();
+  assert.equal(await page.evaluate(() => window.aetheris.getSetting("cardSize")), null);
   const grip = await button("Resize cards").boundingBox();
   assert.ok(grip);
   const x = grip.x + grip.width / 2;
@@ -1420,6 +1423,14 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
   assert.ok(
     Math.abs(grown.height - first.height - 80) <= 4,
     `height ${first.height} -> ${grown.height}`,
+  );
+  // The visible card follows the stack, not just its invisible wrapper.
+  const tallCard = (await page.getByRole("article").boundingBox()) ?? assert.fail("no card");
+  const item = (await page.locator(".hm-stack-card").boundingBox()) ?? assert.fail("no item");
+  assert.ok(tallCard.height > first.height, `card ${tallCard.height} vs stack ${first.height}`);
+  assert.ok(
+    Math.abs(tallCard.height - item.height) <= 1,
+    `card ${tallCard.height} vs item ${item.height}`,
   );
   await page.waitForFunction(async () => (await window.aetheris.getSetting("cardSize")) !== null);
   // Chat open: the header cluster stays inside the card's own corner.
