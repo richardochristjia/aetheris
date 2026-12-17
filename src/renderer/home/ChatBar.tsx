@@ -83,10 +83,6 @@ export function ChatBar({
   const nextId = useRef((turns.at(-1)?.id ?? 0) + 1);
   // Identity, not turn ID: a stopped recovery may be retried on the same turn.
   const live = useRef<ChatOperation>(undefined);
-  const registered = useRef(repositories);
-  useLayoutEffect(() => {
-    registered.current = repositories;
-  }, [repositories]);
   useLayoutEffect(
     () => () => {
       live.current = undefined;
@@ -160,8 +156,9 @@ export function ChatBar({
     try {
       const connections = await window.aetheris.discover();
       if (live.current !== operation) return;
-      if (!registered.current.some((r) => r.id === route.repositoryId))
-        throw new Error(removedRepository);
+      const registered = await window.aetheris.listRepositories();
+      if (live.current !== operation) return;
+      if (!registered.some((r) => r.id === route.repositoryId)) throw new Error(removedRepository);
       const input = questionTask(connections, selection, route);
       // Once IPC starts, Stop can no longer cancel this submission.
       operation.starting = true;
@@ -226,7 +223,6 @@ export function ChatBar({
 
   async function readCode(turn: Turn, target: Repository | undefined) {
     if (pending || live.current || !turn.recovery || !target) return;
-    if (!registered.current.some((r) => r.id === target.id)) return;
     const operation = begin(turn.id);
     try {
       await launchReader(operation, turn.selection, { repositoryId: target.id, brief: turn.ask });
@@ -290,6 +286,9 @@ export function ChatBar({
                                     })
                                   }
                                 >
+                                  <button type="button" className="hm-chip-label">
+                                    <span>{target?.name ?? "Choose a repository"}</span>
+                                  </button>
                                   <option value="">Choose a repository</option>
                                   {repositories.map((r) => (
                                     <option key={r.id} value={r.id}>

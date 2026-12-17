@@ -843,6 +843,7 @@ test("desktop: scoped ERF recovery stays pinned and repeated clicks submit one r
   }, projects[1]);
   const other = await page.evaluate(() => window.aetheris.registerRepository());
   assert.ok(original && other);
+  await page.reload();
   const project = page.getByRole("combobox", { name: "Project", exact: true });
   await project.selectOption(original.id);
   await sendErfQuestion(page);
@@ -901,6 +902,8 @@ test("desktop: Any ERF recovery requires keyboard target selection before a sepa
     );
     const history = await page.locator(".hm-turns").boundingBox();
     assert.ok(history);
+    const targetLabel = target.locator(".hm-chip-label span");
+    assert.ok(await targetLabel.evaluate((el) => el.scrollHeight === el.clientHeight));
     for (const control of [target, read]) {
       const box = await control.boundingBox();
       assert.ok(box && box.x >= history.x && box.y >= history.y);
@@ -961,10 +964,13 @@ test("desktop: Read code stops stale discovery, separates launch errors and cons
       if (state.discoveries === 2) return [];
       return [{ options }];
     });
+    const starting = new Promise<void>((resolve) =>
+      Object.assign(globalThis, { releaseStart: resolve }),
+    );
     ipcMain.handle("tasks:start", async () => {
       state.starts++;
       if (state.starts === 1) throw new Error("Reconnect the worker.");
-      await new Promise<void>((resolve) => Object.assign(globalThis, { releaseStart: resolve }));
+      await starting;
       return { id: "failed-fixture-task", state: "failed", issue: "Reader session ended." };
     });
   });

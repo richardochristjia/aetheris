@@ -442,6 +442,10 @@ test("Home validates the read route separately from enclosed JSON display fields
     { proposal: readProposal },
   ])
     assert.deepEqual(await ask(output, { request }), acceptedRead);
+  await assert.rejects(
+    ask(fence({ ...readReply, answer: "x".repeat(4096) }), { request }),
+    /reply was too long/,
+  );
 });
 
 test("Home refuses malformed read routes, prose and unresolved repository scopes", async () => {
