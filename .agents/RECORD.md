@@ -92,3 +92,4 @@ Entries are added or amended **only with human approval**.
 - (tasks) Aetheris retains each task’s latest successful image attachment set independently of the original files.
 - (settings) Action permission preferences persist locally per registered repository.
 - (tasks) Editing workers ask before eligible tool actions unless the user enables automatic approval for their repository.
+- (home) The Read code recovery action sends the submitted question to a read-only crewmate in an explicitly chosen repository without another First Mate request.
