@@ -6,9 +6,9 @@ import { attention, overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { planTabs } from "../src/renderer/home/plan-tabs";
 import {
+  clampCardSize,
   modelKey,
   movePanel,
-  parseCardSize,
   parseFocus,
   parseLabels,
   parsePanels,
@@ -1137,13 +1137,14 @@ test("pickArrival reopens on a fresh id and fronts the first fresh card unless t
   });
 });
 
-test("parseCardSize keeps a valid size inside the window and rejects the rest", () => {
+test("clampCardSize fits the stage even when the stage is smaller than the usable minimum", () => {
   const bounds = { width: 900, height: 700 };
-  for (const bad of [undefined, null, "x", { width: "a", height: 1 }, { width: 500 }])
-    assert.equal(parseCardSize(bad, bounds), null);
-  assert.deepEqual(parseCardSize({ width: 100, height: 100 }, bounds), { width: 420, height: 240 });
-  assert.deepEqual(parseCardSize({ width: 5000, height: 5000 }, bounds), bounds);
-  assert.deepEqual(parseCardSize({ width: 640, height: 480 }, bounds), { width: 640, height: 480 });
+  assert.deepEqual(clampCardSize({ width: 100, height: 100 }, bounds), { width: 420, height: 260 });
+  assert.deepEqual(clampCardSize({ width: 5000, height: 5000 }, bounds), bounds);
+  const normal = { width: 640, height: 480 };
+  assert.deepEqual(clampCardSize(normal, bounds), normal);
+  const short = { width: 390, height: 214 };
+  assert.deepEqual(clampCardSize(normal, short), short);
 });
 
 // ---- Answers and records ---------------------------------------------------------------------

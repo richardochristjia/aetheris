@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { TaskSummary, WorkflowView } from "../shared/contracts";
 import { FirstMate } from "./FirstMate";
 import { Avatar } from "./home/Avatar";
+import { CardFrame } from "./home/CardFrame";
 import { Session } from "./Session";
 import { attention, overlapFiles, stateLabel } from "./task-labels";
 
@@ -24,9 +25,29 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
   const [view, setView] = useState<(typeof views)[number]>(
     attention(task) || task.mode === "ordinary" ? "Session" : "Workflow",
   );
-  return (
-    <section className="record fx" aria-label="Task details">
-      <header className="record-head">
+  const record = useRef<HTMLElement>(null);
+  const positions = useRef<Partial<Record<(typeof views)[number], number>>>({});
+  const focusView = useRef(false);
+  function select(next: (typeof views)[number]) {
+    if (next === view) return;
+    positions.current[view] = record.current?.querySelector(".hm-frame-body")?.scrollTop;
+    focusView.current = true;
+    setView(next);
+  }
+  useLayoutEffect(() => {
+    const body = record.current?.querySelector(".hm-frame-body");
+    if (body) body.scrollTop = positions.current[view] ?? 0;
+    if (focusView.current) {
+      focusView.current = false;
+      record.current
+        ?.querySelector<HTMLElement>('.switcher [aria-pressed="true"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, [view]);
+
+  const header = (
+    <>
+      <div className="record-head">
         <span className="metadata record-meta">
           <span className={attention(task) ? "pill pill-attn" : "pill"}>
             {stateLabel[task.state]}
@@ -39,45 +60,61 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
           <Avatar agent={task.crew} size={28} />
           <h2>{task.brief.split("\n", 1)[0]}</h2>
         </div>
-      </header>
+      </div>
       <fieldset aria-label="Task views" className="switcher">
         {views.map((name) => (
           <button
             type="button"
             key={name}
             aria-pressed={name === view}
-            onClick={() => setView(name)}
+            onClick={() => select(name)}
           >
             {name}
           </button>
         ))}
         {view !== "Session" && attention(task) && (
-          <button type="button" className="attention" onClick={() => setView("Session")}>
+          <button type="button" className="attention" onClick={() => select("Session")}>
             {attention(task)}
           </button>
         )}
       </fieldset>
-      <div className="detail-body">
-        {task.workflow?.saved && (
-          <p className="muted">
-            Saved progress from the previous session. Checkpoints and delivery have not been
-            rechecked.
-          </p>
-        )}
-        {task.overlaps && (
-          <p className="muted">
-            Also changed in {task.overlaps.map((o) => `${o.key}: ${overlapFiles(o)}`).join("; ")}
-          </p>
-        )}
-        {task.issue && <p role="alert">{task.issue}</p>}
-        {task.workflow?.issue && <p role="status">{task.workflow.issue}</p>}
-        {view === "Workflow" && <Workflow task={task} />}
-        {view === "Graph" && <Graph task={task} />}
-        {view === "First Mate" && <FirstMate key={task.generation} task={task} />}
-        {view === "Session" && (
-          <Session key={task.generation} task={task} onShowCard={onShowCard} />
-        )}
-      </div>
+    </>
+  );
+  const notices = (
+    <>
+      {task.workflow?.saved && (
+        <p className="muted">
+          Saved progress from the previous session. Checkpoints and delivery have not been
+          rechecked.
+        </p>
+      )}
+      {task.overlaps && (
+        <p className="muted">
+          Also changed in {task.overlaps.map((o) => `${o.key}: ${overlapFiles(o)}`).join("; ")}
+        </p>
+      )}
+      {task.issue && <p role="alert">{task.issue}</p>}
+      {task.workflow?.issue && <p role="status">{task.workflow.issue}</p>}
+    </>
+  );
+  return (
+    <section ref={record} className="record fx hm-frame-form" aria-label="Task details">
+      {view === "First Mate" ? (
+        <FirstMate key={task.generation} task={task} header={header} notices={notices} />
+      ) : view === "Session" ? (
+        <Session
+          key={task.generation}
+          task={task}
+          onShowCard={onShowCard}
+          header={header}
+          notices={notices}
+        />
+      ) : (
+        <CardFrame header={header}>
+          {notices}
+          {view === "Workflow" ? <Workflow task={task} /> : <Graph task={task} />}
+        </CardFrame>
+      )}
     </section>
   );
 }

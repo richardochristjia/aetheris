@@ -43,25 +43,27 @@ export function useStackMotion(display: StackDisplay) {
     if (!el) return;
     start.current = el.getBoundingClientRect();
     const readers = el.querySelectorAll<HTMLElement>(
-      ".hm-card > .answer-markdown, .hm-thread, .message, .hm-stack-entry, .answer-table, .answer-markdown pre",
+      ".hm-frame-body, .hm-thread, .answer-table, .answer-markdown pre",
     );
-    restore.current = Array.from(readers, (reader) => {
-      // The larger viewport can clamp both axes. Reuse the original bookmark unless the reader moved.
-      const saved = compact.current.get(reader);
-      if (
-        display === "expanded" &&
-        saved?.top === reader.scrollTop &&
-        saved.left === reader.scrollLeft
-      ) {
-        return saved.restore;
-      }
-      const restore = bookmark(reader);
-      if (display === "expanded") return restore;
-      return () => {
-        restore();
-        compact.current.set(reader, { top: reader.scrollTop, left: reader.scrollLeft, restore });
-      };
-    });
+    restore.current = Array.from(readers)
+      .filter((reader) => reader.getClientRects().length > 0)
+      .map((reader) => {
+        // The larger viewport can clamp both axes. Reuse the original bookmark unless the reader moved.
+        const saved = compact.current.get(reader);
+        if (
+          display === "expanded" &&
+          saved?.top === reader.scrollTop &&
+          saved.left === reader.scrollLeft
+        ) {
+          return saved.restore;
+        }
+        const restore = bookmark(reader);
+        if (display === "expanded") return restore;
+        return () => {
+          restore();
+          compact.current.set(reader, { top: reader.scrollTop, left: reader.scrollLeft, restore });
+        };
+      });
   }
 
   useLayoutEffect(() => {
