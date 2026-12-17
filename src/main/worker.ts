@@ -4,6 +4,7 @@ import type {
   HomeAsk,
   HomeBriefing,
   BriefingModel,
+  CloseRequest,
   ControlRequest,
   ResumeRequest,
   RenamePrefixRequest,
@@ -26,6 +27,7 @@ export type Command =
   | { type: "home-ask"; input: HomeAsk }
   | { type: "list" }
   | { type: "resume"; input: ResumeRequest }
+  | { type: "close"; input: CloseRequest }
   | { type: "control"; input: ControlRequest }
   | { type: "respond"; input: Response }
   | { type: "review"; input: ReviewRequest }
@@ -45,6 +47,7 @@ export type Results = {
   "home-ask": HomeBriefing;
   list: TaskSummary[];
   resume: undefined;
+  close: undefined;
   control: undefined;
   respond: undefined;
   review: string;
@@ -89,6 +92,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.setSetting(command.input);
       case "resume":
         return runner.resume(command.input).then(() => undefined);
+      case "close":
+        return runner.close(command.input);
       case "control":
         return runner.control(command.input).then(() => undefined);
       case "respond":
