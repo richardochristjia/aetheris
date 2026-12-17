@@ -1432,6 +1432,10 @@ test("desktop: the card stack resizes from its corner, remembers the size and re
     Math.abs(tallCard.height - item.height) <= 1,
     `card ${tallCard.height} vs item ${item.height}`,
   );
+  // The reply row sits on the taller card's bottom edge, not under the content.
+  const replyRow = (await page.locator(".hm-card-reply").boundingBox()) ?? assert.fail("no reply");
+  const gap = tallCard.y + tallCard.height - (replyRow.y + replyRow.height);
+  assert.ok(gap <= 24, `reply row ${gap}px above the card's bottom`);
   await page.waitForFunction(async () => (await window.aetheris.getSetting("cardSize")) !== null);
   // Chat open: the header cluster stays inside the card's own corner.
   await button("Chat").click();
