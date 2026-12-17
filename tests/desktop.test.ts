@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { gitFixture, git, threeRepositories } from "../.harness/fixture";
+import { erfQuestion } from "../.harness/providers";
 import { crewNames } from "../src/shared/contracts";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
@@ -768,7 +769,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await app.close();
 });
 
-test("desktop: Xenon starts one read-only question after prior work, with the assigned crew and answer", async (t) => {
+test("desktop: Xenon starts one read-only ERF question from a fenced route with unused display fields", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await page.locator(".hm-input:enabled").waitFor();
@@ -787,7 +788,7 @@ test("desktop: Xenon starts one read-only question after prior work, with the as
     });
   }, repository.id);
   const input = page.getByLabel("Message Xenon");
-  await input.fill("What does this app do?");
+  await input.fill(erfQuestion);
   await button("Send").click();
   const key = `${repository.prefix}-2`;
   await page.locator(".hm-reply", { hasText: `Neon answered (${key})` }).waitFor();
@@ -804,9 +805,188 @@ test("desktop: Xenon starts one read-only question after prior work, with the as
       [`${repository.prefix}-1`, "he", false, "ordinary"],
     ],
   );
+  assert.equal(tasks[0].brief, erfQuestion);
+  assert.doesNotMatch(await page.locator(".hm-turns").innerText(), /Checking|AET-7/);
   assert.deepEqual(tasks[0].conversation?.offers, []);
   assert.equal(git(project, "worktree", "list").split("\n").length, 3);
   await app.close();
+});
+
+async function sendErfQuestion(page: Page) {
+  const input = page.getByLabel("Message Xenon");
+  await input.fill(`  ${erfQuestion}  `);
+  await input.press("Enter");
+  await page.getByRole("alert").filter({ hasText: "could not match the reply" }).waitFor();
+  assert.doesNotMatch(await page.locator(".hm-turns").innerText(), /Checking|AET-7/);
+  assert.deepEqual(await page.evaluate(() => window.aetheris.listTasks()), []);
+}
+
+async function checkErfReader(page: Page, trace: string, repository: string) {
+  await page.locator(".hm-reply", { hasText: /answered \(/ }).waitFor();
+  const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  assert.deepEqual(
+    tasks.map((t) => [t.repository, t.brief, t.readOnly, t.mode, t.backend]),
+    [[repository, erfQuestion, true, "ordinary", "pi"]],
+  );
+  await page.locator(".hm-reply").getByRole("button", { name: "Show the card" }).click();
+  await page.getByRole("article", { name: `${tasks[0].key} check-in` }).waitFor();
+  assert.equal(await readFile(trace, "utf8"), "first-mate\n");
+}
+
+test("desktop: scoped ERF recovery stays pinned and repeated clicks submit one reader", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const trace = join(profile, "home-trace");
+  const { app, page, button } = await launchWorkflow(t, projects[0], profile, {
+    AETHERIS_FIXTURE_ERF_ROUTE: "unresolved",
+    AETHERIS_FIXTURE_HOME_TRACE: trace,
+  });
+  const original = await page.evaluate(() => window.aetheris.registerRepository());
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, projects[1]);
+  const other = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(original && other);
+  const project = page.getByRole("combobox", { name: "Project", exact: true });
+  await project.selectOption(original.id);
+  await sendErfQuestion(page);
+  await project.selectOption(other.id);
+  await page.getByText(`Repository: ${original.name}`, { exact: true }).waitFor();
+  assert.equal(await page.getByRole("combobox", { name: "Repository to read" }).count(), 0);
+  await button("Read code").evaluate((el: HTMLButtonElement) => {
+    el.click();
+    el.click();
+  });
+  await checkErfReader(page, trace, original.name);
+});
+
+test("desktop: Any ERF recovery requires keyboard target selection before a separate Read code click", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const long = join(dirname(projects[0]), "erf-repository-with-a-long-name-".repeat(4));
+  renameSync(projects[0], long);
+  const trace = join(profile, "home-trace");
+  const { page, button } = await launchWorkflow(t, long, profile, {
+    AETHERIS_FIXTURE_ERF_ROUTE: "unresolved",
+    AETHERIS_FIXTURE_HOME_TRACE: trace,
+  });
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.locator(".hm-input:enabled").waitFor();
+  const viewportSizes = [
+    { width: 1440, height: 900 },
+    { width: 900, height: 450 },
+  ];
+  const pill = page.locator(".hm-pill");
+  const composerPositions = [];
+  for (const size of viewportSizes) {
+    await page.setViewportSize(size);
+    composerPositions.push(await pill.boundingBox());
+  }
+  await sendErfQuestion(page);
+  const target = page.getByRole("combobox", { name: "Repository to read" });
+  const read = button("Read code");
+  assert.equal(await target.inputValue(), "");
+  assert.equal(await read.isDisabled(), true);
+  await target.press("Space");
+  await page.locator(".hm-read-target:open").waitFor();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.equal(await target.inputValue(), repository.id);
+  assert.equal(await target.getAttribute("title"), repository.name);
+  assert.deepEqual(await page.evaluate(() => window.aetheris.listTasks()), []);
+  for (const [index, size] of viewportSizes.entries()) {
+    await page.setViewportSize(size);
+    await checkComposer(page);
+    assert.deepEqual(await pill.boundingBox(), composerPositions[index]);
+    await target.press("Tab");
+    assert.ok(
+      await read.evaluate((el) => el === document.activeElement && el.matches(":focus-visible")),
+    );
+    const history = await page.locator(".hm-turns").boundingBox();
+    assert.ok(history);
+    for (const control of [target, read]) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.x >= history.x && box.y >= history.y);
+      assert.ok(box.x + box.width <= history.x + history.width);
+      assert.ok(box.y + box.height <= history.y + history.height + 1);
+    }
+    const captures = process.env.AETHERIS_READ_CODE_CAPTURES;
+    if (captures)
+      await page.screenshot({ path: join(captures, `read-code-${size.width}x${size.height}.png`) });
+  }
+  await page.keyboard.press("Enter");
+  await checkErfReader(page, trace, repository.name);
+});
+
+test("desktop: scoped Read code blocks a removed repository", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_ERF_ROUTE: "unresolved",
+  });
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.getByLabel("Project", { exact: true }).selectOption(repository.id);
+  await sendErfQuestion(page);
+  await button("Settings").click();
+  await page.getByRole("tab", { name: "Repositories" }).click();
+  const remove = button(`Remove ${repository.name}`);
+  await remove.click();
+  await remove.waitFor({ state: "hidden" });
+  await button("Back to Home").click();
+  await page.getByText("That repository is no longer registered.").waitFor();
+  await page.getByText(`Repository: ${repository.name}`, { exact: true }).waitFor();
+  assert.equal(await button("Read code").isDisabled(), true);
+  assert.deepEqual(await page.evaluate(() => window.aetheris.listTasks()), []);
+});
+
+test("desktop: Read code stops stale discovery, separates launch errors and consumes a returned failed task", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_ERF_ROUTE: "unresolved",
+  });
+  const repository = await page.evaluate(() => window.aetheris.registerRepository());
+  assert.ok(repository);
+  await page.getByLabel("Project", { exact: true }).selectOption(repository.id);
+  await sendErfQuestion(page);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("connections:discover");
+    ipcMain.removeHandler("tasks:start");
+    const state = Object.assign(globalThis, { discoveries: 0, starts: 0 });
+    const options = [
+      { backend: "pi", roles: ["worker"], model: "demo", provider: "offline", account: "fixture" },
+    ];
+    ipcMain.handle("connections:discover", async () => {
+      state.discoveries++;
+      if (state.discoveries === 1)
+        await new Promise<void>((resolve) =>
+          Object.assign(globalThis, { releaseDiscovery: resolve }),
+        );
+      if (state.discoveries === 2) return [];
+      return [{ options }];
+    });
+    ipcMain.handle("tasks:start", async () => {
+      state.starts++;
+      if (state.starts === 1) throw new Error("Reconnect the worker.");
+      await new Promise<void>((resolve) => Object.assign(globalThis, { releaseStart: resolve }));
+      return { id: "failed-fixture-task", state: "failed", issue: "Reader session ended." };
+    });
+  });
+  const read = button("Read code");
+  await read.click();
+  await button("Stop Xenon").click();
+  await read.click();
+  await page.getByRole("alert").filter({ hasText: "No compatible reader" }).waitFor();
+  await app.evaluate("globalThis.releaseDiscovery()");
+  await read.click();
+  await page.getByRole("alert").filter({ hasText: "Reconnect the worker." }).waitFor();
+  assert.equal(await app.evaluate("globalThis.starts"), 1);
+  await read.click();
+  await page.waitForFunction(() => Boolean(document.querySelector(".hm-send:disabled")));
+  assert.equal(await button("Stop Xenon").count(), 0);
+  await app.evaluate("globalThis.releaseStart()");
+  await page.getByRole("alert").filter({ hasText: "Reader session ended." }).waitFor();
+  assert.equal(await read.count(), 0);
+  assert.equal(await app.evaluate("globalThis.starts"), 2);
 });
 
 async function askQuestion(page: Page, button: (name: string) => Locator) {
@@ -1465,6 +1645,7 @@ test("desktop: Xenon shows the provider message without Electron error prefixes"
     (await alert.innerText()).replace(/^Xe\s*/, "").trim(),
     "Claude’s usage limit was reached. Try again later.",
   );
+  assert.equal(await page.getByRole("button", { name: "Read code" }).count(), 0);
 });
 
 test("desktop: Xenon can stop, then show a long answer above a reachable composer", async (t) => {
