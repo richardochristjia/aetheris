@@ -95,3 +95,5 @@ Entries are added or amended **only with human approval**.
 - (home) The Read code recovery action sends the submitted question to a read-only crewmate in an explicitly chosen repository without another First Mate request.
 - (settings) Aetheris persists one app-wide worker model preference for new editing tasks.
 - (tasks) An unavailable configured worker default requires an explicit replacement before a new editing task starts.
+- (home) Home cards render a worker's lettered text questions as a stepped option flow and send the picks as one labelled reply.
+- (home) Home's plan card renders a plan's sections as Overview, Phases, Criteria, Tests and Decisions tabs.
