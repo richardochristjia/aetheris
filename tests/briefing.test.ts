@@ -305,6 +305,8 @@ test("the Home prompt asks for the question restated, without sub-questions", as
   );
   assert.match(prompt, /restated only enough to stand alone/);
   assert.match(prompt, /Never add sub-questions/);
+  assert.match(prompt, /route the question instead/);
+  assert.doesNotMatch(prompt, /If evidence is missing, say so/);
   assert.doesNotMatch(prompt, /self-contained question as brief and one short answer line/);
 });
 
