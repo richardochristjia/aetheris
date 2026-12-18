@@ -739,6 +739,7 @@ test("initialWorkerSelection keeps a draft override or exact saved identity, nev
 test("findingsDraft leaves editable prompt space and carries only its displayed answer", () => {
   const task = summary({
     readOnly: true,
+    brief: "Where is auth?",
     answer: "NOT DISPLAYED",
     findings: { repositoryId: "r", base: "pinned", selection: option("pi") },
   });
@@ -748,9 +749,11 @@ test("findingsDraft leaves editable prompt space and carries only its displayed 
   assert.ok(draft?.origin?.trimmed);
   assert.equal(draft.mode, "ordinary");
   assert.equal(draft.base, "pinned");
-  assert.match(draft.brief, /^\n\nFindings \(reference only\):\nVerified/);
+  assert.match(draft.brief, /^\n\nQuestion:\nWhere is auth\?\n\nFindings \(reference only\):\nVerified/);
   assert.doesNotMatch(draft.brief, /NOT DISPLAYED/);
   assert.ok(draft.brief.length <= 7000);
+  const long = findingsDraft({ ...task, brief: "q".repeat(9000) }, "Verified");
+  assert.ok(long && long.brief.length <= 8000);
 });
 
 test("options that cannot work are skipped and no worker gives undefined", () => {
