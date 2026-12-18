@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { mock } from "node:test";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
@@ -1123,4 +1123,16 @@ test("TaskRunner publishes only successful current attachment turns and retains 
   } finally {
     await runner.shutdown();
   }
+});
+
+test("shutdown while the worktree is being prepared reports shutdown, not a closed store", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const runner = new TaskRunner(profile, [offlineAdapter("pi")]);
+  await runner.discover();
+  const { id: repositoryId } = await runner.registerRepository(project);
+  const started = runner.startTask({ ...selection, repositoryId, base: "main", brief: "Late" });
+  const worktrees = join(profile, "worktrees");
+  // Wait until prepareTask has created the task folder, then shut down mid-checkout.
+  while (!existsSync(worktrees) || !readdirSync(worktrees).length) await nextTurn();
+  await Promise.all([assert.rejects(started, /Aetheris is shutting down/), runner.shutdown()]);
 });
