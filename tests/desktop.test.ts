@@ -1937,11 +1937,71 @@ test("desktop: an ask forge task walks option and plan cards", async (t) => {
   const plan = page.getByRole("article").filter({ has: page.getByRole("tab", { name: "Tests" }) });
   await plan.waitFor();
   await plan.getByRole("heading", { name: "Plan: Unclear notes" }).waitFor();
-  for (const name of ["Plan", "Phases", "Criteria", "Tests"]) {
+  for (const name of ["Overview", "Phases", "Criteria", "Tests"]) {
     await plan.getByRole("tab", { name }).waitFor();
   }
+  assert.equal(await plan.getByRole("tab", { name: "Decisions" }).count(), 0);
   await plan.getByRole("tab", { name: "Criteria" }).click();
   await plan.getByText("Dates retained").waitFor();
+  await auditControls(page);
+  await plan.getByRole("button", { name: "Approve plan" }).click();
+  await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();
+  await app.close();
+});
+
+test("desktop: a lettered forge task walks the question flow and the visual plan", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes [lettered]", "claude", "forge");
+  const card = page.getByRole("article").filter({ has: page.locator(".hm-qflow") });
+  await card.getByText("Question 1 of 3").waitFor();
+  assert.equal(await card.locator('[aria-checked="true"]').count(), 0);
+  const a = card.getByRole("radio", { name: /Question cards only/ });
+  assert.equal(await a.getByText("Recommended", { exact: true }).count(), 1);
+  const next = card.getByRole("button", { name: "Next", exact: true });
+  assert.ok(await next.isDisabled());
+  await a.click();
+  await card.locator(".hm-why").getByText("smallest change").waitFor();
+  await next.click();
+  await card.getByText("Question 2 of 3").waitFor();
+  await card.getByRole("radio", { name: /Home and Session/ }).click();
+  await next.click();
+  await card.getByText("Question 3 of 3").waitFor();
+  await card.getByLabel("Answer to question 3").fill("keep it opaque");
+  await card.getByRole("button", { name: "Review answers" }).click();
+  assert.equal(await card.locator(".hm-review-row").count(), 3);
+  await card.getByText("1A · 2B · 3 ✎").waitFor();
+  await card.getByRole("button", { name: "Change answer to question 2" }).click();
+  await card.getByText("Question 2 of 3").waitFor();
+  assert.equal(
+    await card.getByRole("radio", { name: /Home and Session/ }).getAttribute("aria-checked"),
+    "true",
+  );
+  await next.click();
+  await card.getByRole("button", { name: "Review answers" }).click();
+  await auditControls(page);
+  await card.getByRole("button", { name: "Send answers" }).click();
+  const plan = page.getByRole("article").filter({ has: page.getByRole("tab", { name: "Tests" }) });
+  await plan.waitFor();
+  const tabs = await plan.getByRole("tab").allInnerTexts();
+  assert.deepEqual(
+    tabs.map((x) => x.replace(/\s*\d+$/, "").trim()),
+    ["Overview", "Phases", "Criteria", "Tests", "Decisions"],
+  );
+  await plan.getByText("Tier L", { exact: true }).waitFor();
+  await plan.getByText("3 phases").waitFor();
+  const sent = await page.evaluate(
+    async () => (await window.aetheris.listTasks())[0]?.conversation?.text ?? "",
+  );
+  assert.match(sent, /Reply: [\s\S]*keep it opaque/);
+  await plan.getByRole("tab", { name: /Phases/ }).click();
+  await plan.getByText("Parser").first().waitFor();
+  await plan.getByRole("tab", { name: /Criteria/ }).click();
+  await plan.getByText("Run a real forge task.").waitFor();
+  await plan.getByRole("tab", { name: /Tests/ }).click();
+  await plan.getByText("Parse a turn").waitFor();
+  await plan.getByRole("tab", { name: /Decisions/ }).click();
+  await plan.getByText(/reclassifying the turn/).waitFor();
   await auditControls(page);
   await plan.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();

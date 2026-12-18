@@ -6,11 +6,68 @@ import { offlineAdapter, working, type Scenario } from "./providers";
 
 // The simulated harness owns approval and handoff, just as the real plugin does.
 const pull = new Set<string>();
+const lettered = new Set<string>();
+const LETTERED_QUESTIONS = `Three decisions before I plan.
+
+1. **Which scope should this cover?**
+   - **A. Question cards only (Recommended).** What: only cards ending in a question mark. Why: smallest change. Implications: misses check-ins.
+   - **B. Question and check-in cards.** What: both card kinds. Why: forge often ends on its recommendation. Implications: slightly more false-positive risk.
+   - **C. Everything.** What: every card. Why: uniform. Implications: touches results.
+
+   Recommend A: it is the smallest change.
+2. **Where should it live?**
+A. Home cards. Popup cards only.
+B. Home and Session. Both surfaces.
+3. **Anything else I should know?**`;
+const letteredPlan = (reply: string) => `Tier L. A stepped question flow and a visual plan card.
+
+## Problem
+Forge questions arrive as a wall of text.
+
+## Solution
+- **Parse the turn.** Read lettered questions from the text.
+- **Draw the flow.** Step through one question at a time.
+
+## Decisions
+- **Presentation only.** Keep the skills untouched.
+  - Rejected: reclassifying the turn.
+
+## Phases
+### Phase 1: Parser
+Add \`src/renderer/home/forge-questions.ts\`.
+### Phase 2: Flow
+Add \`src/renderer/home/QuestionFlow.tsx\`.
+### Phase 3: Plan
+Add \`src/renderer/home/PlanView.tsx\`.
+
+## Acceptance criteria
+1. The flow shows one question at a time.
+2. Send answers sends one reply.
+3. The plan shows five tabs.
+- manual: Run a real forge task.
+
+## Test cases
+| Case | Expect |
+|---|---|
+| Parse a turn | three questions |
+| Pick an option | Why unfolds |
+| Send answers | one labelled reply |
+
+## Probes
+Reply: ${reply}
+
+## Known limits
+None.
+
+## Record updates
+- (home) entry`;
 const forge: Scenario = async (spec, context, text) => {
   const commands = spec.workflow?.commands;
   if (spec.role !== "worker" || !commands) return working(spec, context, text);
   // A promoted question task starts a fresh Forge run at generation 2, so only plain text is a follow-up.
-  if (spec.generation > 1 && !text.startsWith("/")) {
+  if (lettered.has(spec.taskId) && !text.startsWith("/")) {
+    context.emit({ type: "text", text: letteredPlan(text) });
+  } else if (spec.generation > 1 && !text.startsWith("/")) {
     context.emit({ type: "text", text: `New reply received: ${text}` });
   } else if (text.startsWith(`/${commands.forge} `)) {
     if (text.includes("[pr]")) pull.add(spec.taskId);
@@ -36,6 +93,9 @@ const forge: Scenario = async (spec, context, text) => {
           )
           .join(" / "),
       });
+    } else if (text.includes("[lettered]")) {
+      lettered.add(spec.taskId);
+      context.emit({ type: "text", text: LETTERED_QUESTIONS });
     } else if (text.includes("[ask]")) {
       await context.request({
         kind: "question",
