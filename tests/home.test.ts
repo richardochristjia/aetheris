@@ -749,7 +749,10 @@ test("findingsDraft leaves editable prompt space and carries only its displayed 
   assert.ok(draft?.origin?.trimmed);
   assert.equal(draft.mode, "ordinary");
   assert.equal(draft.base, "pinned");
-  assert.match(draft.brief, /^\n\nQuestion:\nWhere is auth\?\n\nFindings \(reference only\):\nVerified/);
+  assert.match(
+    draft.brief,
+    /^\n\nQuestion:\nWhere is auth\?\n\nFindings \(reference only\):\nVerified/,
+  );
   assert.doesNotMatch(draft.brief, /NOT DISPLAYED/);
   assert.ok(draft.brief.length <= 7000);
   const long = findingsDraft({ ...task, brief: "q".repeat(9000) }, "Verified");
