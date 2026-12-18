@@ -1506,6 +1506,12 @@ test("planSections falls back to raw when prose precedes the phases or the crite
   assert.match(s.criteriaRaw ?? "", /KEEPI/);
 });
 
+test("planSections falls back to raw when prose follows the criteria list", () => {
+  const s = planSections("## Acceptance criteria\n- one\n\nTRAILING note\n");
+  assert.match(s.criteriaRaw ?? "", /TRAILING/);
+  assert.deepEqual(s.criteria, []);
+});
+
 test("planSections keeps every input line in exactly one section", () => {
   for (const text of [
     PLAN,
