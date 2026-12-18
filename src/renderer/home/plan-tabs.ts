@@ -219,15 +219,14 @@ function criteriaOf(body: string): { criteria: string[]; manual: string[] } {
     if (!m) criteria.push(text);
     else if (m[1]) manual.push(m[1]);
   };
-  const listed = tree.children.findIndex((n) => n.type === "list");
-  for (const [at, node] of tree.children.entries()) {
+  for (const node of tree.children) {
     if (node.type === "list") for (const item of node.children) take(itemText(body, item));
     else if (node.type === "paragraph")
       for (const line of slice(body, node).split("\n")) {
         const m = /^(?:\*\*)?manual:(?:\*\*)?\s*(.*)$/i.exec(line.trim());
         if (m?.[1]) manual.push(m[1]);
-        // Prose before the list fits no row; an empty result shows the section as markdown.
-        else if (!m && at < listed) return { criteria: [], manual: [] };
+        // Prose beside the list fits no row; an empty result shows the section as markdown.
+        else if (!m) return { criteria: [], manual: [] };
       }
   }
   return { criteria, manual };
