@@ -70,7 +70,7 @@ import {
   railPanels,
   setHidden,
 } from "../src/renderer/home/panels";
-import { planTabs } from "../src/renderer/home/plan-tabs";
+import { planSections, planTabs } from "../src/renderer/home/plan-tabs";
 import { attention, overlapFiles } from "../src/renderer/task-labels";
 import {
   settingKey,
@@ -1405,4 +1405,143 @@ test("shortForm shows letters and marks free-text-only answers", () => {
   const { questions } = parseForgeQuestions(FORGE_TURN) ?? { questions: [] };
   assert.equal(shortForm(questions, [{ letter: "B" }, { text: "none" }]), "1B · 2 ✎");
   assert.equal(shortForm(questions, [{ letter: "A", text: "x" }, {}]), "1A");
+});
+
+const PLAN = [
+  "Tier L plan for `src/a/b.ts:12` and bare c.ts:3.",
+  "## Problem",
+  "Chat is a wall.",
+  "## Solution",
+  "- **Flow.** Steps through `src/a/flow.tsx`.",
+  "  - nested detail",
+  "- **Plan card.** Tabs.",
+  "## Decisions",
+  "- **Presentation only.**",
+  "  - Kept: skills untouched.",
+  "  - Rejected: reclassifying",
+  "    the turn.",
+  "  - Rejected: emitting AskUserQuestion.",
+  "- Plain choice.",
+  "## Phases",
+  "### Phase 1: Parser",
+  "Edit `lib/x.ts` and card.stamp.",
+  "```md",
+  "## Not a heading",
+  "```",
+  "### Phase 2: Card",
+  "Draw it.",
+  "## Acceptance criteria",
+  "1. First **bold**.",
+  "2. Second.",
+  "Manual:",
+  "- manual: Open a real plan.",
+  "## Test cases",
+  "| Case | Expect |",
+  "|---|---|",
+  "| a `x\\|y` | one |",
+  "| b | two |",
+  "## Probes",
+  "mdast works.",
+  "## Known limits",
+  "None yet.",
+  "## Record updates",
+  "- (home) entry",
+  "## Risks",
+  "R",
+].join("\n");
+
+test("planSections reads a full plan into five tabs with counts and stats", () => {
+  const s = planSections(PLAN);
+  assert.deepEqual(
+    s.tabs.map((t) => [t.id, t.count]),
+    [
+      ["overview", undefined],
+      ["phases", 2],
+      ["criteria", 3],
+      ["tests", 2],
+      ["decisions", 2],
+    ],
+  );
+  assert.equal(s.tier, "L");
+  assert.deepEqual(s.stats, [
+    { label: "phases", value: 2 },
+    { label: "criteria", value: 3 },
+    { label: "tests", value: 2 },
+    { label: "files", value: 4 },
+    { label: "probes", value: 1 },
+  ]);
+  assert.deepEqual(s.files, [
+    { folder: "src", files: ["src/a/b.ts", "src/a/flow.tsx"] },
+    { folder: "lib", files: ["lib/x.ts"] },
+    { folder: "other", files: ["c.ts"] },
+  ]);
+  assert.equal(s.overview.problem, "Chat is a wall.");
+  assert.deepEqual(s.overview.solution, [
+    { title: "Flow", text: "Steps through `src/a/flow.tsx`.\n- nested detail" },
+    { title: "Plan card", text: "Tabs." },
+  ]);
+  assert.equal(s.overview.limits, "None yet.");
+  assert.equal(s.overview.rest, "Tier L plan for `src/a/b.ts:12` and bare c.ts:3.\n## Risks\nR");
+});
+
+test("planSections splits phases, criteria, tests and decisions", () => {
+  const s = planSections(PLAN);
+  assert.deepEqual(
+    s.phases.map((p) => [p.title, p.files]),
+    [
+      ["Phase 1: Parser", ["lib/x.ts"]],
+      ["Phase 2: Card", []],
+    ],
+  );
+  assert.match(s.phases[0]?.text ?? "", /## Not a heading/);
+  assert.deepEqual(s.criteria, ["First **bold**.", "Second."]);
+  assert.deepEqual(s.manual, ["Open a real plan."]);
+  assert.deepEqual(s.tests?.header, ["Case", "Expect"]);
+  assert.deepEqual(s.tests?.rows[0], ["a `x\\|y`", "one"]);
+  assert.deepEqual(s.decisions[0]?.rejected, [
+    "reclassifying the turn.",
+    "emitting AskUserQuestion.",
+  ]);
+  assert.equal(s.decisions[0]?.text.includes("Rejected"), false);
+  assert.equal(s.decisions[1]?.text, "Plain choice.");
+});
+
+test("planSections hides missing tabs, falls back to raw and keeps heading variants", () => {
+  assert.deepEqual(
+    planSections("## Problem\nA\n## Solution\nB").tabs.map((t) => t.id),
+    ["overview"],
+  );
+  assert.equal(planSections("## Problem\nA\n## Solution\nB").overview.solution[0]?.text, "B");
+  const raw = planSections(
+    "## Phases\njust prose\n## Acceptance criteria\nprose\n## Tests\nprose\n## Decisions\nprose",
+  );
+  assert.deepEqual(
+    [raw.phasesRaw, raw.criteriaRaw, raw.testsRaw, raw.decisionsRaw],
+    ["just prose", "prose", "prose", "prose"],
+  );
+  assert.deepEqual(raw.stats, []);
+  const v = planSections(
+    "**Acceptance Criteria:**\n- one\n### Phases\n1. **Go.** now\n**tests:**\n- t1",
+  );
+  assert.deepEqual(
+    [v.criteria, v.phases.map((p) => p.title), v.tests?.rows],
+    [["one"], ["Go"], [["t1"]]],
+  );
+  assert.equal(planSections("tier m, no match. Tier S here").tier, "S");
+});
+
+test("planSections keeps every input line in exactly one section", () => {
+  for (const text of [
+    PLAN,
+    "intro\n## Phases\n### Phase 1\nx\n### Phase 2\ny\n```\n# c\n```\n## Tests\nT",
+  ]) {
+    const covered = planSections(text).sections.flatMap((s) => s.text.split("\n"));
+    assert.deepEqual(
+      covered.filter((l) => l.trim()).sort(),
+      text
+        .split("\n")
+        .filter((l) => l.trim())
+        .sort(),
+    );
+  }
 });
