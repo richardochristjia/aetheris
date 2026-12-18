@@ -159,3 +159,18 @@ export function replyText(
     .filter(Boolean)
     .join("\n");
 }
+
+/** The review chip: `1A · 2B · 3 ✎`, where ✎ marks a question answered by free text alone. */
+export function shortForm(
+  questions: ParsedQuestion[],
+  answers: Array<{ letter?: string; text?: string }>,
+): string {
+  return questions
+    .map((q, i) => {
+      const a = answers[i];
+      if (a?.letter) return `${q.n}${a.letter}`;
+      return a?.text?.trim() ? `${q.n} ✎` : "";
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
