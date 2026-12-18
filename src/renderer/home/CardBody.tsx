@@ -14,7 +14,8 @@ import {
   type TaskCard,
   type ThreadEntry,
 } from "./model";
-import { planTabs } from "./plan-tabs";
+import { type PlanTabId, planSections } from "./plan-tabs";
+import { PlanView } from "./PlanView";
 import { QuestionFlow } from "./QuestionFlow";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
@@ -55,8 +56,11 @@ export function CardBody({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [selected, setSelected] = useState<number[]>([]);
-  // The tab belongs to one offer stamp: a revised plan opens on Plan again.
-  const [picked, setPicked] = useState({ stamp: "", id: "plan" });
+  // The tab belongs to one offer stamp: a revised plan opens on Overview again.
+  const [picked, setPicked] = useState<{ stamp: string; id: PlanTabId }>({
+    stamp: "",
+    id: "overview",
+  });
   const replyRef = useRef<HTMLInputElement>(null);
   // The question flow portals its Back / Next buttons into the card footer.
   const [flowFoot, setFlowFoot] = useState<HTMLElement | null>(null);
@@ -174,40 +178,15 @@ export function CardBody({
   let head: ReactNode = card.word;
   switch (card.kind) {
     case "plan": {
-      const tabs = planTabs(card.offer.text);
-      const active = tabs.find((t) => t.id === (picked.stamp === card.stamp ? picked.id : "plan"));
-      const shown = active ?? tabs[0];
+      const sections = planSections(card.offer.text);
       body = (
         <>
-          {tabs.length > 1 && (
-            <div className="hm-plan-tabs" role="tablist" aria-label="Plan sections">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className="hm-ptab"
-                  id={`${replyId}-${tab.id}`}
-                  {...{
-                    role: "tab",
-                    "aria-selected": tab === shown,
-                    "aria-controls": `${replyId}-panel`,
-                  }}
-                  onClick={() => setPicked({ stamp: card.stamp, id: tab.id })}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <div
-            id={`${replyId}-panel`}
-            className="hm-plan-body"
-            {...(tabs.length > 1
-              ? { role: "tabpanel", "aria-labelledby": `${replyId}-${shown?.id}` }
-              : {})}
-          >
-            <AnswerMarkdown text={shown?.body ?? card.offer.text} />
-          </div>
+          <PlanView
+            sections={sections}
+            id={replyId}
+            tab={picked.stamp === card.stamp ? picked.id : "overview"}
+            onTab={(id) => setPicked({ stamp: card.stamp, id })}
+          />
           <form className="hm-card-reply" onSubmit={sendReply}>
             {field("Request changes…")}
           </form>
