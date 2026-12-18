@@ -40,7 +40,9 @@ const task = z.strictObject({
   state: taskState,
 });
 export type Task = z.infer<typeof task>;
-const storedTask = task.extend({ readOnly: z.literal([0, 1]).transform(Boolean) });
+const storedTask = task.extend({
+  readOnly: z.literal([0, 1]).transform(Boolean),
+});
 
 export function canRecover(state: Task["state"]) {
   return state === "interrupted" || state === "failed" || state === "stopped";
@@ -116,7 +118,9 @@ export class TaskStore {
       }
       if (version <= 5)
         this.transaction(() =>
-          this.db.exec("ALTER TABLE tasks ADD COLUMN answer TEXT; PRAGMA user_version = 6;"),
+          this.db.exec(
+            "ALTER TABLE tasks ADD COLUMN answer TEXT; PRAGMA user_version = 6;",
+          ),
         );
       if (version <= 6)
         this.transaction(() =>
@@ -181,12 +185,18 @@ export class TaskStore {
     // Paths are stored as-is: a folder that no longer exists must not fail the upgrade.
     const rows = z
       .array(z.object({ rowid: z.int(), project: z.string() }))
-      .parse(this.db.prepare("SELECT rowid, project FROM tasks ORDER BY rowid").all());
+      .parse(
+        this.db
+          .prepare("SELECT rowid, project FROM tasks ORDER BY rowid")
+          .all(),
+      );
     const folders = [...new Set(rows.map((row) => row.project))];
     for (const path of folders)
       this.ensureRepository(
         path,
-        folders.some((other) => other !== path && folderOf(other) === folderOf(path)),
+        folders.some(
+          (other) => other !== path && folderOf(other) === folderOf(path),
+        ),
       );
     const counts = new Map<string, number>();
     const update = this.db.prepare(
@@ -199,7 +209,9 @@ export class TaskStore {
       update.run(id, number, index % 5, rowid);
     });
     for (const [id, count] of counts)
-      this.db.prepare("UPDATE repositories SET next = ? WHERE id = ?").run(count + 1, id);
+      this.db
+        .prepare("UPDATE repositories SET next = ? WHERE id = ?")
+        .run(count + 1, id);
     this.db.exec("PRAGMA user_version = 4");
   }
 
@@ -215,7 +227,9 @@ export class TaskStore {
     const name = displayName(path, names);
     const prefix = prefixFor(name, new Set(rows.map((row) => row.prefix)));
     this.db
-      .prepare("INSERT INTO repositories (id, name, path, prefix, next) VALUES (?, ?, ?, ?, 1)")
+      .prepare(
+        "INSERT INTO repositories (id, name, path, prefix, next) VALUES (?, ?, ?, ?, 1)",
+      )
       .run(randomUUID(), name, path, prefix);
     const created = this.findRepository("path", path);
     if (!created) throw new Error("Repository was not saved");
@@ -224,11 +238,19 @@ export class TaskStore {
 
   private projectRepository(row: unknown): Repository {
     const result = repositoryRow.parse(row);
-    return { ...result, actionPermissionMode: this.actionPermissionMode(result.id) };
+    return {
+      ...result,
+      actionPermissionMode: this.actionPermissionMode(result.id),
+    };
   }
 
-  private findRepository(column: "id" | "path", value: string): Repository | undefined {
-    const row = this.db.prepare(`${repositorySelect} WHERE r.${column} = ?`).get(value);
+  private findRepository(
+    column: "id" | "path",
+    value: string,
+  ): Repository | undefined {
+    const row = this.db
+      .prepare(`${repositorySelect} WHERE r.${column} = ?`)
+      .get(value);
     return row && this.projectRepository(row);
   }
 
@@ -254,7 +276,9 @@ export class TaskStore {
     this.transaction(() => {
       this.idleRepository(id);
       try {
-        this.db.prepare("UPDATE repositories SET prefix = ? WHERE id = ?").run(prefix, id);
+        this.db
+          .prepare("UPDATE repositories SET prefix = ? WHERE id = ?")
+          .run(prefix, id);
       } catch (error) {
         if (error instanceof Error && /UNIQUE/.test(error.message))
           throw new Error("Prefix is taken");
@@ -274,31 +298,44 @@ export class TaskStore {
   private actionPermissionMode(id: string): ActionPermissionMode {
     try {
       const json = this.getSetting(actionPermissionKey(id));
-      return json === undefined ? "ask" : actionPermissionMode.parse(JSON.parse(json));
+      return json === undefined
+        ? "ask"
+        : actionPermissionMode.parse(JSON.parse(json));
     } catch {
       return "ask";
     }
   }
 
-  taskActionPermissionMode(id: string, generation: number): ActionPermissionMode {
+  taskActionPermissionMode(
+    id: string,
+    generation: number,
+  ): ActionPermissionMode {
     const repositoryId = this.db
-      .prepare(`SELECT r.id FROM tasks t JOIN repositories r ON r.id = t.repositoryId
+      .prepare(
+        `SELECT r.id FROM tasks t JOIN repositories r ON r.id = t.repositoryId
         WHERE t.id = ? AND t.generation = ? AND t.readOnly = 0
-        AND t.state IN ('starting', 'active', 'awaiting-input')`)
+        AND t.state IN ('starting', 'active', 'awaiting-input')`,
+      )
       .get(id, generation)?.id;
-    return typeof repositoryId === "string" ? this.actionPermissionMode(repositoryId) : "ask";
+    return typeof repositoryId === "string"
+      ? this.actionPermissionMode(repositoryId)
+      : "ask";
   }
 
   removeRepository(id: string) {
     this.transaction(() => {
       this.idleRepository(id);
       this.db.prepare("DELETE FROM repositories WHERE id = ?").run(id);
-      this.db.prepare("DELETE FROM settings WHERE key = ?").run(actionPermissionKey(id));
+      this.db
+        .prepare("DELETE FROM settings WHERE key = ?")
+        .run(actionPermissionKey(id));
     });
   }
 
   getSetting(key: string): string | undefined {
-    const value = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
+    const value = this.db
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .get(key)?.value;
     return typeof value === "string" ? value : undefined;
   }
 
@@ -312,16 +349,21 @@ export class TaskStore {
 
   findingsSource({ taskId, generation }: FindingsSource) {
     const row = this.db
-      .prepare(`SELECT t.repositoryId, t.crew, t.base, t.backend, t.provider, t.account, t.model, t.answer, t.state
+      .prepare(
+        `SELECT t.repositoryId, t.crew, t.base, t.backend, t.provider, t.account, t.model, t.answer, t.state
       FROM tasks t JOIN repositories r ON r.id = t.repositoryId
       WHERE t.id = ? AND t.generation = ? AND t.readOnly = 1 AND t.state IN ('active', 'awaiting-input', 'interrupted', 'failed')
-        AND length(trim(t.answer)) > 0`)
+        AND length(trim(t.answer)) > 0`,
+      )
       .get(taskId, generation);
     const source = row && findingsRow.parse(row);
     return source?.answer.trim() ? source : undefined;
   }
 
-  insert(record: Task, origin?: { repositoryId: string; source: FindingsSource }) {
+  insert(
+    record: Task,
+    origin?: { repositoryId: string; source: FindingsSource },
+  ) {
     const row = task.parse(record);
     // One transaction: a failed insert burns no number and registers no repository.
     this.transaction(() => {
@@ -339,15 +381,19 @@ export class TaskStore {
         .int()
         .parse(
           this.db
-            .prepare("UPDATE repositories SET next = next + 1 WHERE id = ? RETURNING next - 1 AS n")
+            .prepare(
+              "UPDATE repositories SET next = next + 1 WHERE id = ? RETURNING next - 1 AS n",
+            )
             .get(repositoryId)?.n,
         );
       this.db
-        .prepare(`INSERT INTO tasks
+        .prepare(
+          `INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
        repositoryId, number, crew, readOnly, createdAt, originTaskId)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, COALESCE($crew, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5), $readOnly, $createdAt, $originTaskId)`)
+       $repositoryId, $number, COALESCE($crew, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5), $readOnly, $createdAt, $originTaskId)`,
+        )
         .run({
           ...row,
           readOnly: Number(row.readOnly),
@@ -360,26 +406,70 @@ export class TaskStore {
     });
   }
 
+  // Turns an answered read-only task into an editing one in place; the guard makes a second call fail.
+  promote(
+    id: string,
+    expectedGeneration: number,
+    changes: Pick<
+      Task,
+      "brief" | "mode" | "backend" | "provider" | "account" | "model"
+    >,
+  ) {
+    const current = this.get(id);
+    if (!current) throw new Error("Findings source is no longer available.");
+    const next = task.parse({ ...current, ...changes });
+    const result = this.db
+      .prepare(
+        `UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
+      provider = $provider, account = $account, model = $model, generation = generation + 1,
+      sessionRef = NULL, state = 'starting'
+      WHERE id = $id AND generation = $expected AND readOnly = 1
+        AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
+        AND length(trim(answer)) > 0`,
+      )
+      .run({
+        id,
+        expected: expectedGeneration,
+        brief: next.brief,
+        mode: next.mode,
+        backend: next.backend,
+        provider: next.provider,
+        account: next.account,
+        model: next.model,
+      });
+    if (result.changes !== 1)
+      throw new Error("Findings source is no longer available.");
+    return this.get(id)!;
+  }
+
   get(id: string): Task | undefined {
     const row = this.db
-      .prepare(`SELECT id, brief, project, base, worktree, backend, provider,
-      model, account, generation, sessionRef, state, mode, readOnly FROM tasks WHERE id = ?`)
+      .prepare(
+        `SELECT id, brief, project, base, worktree, backend, provider,
+      model, account, generation, sessionRef, state, mode, readOnly FROM tasks WHERE id = ?`,
+      )
       .get(id);
     return row && storedTask.parse(row);
   }
 
   saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
     const result = this.db
-      .prepare(`UPDATE tasks SET baseline = ?
-      WHERE id = ? AND generation = ? AND mode = 'forge' AND baseline IS NULL`)
+      .prepare(
+        `UPDATE tasks SET baseline = ?
+      WHERE id = ? AND generation = ? AND mode = 'forge' AND baseline IS NULL`,
+      )
       .run(JSON.stringify(revisions), id, generation);
     if (result.changes !== 1) throw new Error("Stale workflow baseline");
   }
 
   baseline(id: string): EvidenceBaseline | undefined {
-    const value = this.db.prepare("SELECT baseline FROM tasks WHERE id = ?").get(id)?.baseline;
+    const value = this.db
+      .prepare("SELECT baseline FROM tasks WHERE id = ?")
+      .get(id)?.baseline;
     if (typeof value !== "string") return;
-    return z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)).parse(JSON.parse(value));
+    return z
+      .record(z.string(), z.string().regex(/^[a-f0-9]{64}$/))
+      .parse(JSON.parse(value));
   }
 
   saveWorkflow(id: string, generation: number, view: WorkflowView) {
@@ -388,7 +478,12 @@ export class TaskStore {
       .run(JSON.stringify(view), id, generation);
   }
 
-  saveAnswer(id: string, generation: number, text: string, answerAttachmentId?: string) {
+  saveAnswer(
+    id: string,
+    generation: number,
+    text: string,
+    answerAttachmentId?: string,
+  ) {
     this.db
       .prepare(
         "UPDATE tasks SET answer = ?, answeredAt = ?, answerAttachmentId = ? WHERE id = ? AND generation = ?",
@@ -396,20 +491,36 @@ export class TaskStore {
       .run(text, Date.now(), answerAttachmentId ?? null, id, generation);
   }
 
-  saveAttachments(id: string, generation: number, snapshots: readonly ImageSnapshot[]) {
-    const images = attachmentSet.min(1).parse(snapshots.map(({ image }) => image));
+  saveAttachments(
+    id: string,
+    generation: number,
+    snapshots: readonly ImageSnapshot[],
+  ) {
+    const images = attachmentSet
+      .min(1)
+      .parse(snapshots.map(({ image }) => image));
     return this.transaction(() => {
       if (
         !this.db
-          .prepare(`SELECT 1 FROM tasks WHERE id = ? AND generation = ?
-        AND state IN ('active', 'awaiting-input')`)
+          .prepare(
+            `SELECT 1 FROM tasks WHERE id = ? AND generation = ?
+        AND state IN ('active', 'awaiting-input')`,
+          )
           .get(id, generation)
       )
         return;
       this.db.prepare("DELETE FROM attachments WHERE taskId = ?").run(id);
-      const insert = this.db.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?)");
+      const insert = this.db.prepare(
+        "INSERT INTO attachments VALUES (?, ?, ?, ?, ?)",
+      );
       images.forEach((image, position) => {
-        insert.run(id, image.id, position, JSON.stringify(image), snapshots[position].bytes);
+        insert.run(
+          id,
+          image.id,
+          position,
+          JSON.stringify(image),
+          snapshots[position].bytes,
+        );
       });
       return images;
     });
@@ -417,14 +528,18 @@ export class TaskStore {
 
   attachment(taskId: string, id: string): Uint8Array | null {
     const bytes = this.db
-      .prepare(`SELECT bytes FROM attachments WHERE taskId = ? AND id = ?
-      AND length(bytes) BETWEEN 1 AND ?`)
+      .prepare(
+        `SELECT bytes FROM attachments WHERE taskId = ? AND id = ?
+      AND length(bytes) BETWEEN 1 AND ?`,
+      )
       .get(taskId, id, attachmentLimits.bytes)?.bytes;
     return bytes instanceof Uint8Array ? bytes : null;
   }
 
   workflow(id: string): WorkflowView | undefined {
-    const value = this.db.prepare("SELECT workflow FROM tasks WHERE id = ?").get(id)?.workflow;
+    const value = this.db
+      .prepare("SELECT workflow FROM tasks WHERE id = ?")
+      .get(id)?.workflow;
     if (typeof value === "string") return workflowView.parse(JSON.parse(value));
   }
 
@@ -452,7 +567,8 @@ export class TaskStore {
           ...row
         }) => {
           const result: TaskSummary = summary.parse(row);
-          if (typeof originTaskId === "string") result.originTaskId = originTaskId;
+          if (typeof originTaskId === "string")
+            result.originTaskId = originTaskId;
           if (typeof attachments === "string" && attachments !== "[]")
             result.attachments = attachmentSet.parse(JSON.parse(attachments));
           if (canRecover(result.state))
@@ -466,7 +582,10 @@ export class TaskStore {
             result.answerHasAttachments = true;
           if (typeof answer === "string" && answer) result.answer = answer;
           if (typeof createdAt === "number") result.createdAt = createdAt;
-          if (typeof answeredAt === "number" && (result.answer || result.answerHasAttachments))
+          if (
+            typeof answeredAt === "number" &&
+            (result.answer || result.answerHasAttachments)
+          )
             result.answeredAt = answeredAt;
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
@@ -481,13 +600,22 @@ export class TaskStore {
     changes: Partial<Pick<Task, "state" | "sessionRef" | "generation">>,
   ) {
     const current = this.get(id);
-    if (!current || current.generation !== expectedGeneration) throw new Error("Stale task");
+    if (!current || current.generation !== expectedGeneration)
+      throw new Error("Stale task");
     const next = task.parse({ ...current, ...changes });
     if (next.generation < expectedGeneration) throw new Error("Stale task");
     const result = this.db
-      .prepare(`UPDATE tasks SET state = ?, sessionRef = ?, generation = ?
-      WHERE id = ? AND generation = ?`)
-      .run(next.state, next.sessionRef, next.generation, id, expectedGeneration);
+      .prepare(
+        `UPDATE tasks SET state = ?, sessionRef = ?, generation = ?
+      WHERE id = ? AND generation = ?`,
+      )
+      .run(
+        next.state,
+        next.sessionRef,
+        next.generation,
+        id,
+        expectedGeneration,
+      );
     if (result.changes !== 1) throw new Error("Stale task");
   }
 
@@ -495,7 +623,10 @@ export class TaskStore {
     // Also repair helpers after a crash between writing the terminal state
     // and closing its observer. A saved checkpoint never proves liveness.
     for (const { id, generation, workflow } of this.list()) {
-      if (!workflow || (workflow.saved && !workflow.helpers.some((h) => h.state === "running")))
+      if (
+        !workflow ||
+        (workflow.saved && !workflow.helpers.some((h) => h.state === "running"))
+      )
         continue;
       for (const helper of workflow.helpers)
         if (helper.state === "running") helper.state = "interrupted";
@@ -521,15 +652,30 @@ const repositoryRow = z.strictObject({
   tasks: z.int(),
 });
 
-const actionPermissionKey = (id: string) => `repository:${id}:action-permission`;
+const actionPermissionKey = (id: string) =>
+  `repository:${id}:action-permission`;
 
-const crews = { 0: "he", 1: "ne", 2: "ar", 3: "kr", 4: "rn" } as const satisfies Record<
-  number,
-  Crew
->;
+const crews = {
+  0: "he",
+  1: "ne",
+  2: "ar",
+  3: "kr",
+  4: "rn",
+} as const satisfies Record<number, Crew>;
 const findingsRow = task
-  .pick({ base: true, backend: true, provider: true, account: true, model: true, state: true })
-  .extend({ repositoryId: z.uuid(), crew: z.literal([0, 1, 2, 3, 4]), answer: z.string() });
+  .pick({
+    base: true,
+    backend: true,
+    provider: true,
+    account: true,
+    model: true,
+    state: true,
+  })
+  .extend({
+    repositoryId: z.uuid(),
+    crew: z.literal([0, 1, 2, 3, 4]),
+    answer: z.string(),
+  });
 const summary = storedTask
   .pick({
     readOnly: true,

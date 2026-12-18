@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +35,10 @@ test("a task is durable, generation-checked and projected without resume handles
   };
   store.insert(task);
   assert.throws(() => store.insert({ ...task, id: randomUUID() }), /UNIQUE/);
-  assert.throws(() => store.update(task.id, 2, { state: "completed" }), /Stale/);
+  assert.throws(
+    () => store.update(task.id, 2, { state: "completed" }),
+    /Stale/,
+  );
   const tasks = store.list();
   assert.equal(typeof tasks[0].createdAt, "number");
   assert.deepEqual(
@@ -55,10 +64,25 @@ test("a task is durable, generation-checked and projected without resume handles
   store.close();
   const reopened = new TaskStore(profile);
   t.after(() => reopened.close());
-  assert.equal(statSync(join(profile, "tasks", "state.sqlite")).mode & 0o777, 0o600);
-  assert.deepEqual(reopened.get(task.id), { ...task, generation: 2, sessionRef: null });
-  assert.throws(() => reopened.update(task.id, 1, { state: "completed" }), /Stale/);
-  reopened.insert({ ...task, id: randomUUID(), worktree: "/another", state: "completed" });
+  assert.equal(
+    statSync(join(profile, "tasks", "state.sqlite")).mode & 0o777,
+    0o600,
+  );
+  assert.deepEqual(reopened.get(task.id), {
+    ...task,
+    generation: 2,
+    sessionRef: null,
+  });
+  assert.throws(
+    () => reopened.update(task.id, 1, { state: "completed" }),
+    /Stale/,
+  );
+  reopened.insert({
+    ...task,
+    id: randomUUID(),
+    worktree: "/another",
+    state: "completed",
+  });
   reopened.interruptRunning();
   assert.deepEqual(
     reopened.list().map((t) => t.state),
@@ -109,7 +133,12 @@ function oldStore(profile: string, version: number, projects: string[] = []) {
 test("a v3 store with two folders named api upgrades to v4 with distinct keys", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v3-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 3, ["/work/billing/api", "/work/web/api", "/work/web/api", "/gone/solo"]);
+  oldStore(profile, 3, [
+    "/work/billing/api",
+    "/work/web/api",
+    "/work/web/api",
+    "/gone/solo",
+  ]);
   const store = new TaskStore(profile);
   t.after(() => store.close());
   const repositories = store.repositories();
@@ -268,6 +297,66 @@ test("insert numbers per repository, rotates the crew and burns nothing on failu
   );
 });
 
+test("promote turns an answered read-only task into an editing one once, and only for its generation", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-promote-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const question = {
+    ...record("/work/alpha", "/w/q"),
+    readOnly: true,
+    state: "awaiting-input" as const,
+    sessionRef: "x",
+  };
+  const changes = {
+    brief: "Do it",
+    mode: "ordinary" as const,
+    backend: "pi" as const,
+    provider: "p2",
+    account: "a2",
+    model: "m2",
+  };
+  store.insert(question);
+  assert.throws(
+    () => store.promote(question.id, 1, changes),
+    /no longer available/,
+  );
+  store.saveAnswer(question.id, 1, "Findings");
+  assert.throws(
+    () => store.promote(question.id, 2, changes),
+    /no longer available/,
+  );
+  assert.equal(store.get(question.id)?.readOnly, true);
+  const promoted = store.promote(question.id, 1, changes);
+  assert.deepEqual(
+    { ...promoted },
+    {
+      ...question,
+      ...changes,
+      readOnly: false,
+      generation: 2,
+      sessionRef: null,
+      state: "starting",
+    },
+  );
+  assert.throws(
+    () => store.promote(question.id, 1, changes),
+    /no longer available/,
+  );
+  assert.throws(
+    () => store.promote(question.id, 2, changes),
+    /no longer available/,
+  );
+  assert.equal(store.list().length, 1);
+  const editing = record("/work/alpha", "/w/e");
+  store.insert(editing);
+  store.saveAnswer(editing.id, 1, "Findings");
+  assert.throws(
+    () => store.promote(editing.id, 1, changes),
+    /no longer available/,
+  );
+});
+
 test("v8 migration keeps independent rotation and persists a linked task's origin and crew", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-findings-v8-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
@@ -284,13 +373,18 @@ test("v8 migration keeps independent rotation and persists a linked task's origi
   original.saveAnswer(first.id, first.generation, "Settled answer");
   original.close();
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
-  db.exec("ALTER TABLE tasks DROP COLUMN originTaskId; PRAGMA user_version = 8");
+  db.exec(
+    "ALTER TABLE tasks DROP COLUMN originTaskId; PRAGMA user_version = 8",
+  );
   db.close();
   const store = new TaskStore(profile);
   const child = record(repository.path, "/w/child");
   assert.throws(
     () =>
-      store.insert(child, { repositoryId: repository.id, source: { ...source, generation: 2 } }),
+      store.insert(child, {
+        repositoryId: repository.id,
+        source: { ...source, generation: 2 },
+      }),
     /no longer available/,
   );
   store.insert(child, { repositoryId: repository.id, source });
@@ -299,7 +393,9 @@ test("v8 migration keeps independent rotation and persists a linked task's origi
   const reopened = new TaskStore(profile);
   t.after(() => reopened.close());
   assert.deepEqual(
-    reopened.list().map(({ key, crew, originTaskId }) => [key, crew, originTaskId]),
+    reopened
+      .list()
+      .map(({ key, crew, originTaskId }) => [key, crew, originTaskId]),
     [
       ["ALP-3", "ne", undefined],
       ["ALP-2", "he", first.id],
@@ -326,7 +422,10 @@ test("repository action permission persists by ID, defaults to ask, and is remov
     { ...trusted, prefix: "BIL", actionPermissionMode: "auto-allow" },
     other,
   ]);
-  assert.equal(reopened.registerRepository(trusted.path).actionPermissionMode, "auto-allow");
+  assert.equal(
+    reopened.registerRepository(trusted.path).actionPermissionMode,
+    "auto-allow",
+  );
   const key = `repository:${trusted.id}:action-permission`;
   assert.equal(reopened.getSetting(key), '"auto-allow"');
   reopened.removeRepository(trusted.id);
@@ -337,13 +436,19 @@ test("repository action permission persists by ID, defaults to ask, and is remov
 });
 
 test("task action permission uses the current editing generation and fails closed on invalid settings", (t) => {
-  const profile = mkdtempSync(join(tmpdir(), "aetheris-action-permission-task-"));
+  const profile = mkdtempSync(
+    join(tmpdir(), "aetheris-action-permission-task-"),
+  );
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const store = new TaskStore(profile);
   t.after(() => store.close());
   const { id, path } = store.registerRepository("/work/trusted");
   const editing = { ...record(path, "/w/edit"), state: "active" } as const;
-  const readOnly = { ...record(path, "/w/read"), state: "active", readOnly: true } as const;
+  const readOnly = {
+    ...record(path, "/w/read"),
+    state: "active",
+    readOnly: true,
+  } as const;
   store.insert(editing);
   store.insert(readOnly);
   store.setRepositoryActionPermission(id, "auto-allow");
@@ -353,7 +458,12 @@ test("task action permission uses the current editing generation and fails close
   assert.throws(() => store.removeRepository(id), /has tasks/);
   assert.equal(store.taskActionPermissionMode(editing.id, 1), "auto-allow");
 
-  for (const malformed of ['"allow"', "true", '{"mode":"auto-allow"}', "auto-allow"]) {
+  for (const malformed of [
+    '"allow"',
+    "true",
+    '{"mode":"auto-allow"}',
+    "auto-allow",
+  ]) {
     store.setSetting(`repository:${id}:action-permission`, malformed);
     assert.equal(store.repositories()[0].actionPermissionMode, "ask");
     assert.equal(store.taskActionPermissionMode(editing.id, 1), "ask");
@@ -399,7 +509,11 @@ test("repository changes are guarded and settings round-trip", (t) => {
 test("a v7 store preserves answers, replaces only its owner's latest attachment set atomically, and survives restart", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-attachments-v7-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  const task = { ...record("/repo", "/work/a"), state: "active", readOnly: true } as const;
+  const task = {
+    ...record("/repo", "/work/a"),
+    state: "active",
+    readOnly: true,
+  } as const;
   const other = record("/repo", "/work/b");
   const setup = new TaskStore(profile);
   setup.insert(task);
@@ -413,7 +527,10 @@ test("a v7 store preserves answers, replaces only its owner's latest attachment 
   db.close();
 
   const first = new TaskStore(profile);
-  assert.equal(first.list().find(({ id }) => id === task.id)?.answer, "Kept on upgrade");
+  assert.equal(
+    first.list().find(({ id }) => id === task.id)?.answer,
+    "Kept on upgrade",
+  );
   const image = {
     id: randomUUID(),
     kind: "image",
@@ -434,13 +551,19 @@ test("a v7 store preserves answers, replaces only its owner's latest attachment 
   const saved = () => second.list().find(({ id }) => id === task.id);
   assert.deepEqual(saved()?.attachments, [image]);
   assert.equal(saved()?.answerHasAttachments, true);
-  assert.deepEqual(second.attachment(task.id, image.id), Uint8Array.from(snapshot.bytes));
+  assert.deepEqual(
+    second.attachment(task.id, image.id),
+    Uint8Array.from(snapshot.bytes),
+  );
   const replacement = {
     image: { ...image, id: randomUUID(), name: "b.png" },
     bytes: Buffer.from([4]),
   };
   // Fail inside the transaction after deleting the old set and inserting one new member.
-  assert.throws(() => second.saveAttachments(task.id, 1, [replacement, replacement]), /UNIQUE/);
+  assert.throws(
+    () => second.saveAttachments(task.id, 1, [replacement, replacement]),
+    /UNIQUE/,
+  );
   assert.deepEqual(saved()?.attachments, [image]);
   second.saveAttachments(task.id, 1, [replacement]);
   assert.equal(second.attachment(task.id, image.id), null);
