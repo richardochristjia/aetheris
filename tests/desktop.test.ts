@@ -394,7 +394,7 @@ async function approveNotes(t: TestContext, project: string, profile: string) {
   await button(/^Workflow$/).click();
   await page.getByText("skipped", { exact: true }).waitFor();
   await button("Graph").click();
-  await page.getByText("Ship Plan 1", { exact: true }).waitFor();
+  await page.getByText("Ship Plan", { exact: true }).waitFor();
   await button(/^Session$/).click();
   return { app, page, button };
 }

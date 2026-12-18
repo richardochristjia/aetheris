@@ -43,3 +43,34 @@ export const errorText = (reason: unknown, fallback: string) =>
 /** "AET-7: a.ts, b.ts and 2 more": the task that changed the same files. */
 export const overlapFiles = ({ files, more }: TaskOverlap) =>
   `${files.join(", ")}${more ? ` and ${more} more` : ""}`;
+
+type Helper = NonNullable<TaskSummary["workflow"]>["helpers"][number];
+export interface HelperNode {
+  helper: Helper;
+  children: HelperNode[];
+}
+
+/** Nest helpers under their parent; a missing parent makes a root, and a cycle is cut where it closes. */
+export function helperTree(helpers: Helper[]): HelperNode[] {
+  const ids = new Set(helpers.map((h) => h.id));
+  const kids = new Map<number | undefined, Helper[]>();
+  for (const h of helpers) {
+    const key = h.parentId !== undefined && ids.has(h.parentId) ? h.parentId : undefined;
+    kids.set(key, [...(kids.get(key) ?? []), h]);
+  }
+  const seen = new Set<number>();
+  const build = (parent: number | undefined): HelperNode[] =>
+    (kids.get(parent) ?? []).flatMap((helper) => {
+      if (seen.has(helper.id)) return [];
+      seen.add(helper.id);
+      return [{ helper, children: build(helper.id) }];
+    });
+  const roots = build(undefined);
+  // A pure cycle has no root: surface each unseen member as a root so nothing disappears.
+  for (const helper of helpers) {
+    if (seen.has(helper.id)) continue;
+    seen.add(helper.id);
+    roots.push({ helper, children: build(helper.id) });
+  }
+  return roots;
+}
