@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { AGENTS } from "../src/renderer/home/Avatar";
+import { helperTree } from "../src/renderer/task-labels";
 import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
 import {
@@ -1593,4 +1594,23 @@ test("parseReport strips a trailing period from the link and ignores non-https",
     "https://git.example.com/o/r/pulls/7",
   );
   assert.equal(parseReport("see http://example.com/o/r/pull/7").pr?.url, undefined);
+});
+
+test("helperTree nests by parent, roots a missing parent and cuts cycles", () => {
+  const h = (id: number, parentId?: number) => ({
+    id,
+    parentId,
+    name: `H${id}`,
+    state: "running" as const,
+  });
+  const shape = (nodes: ReturnType<typeof helperTree>): unknown =>
+    nodes.map((n) => [n.helper.id, shape(n.children)]);
+  assert.deepEqual(shape(helperTree([h(1), h(2, 1), h(3, 2), h(4, 9)])), [
+    [1, [[2, [[3, []]]]]],
+    [4, []],
+  ]);
+  assert.deepEqual(shape(helperTree([h(1, 2), h(2, 1), h(3, 3)])), [
+    [1, [[2, []]]],
+    [3, []],
+  ]);
 });
