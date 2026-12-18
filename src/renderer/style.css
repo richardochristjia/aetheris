@@ -3821,8 +3821,9 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
 .hm-diff b {
   font-weight: 400;
 }
-.hm-plan-tabs {
+.hm-result-tabs {
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* Task record: Workflow and Graph tabs. */

@@ -102,7 +102,7 @@ export function ResultView({
         </div>
       )}
       {tabs.length > 1 && (
-        <div className="hm-plan-tabs" role="tablist" aria-label="Result sections">
+        <div className="hm-plan-tabs hm-result-tabs" role="tablist" aria-label="Result sections">
           {tabs.map((t) => (
             <button
               key={t.id}
