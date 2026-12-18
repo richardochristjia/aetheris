@@ -22,6 +22,8 @@ import {
   resumeRequest,
   type ResumeRequest,
   response,
+  linkRequest,
+  type LinkRequest,
   reviewRequest,
   type Response,
   type ReviewRequest,
@@ -368,6 +370,21 @@ export class TaskRunner {
   async openReview(input: ReviewRequest) {
     const { session, review } = reviewRequest.parse(input);
     return this.conversation(session).openReview(review);
+  }
+
+  /** Only an https link the worker wrote in this task's own reply may be opened. */
+  openLink(input: LinkRequest) {
+    const { taskId, url } = linkRequest.parse(input);
+    if (!url.startsWith("https://")) throw new Error("Only https links open.");
+    const live = this.conversations.get(taskId);
+    const texts = [
+      live?.view().text,
+      live?.answer(),
+      this.store.list().find((t) => t.id === taskId)?.answer,
+    ];
+    if (!texts.some((text) => text?.includes(url)))
+      throw new Error("This link isn't in the task's report.");
+    return url;
   }
 
   private prompt(key: SessionKey, input: string | WorkflowInvocation) {

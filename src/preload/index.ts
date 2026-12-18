@@ -29,4 +29,5 @@ contextBridge.exposeInMainWorld("aetheris", {
   control: (input) => ipcRenderer.invoke("tasks:control", input),
   respond: (input) => ipcRenderer.invoke("tasks:respond", input),
   openReview: (input) => ipcRenderer.invoke("tasks:review", input),
+  openLink: (input) => ipcRenderer.invoke("tasks:open-link", input),
 } satisfies DesktopBridge);
