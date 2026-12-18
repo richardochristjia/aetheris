@@ -1,7 +1,10 @@
 import { type ReactNode, type SubmitEvent, useCallback, useEffect, useId, useState } from "react";
 import type { Briefing, BriefingModel, TaskSummary } from "../shared/contracts";
 import { CardFooter, CardFrame } from "./home/CardFrame";
+import { clockTime } from "./home/model";
 import { errorText } from "./task-labels";
+
+const SUGGESTED = ["What needs my attention?", "Is it safe to merge?", "What changed?"];
 
 export function FirstMate({
   task,
@@ -19,6 +22,7 @@ export function FirstMate({
   const [result, setResult] = useState<Briefing>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const [asked, setAsked] = useState<{ text: string; at: number }>();
   const model = models?.[index];
 
   const refresh = useCallback(async () => {
@@ -37,10 +41,10 @@ export function FirstMate({
     void refresh();
   }, [refresh]);
 
-  async function ask(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!model || pending || !question.trim()) return;
+  async function ask(text: string) {
+    if (!model || pending || !text.trim()) return;
     setPending(true);
+    setAsked({ text, at: Date.now() });
     setError(undefined);
     setResult(undefined);
     const { backend, provider, model: name, account } = model;
@@ -50,7 +54,7 @@ export function FirstMate({
           taskId: task.id,
           generation: task.generation,
           selection: { backend, provider, model: name, account },
-          question,
+          question: text,
         }),
       );
     } catch (reason) {
@@ -66,15 +70,7 @@ export function FirstMate({
         header={header}
         footer={
           models && (
-            <CardFooter
-              feedback={
-                error ? (
-                  <p role="alert">{error}</p>
-                ) : (
-                  pending && <p role="status">Checking the task snapshot…</p>
-                )
-              }
-            >
+            <CardFooter feedback={error && <p role="alert">{error}</p>}>
               <button type="button" className="hm-cbtn" onClick={refresh} disabled={pending}>
                 Refresh connections
               </button>
@@ -96,9 +92,30 @@ export function FirstMate({
         {!models ? (
           <p role="status">Checking Pi and Claude connections…</p>
         ) : model ? (
-          <form id={formId} onSubmit={ask}>
+          <form
+            id={formId}
+            onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
+              event.preventDefault();
+              void ask(question);
+            }}
+          >
             <fieldset disabled={pending}>
               <h3>First Mate</h3>
+              <div className="rec-chips">
+                {SUGGESTED.map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    className="rec-chip"
+                    onClick={() => {
+                      setQuestion(text);
+                      void ask(text);
+                    }}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
               <label>
                 Account and model
                 <select
@@ -134,9 +151,8 @@ export function FirstMate({
                 />
               </label>
               <p className="muted">
-                The provider receives your question and a snapshot of task status. Keep secrets out
-                of your question. Usage may incur charges. First Mate can’t run tools or approve
-                work.
+                Sends your question and a snapshot of task status. No tools, no approvals. Keep
+                secrets out.
               </p>
             </fieldset>
           </form>
@@ -145,18 +161,38 @@ export function FirstMate({
             Connect Pi or Claude to ask a question. You can still inspect this task.
           </p>
         )}
-        <div aria-live="polite">
-          {result && (
+        <div aria-live="polite" className="rec-chat">
+          {asked && (pending || result || error) && <p className="rec-ask">{asked.text}</p>}
+          {pending && (
+            <p role="status" className="rec-reply">
+              <span className="rec-xe">Xe</span>
+              <span>
+                Checking the task snapshot
+                <span className="rec-dots" aria-hidden="true" />
+              </span>
+            </p>
+          )}
+          {result && asked && (
             <>
-              <p className="message">{result.answer}</p>
-              <h3>Evidence when you asked</h3>
-              <ul>
+              <div className="rec-reply">
+                <span className="rec-xe">Xe</span>
+                <p className="message">
+                  <span>{result.answer}</span>{" "}
+                  {result.citations.map(({ id }, i) => (
+                    <sup key={id} className="rec-cite">
+                      {i + 1}
+                    </sup>
+                  ))}
+                </p>
+              </div>
+              <h3>Evidence when you asked · {clockTime(asked.at)}</h3>
+              <ol className="rec-evidence">
                 {result.citations.map(({ id, fact }) => (
                   <li key={id} className="metadata">
                     {fact}
                   </li>
                 ))}
-              </ul>
+              </ol>
             </>
           )}
         </div>
