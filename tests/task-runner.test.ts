@@ -159,6 +159,8 @@ test("findings start promotes the answered question in place, keeping its id, ke
   );
   await assert.rejects(runner.startTask({ ...start, readOnly: true }), /Findings source/);
   await assert.rejects(runner.startTask({ ...start, base: "main" }), /Findings source/);
+  const other = await runner.registerRepository(gitFixture(t).project);
+  await assert.rejects(runner.startTask({ ...start, repositoryId: other.id }), /Findings source/);
   // A failed worker or Forge check leaves the question task as it was.
   await assert.rejects(runner.startTask({ ...start, model: "gone" }), /available worker/);
   await assert.rejects(runner.startTask({ ...start, mode: "forge" }), /Forge is unavailable/);
@@ -168,7 +170,8 @@ test("findings start promotes the answered question in place, keeping its id, ke
   await assert.rejects(runner.startTask(start), /model is no longer available/);
   adapter.discover = discover;
   unchanged();
-  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+  const worktrees = git(project, "worktree", "list");
+  assert.equal(worktrees.split("\n").length, 2);
 
   const promoted = await runner.startTask(start);
   assert.deepEqual(
@@ -178,13 +181,13 @@ test("findings start promotes the answered question in place, keeping its id, ke
   assert.equal(promoted.originTaskId, undefined);
   assert.equal(runner.list().length, 1);
   assert.deepEqual(answers, [start.brief]);
-  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+  assert.equal(git(project, "worktree", "list"), worktrees);
   await assert.rejects(runner.startTask(start), /Findings source/);
   await runner.shutdown();
   const store = new TaskStore(profile);
   t.after(() => store.close());
   const row = store.get(question.id);
-  assert.equal(row?.worktree, store.get(question.id)?.worktree);
+  assert.ok(worktrees.includes(row?.worktree ?? "?"));
   assert.deepEqual(
     [row?.readOnly, row?.brief, row?.generation, row?.model],
     [false, start.brief, 2, selection.model],
@@ -263,6 +266,38 @@ test("promotion to Forge saves the baseline at the new generation and inherits n
   t.after(() => store.close());
   assert.ok(store.baseline(question.id));
   assert.notEqual(store.workflow(question.id)?.phase, "ordinary");
+});
+
+test("a failed Forge preflight or a missing worktree leaves the question waiting", async (t) => {
+  const { project, runner, adapter, question, start } = await answered(
+    t,
+    async (spec, context) => {
+      if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
+    },
+    "claude",
+  );
+  const unchanged = () =>
+    assert.deepEqual(
+      runner.list().map((r) => [r.id, r.readOnly, r.generation, r.state]),
+      [[question.id, true, 1, "active"]],
+    );
+  const preflight = adapter.preflightWorkflow;
+  adapter.preflightWorkflow = async () => {
+    throw new SessionError("Forge skills are missing.");
+  };
+  await assert.rejects(runner.startTask({ ...start, mode: "forge" }), /Forge skills are missing/);
+  adapter.preflightWorkflow = preflight;
+  unchanged();
+  git(
+    project,
+    "worktree",
+    "remove",
+    "--force",
+    git(project, "worktree", "list").split("\n")[1].split(" ")[0],
+  );
+  await assert.rejects(runner.startTask(start), /Original worktree unavailable/);
+  unchanged();
+  await runner.shutdown();
 });
 
 test("a failed open after promotion marks the same task failed", async (t) => {

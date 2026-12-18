@@ -56,18 +56,9 @@ test("a task is durable, generation-checked and projected without resume handles
   const reopened = new TaskStore(profile);
   t.after(() => reopened.close());
   assert.equal(statSync(join(profile, "tasks", "state.sqlite")).mode & 0o777, 0o600);
-  assert.deepEqual(reopened.get(task.id), {
-    ...task,
-    generation: 2,
-    sessionRef: null,
-  });
+  assert.deepEqual(reopened.get(task.id), { ...task, generation: 2, sessionRef: null });
   assert.throws(() => reopened.update(task.id, 1, { state: "completed" }), /Stale/);
-  reopened.insert({
-    ...task,
-    id: randomUUID(),
-    worktree: "/another",
-    state: "completed",
-  });
+  reopened.insert({ ...task, id: randomUUID(), worktree: "/another", state: "completed" });
   reopened.interruptRunning();
   assert.deepEqual(
     reopened.list().map((t) => t.state),
@@ -430,11 +421,7 @@ test("task action permission uses the current editing generation and fails close
   t.after(() => store.close());
   const { id, path } = store.registerRepository("/work/trusted");
   const editing = { ...record(path, "/w/edit"), state: "active" } as const;
-  const readOnly = {
-    ...record(path, "/w/read"),
-    state: "active",
-    readOnly: true,
-  } as const;
+  const readOnly = { ...record(path, "/w/read"), state: "active", readOnly: true } as const;
   store.insert(editing);
   store.insert(readOnly);
   store.setRepositoryActionPermission(id, "auto-allow");
@@ -490,11 +477,7 @@ test("repository changes are guarded and settings round-trip", (t) => {
 test("a v7 store preserves answers, replaces only its owner's latest attachment set atomically, and survives restart", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-attachments-v7-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  const task = {
-    ...record("/repo", "/work/a"),
-    state: "active",
-    readOnly: true,
-  } as const;
+  const task = { ...record("/repo", "/work/a"), state: "active", readOnly: true } as const;
   const other = record("/repo", "/work/b");
   const setup = new TaskStore(profile);
   setup.insert(task);
