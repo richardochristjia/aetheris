@@ -97,3 +97,5 @@ Entries are added or amended **only with human approval**.
 - (tasks) An unavailable configured worker default requires an explicit replacement before a new editing task starts.
 - (home) Home cards render a worker's lettered text questions as a stepped option flow and send the picks as one labelled reply.
 - (home) Home's plan card renders a plan's sections as Overview, Phases, Criteria, Tests and Decisions tabs.
+- (home) A result card shows the worker's final report as Summary, Your call, Checks and Changes tabs.
+- (delivery) Aetheris opens a pull request link only when it is an https link found in that task's final reply.
