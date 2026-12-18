@@ -2388,9 +2388,51 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   const record = recordOf(page);
   await record.getByRole("button", { name: "Workflow", exact: true }).click();
   await record.getByRole("button", { name: "Show the card" }).waitFor();
+  assert.equal(await record.locator(".rec-tiles li").count(), 4);
+  assert.equal(await record.locator(".rec-tiles li[data-state=current]").count(), 1);
+  await record.locator(".rec-tier .hm-pill-ok").waitFor();
+  await record.locator(".rec-bar i").first().waitFor();
+  await record.locator(".rec-steps .rec-mark").first().waitFor();
+  await record.getByText("Aetheris never merges").waitFor();
   await record.getByRole("button", { name: "Graph", exact: true }).click();
   await record.getByText("Ship Plan", { exact: true }).waitFor();
   assert.ok((await record.locator("ul li ul li").count()) > 0, "helpers nest under the worker");
+  await record.locator(".rec-count").waitFor();
+  await record.locator(".rec-dot").first().waitFor();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(
+    await record
+      .locator(".rec-dot")
+      .evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName)),
+    await record.locator(".rec-dot").evaluateAll((els) => els.map(() => "none")),
+  );
+  await app.close();
+});
+
+test("desktop: a running task's Session shows the live strip and First Mate answers with chips", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Check the repository", "pi");
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Check the repository/ })
+    .click();
+  const record = recordOf(page);
+  await button(/^Session$/).click();
+  await record.locator(".rec-live").waitFor();
+  await record.locator(".rec-live .rec-dot").waitFor();
+  await record.getByRole("button", { name: "Steer now" }).waitFor();
+  await record.getByRole("button", { name: "Queue follow-up" }).waitFor();
+  await record.getByRole("button", { name: "First Mate", exact: true }).click();
+  await record.getByRole("button", { name: "What changed?" }).click();
+  await record.locator(".rec-ask", { hasText: "What changed?" }).waitFor();
+  await record.locator(".rec-reply .rec-xe").first().waitFor();
+  await record.getByRole("heading", { name: /^Evidence when you asked/ }).waitFor();
+  assert.ok((await record.locator(".rec-cite").count()) > 0);
+  assert.equal(
+    await record.locator(".rec-cite").count(),
+    await record.locator(".rec-evidence li").count(),
+  );
   await app.close();
 });
 
