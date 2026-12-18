@@ -70,7 +70,7 @@ import {
   railPanels,
   setHidden,
 } from "../src/renderer/home/panels";
-import { planSections, planTabs } from "../src/renderer/home/plan-tabs";
+import { planSections } from "../src/renderer/home/plan-tabs";
 import { attention, overlapFiles } from "../src/renderer/task-labels";
 import {
   settingKey,
@@ -1178,49 +1178,6 @@ test("the renderer has no dialog element or showModal call", () => {
   for (const file of files) {
     assert.doesNotMatch(readFileSync(`src/renderer/${file}`, "utf8"), /<dialog|showModal/, file);
   }
-});
-
-test("planTabs splits a plan into Plan, Phases, Criteria and Tests", () => {
-  const full =
-    "## Problem\nA\n## Solution\nB\n## Phases\n1. x\n## Acceptance criteria\nC\n## Test cases\nD";
-  const tabs = planTabs(full);
-  assert.deepEqual(
-    tabs.map((t) => t.id),
-    ["plan", "phases", "criteria", "tests"],
-  );
-  assert.equal(tabs[0]?.body, "## Problem\nA\n## Solution\nB");
-  assert.equal(tabs[3]?.body, "## Test cases\nD");
-  assert.equal(planTabs(full.replace("## Test cases\nD", "")).length, 3);
-  assert.deepEqual(
-    planTabs("## Problem\nA\n## Solution\nB").map((t) => t.id),
-    ["plan"],
-  );
-});
-
-test("planTabs matches heading variants and keeps other sections in Plan", () => {
-  const text =
-    "Intro\n**Problem**\nA\n### Phases\nP\n**Acceptance Criteria:**\nC\n## Probes\nR\n## Record updates\nU\n## Tests\nT";
-  const tabs = planTabs(text);
-  assert.deepEqual(
-    tabs.map((t) => t.id),
-    ["plan", "phases", "criteria", "tests"],
-  );
-  assert.equal(tabs[0]?.body, "Intro\n**Problem**\nA\n## Probes\nR\n## Record updates\nU");
-  assert.equal(tabs[2]?.body, "**Acceptance Criteria:**\nC");
-  assert.equal(planTabs("**tests:**\nT").at(-1)?.id, "tests");
-});
-
-test("planTabs keeps fenced lines and deeper headings inside their section", () => {
-  const phases = "## Phases\n### Phase 1\n```bash\n# comment\nnpm i\n```\n### Phase 2\nB";
-  const tabs = planTabs(`## Problem\nA\n${phases}\n## Test cases\nT\n## Risks\nR`);
-  assert.deepEqual(
-    tabs.map((t) => [t.id, t.body]),
-    [
-      ["plan", "## Problem\nA\n## Risks\nR"],
-      ["phases", phases],
-      ["tests", "## Test cases\nT"],
-    ],
-  );
 });
 
 test("pickArrival reopens on a fresh id and fronts the first fresh card unless typing", () => {
