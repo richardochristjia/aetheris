@@ -73,7 +73,7 @@ interface Split {
   lines: string[];
   heading: boolean;
 }
-/** Same heading rules as planTabs: fenced code is never a heading, a deeper heading stays in a named section. */
+/** Fenced code is never a heading, a deeper heading stays in a named section. */
 function split(text: string): Split[] {
   const out: Split[] = [{ key: "other", lines: [], heading: false }];
   let level = 0;
@@ -118,7 +118,7 @@ function groupFiles(all: string[]): PlanSections["files"] {
   return [...groups].map(([folder, files]) => ({ folder, files }));
 }
 
-const parse = (text: string): Root =>
+export const parse = (text: string): Root =>
   fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 const slice = (src: string, node: { position?: RootContent["position"] }) =>
   node.position ? src.slice(node.position.start.offset, node.position.end.offset) : "";
@@ -293,11 +293,7 @@ export function planSections(text: string): PlanSections {
   const decisionsBody = body("decisions");
   const decisions = decisionsBody ? decisionsOf(decisionsBody) : [];
 
-  const rest = [...bodies]
-    .filter(([k]) => k === "other")
-    .map(([, v]) => v.trim())
-    .filter(Boolean)
-    .join("\n");
+  const rest = body("other") ?? "";
   const all = filesIn(text);
   const probes = body("probes");
   const stats = [
