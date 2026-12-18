@@ -560,6 +560,13 @@ export function questionLine(task: TaskSummary): {
   const answered = `${name} answered (${task.key})`;
   if (task.state === "failed" && !task.answer && !task.answerHasAttachments)
     return { text: task.issue ?? "Could not finish the reader.", showCard: false, failed: true };
+  // Use findings promoted the answered question in place: the card is now the editing run.
+  if (!task.readOnly)
+    return {
+      text: `${task.key} continues as an editing task`,
+      showCard: Boolean(attention(task)),
+      failed: false,
+    };
   if (task.state === "stopped")
     return { text: `${task.key} was dropped`, showCard: false, failed: false };
   if (task.state === "completed") return { text: answered, showCard: false, failed: false };
