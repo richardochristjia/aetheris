@@ -358,24 +358,28 @@ export class TaskStore {
     const current = this.get(id);
     if (!current) throw new Error(unavailable);
     const next = task.parse({ ...current, ...changes });
-    const result = this.db
-      .prepare(`UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
-      provider = $provider, account = $account, model = $model, generation = generation + 1,
-      sessionRef = NULL, workflow = NULL, state = 'starting'
-      WHERE id = $id AND generation = $expected AND readOnly = 1
-        AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
-        AND length(trim(answer)) > 0`)
-      .run({
-        id,
-        expected: expectedGeneration,
-        brief: next.brief,
-        mode: next.mode,
-        backend: next.backend,
-        provider: next.provider,
-        account: next.account,
-        model: next.model,
-      });
-    if (result.changes !== 1) throw new Error(unavailable);
+    this.transaction(() => {
+      const result = this.db
+        .prepare(`UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
+        provider = $provider, account = $account, model = $model, generation = generation + 1,
+        sessionRef = NULL, workflow = NULL, answerAttachmentId = NULL, state = 'starting'
+        WHERE id = $id AND generation = $expected AND readOnly = 1
+          AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
+          AND length(trim(answer)) > 0`)
+        .run({
+          id,
+          expected: expectedGeneration,
+          brief: next.brief,
+          mode: next.mode,
+          backend: next.backend,
+          provider: next.provider,
+          account: next.account,
+          model: next.model,
+        });
+      if (result.changes !== 1) throw new Error(unavailable);
+      // The question's images belong to its answer, not to the editing run.
+      this.db.prepare("DELETE FROM attachments WHERE taskId = ?").run(id);
+    });
     const promoted = this.get(id);
     if (!promoted) throw new Error(unavailable);
     return promoted;
