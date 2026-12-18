@@ -1,8 +1,16 @@
-import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
-import { errorText, overlapFiles } from "../task-labels";
+import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
@@ -17,6 +25,8 @@ import {
 import { type PlanTabId, planSections } from "./plan-tabs";
 import { PlanView } from "./PlanView";
 import { QuestionFlow } from "./QuestionFlow";
+import { parseReport } from "./result-report";
+import { ResultView } from "./ResultView";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
 export interface CardApi {
@@ -75,6 +85,7 @@ export function CardBody({
     setHasFindings(Boolean(shownAnswer && answerBody.current?.textContent?.trim()));
   }, [shownAnswer]);
   const typed = text.trim();
+  const report = useMemo(() => parseReport(conversation?.text ?? ""), [conversation?.text]);
 
   async function run(request: () => Promise<void>, sentText?: string, notify = true) {
     if (busy) return;
@@ -387,58 +398,28 @@ export function CardBody({
     case "result": {
       const review = conversation?.review;
       const mode = card.task.workflow?.delivery?.mode;
+      const link = report.pr?.url;
       head = card.delivery;
       body = (
-        <>
-          {!!conversation?.attachments?.length && (
-            <>
-              <AttachmentGallery taskId={card.task.id} images={conversation.attachments} />
-              {conversation.text && <AnswerMarkdown text={conversation.text} />}
-            </>
-          )}
-          {card.diff && card.diff.files.length > 0 && (
-            <section className="hm-card-section" aria-label="Changed">
-              <h3>Changed</h3>
-              <ul>
-                {card.diff.files.map((file) => (
-                  <li key={file.path}>
-                    {file.path}{" "}
-                    <span className="hm-diff">
-                      +{file.added} −{file.removed}
-                    </span>
-                  </li>
-                ))}
-                {card.diff.more > 0 && <li>and {card.diff.more} more</li>}
-              </ul>
-            </section>
-          )}
-          {card.task.overlaps && (
-            <section className="hm-card-section" aria-label="Overlap">
-              <h3>Also changed in</h3>
-              <ul>
-                {card.task.overlaps.map((overlap) => (
-                  <li key={overlap.key}>
-                    {overlap.key}: {overlapFiles(overlap)}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {card.checked.length > 0 && (
-            <section className="hm-card-section" aria-label="Checked">
-              <h3>Checked</h3>
-              <ul>
-                {card.checked.map((step) => (
-                  <li key={step}>✓ {step}</li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </>
+        <ResultView
+          card={card}
+          report={report}
+          text={conversation?.text}
+          onReply={(prefill) => {
+            setText(prefill);
+            setChatView("Card");
+            requestAnimationFrame(() => replyRef.current?.focus());
+          }}
+        />
       );
       leading = (
         <button type="button" className="hm-cbtn" onClick={api.dismiss}>
           Close task
+        </button>
+      );
+      const open = (
+        <button type="button" className="hm-cbtn" onClick={api.open}>
+          Open task
         </button>
       );
       next = (
@@ -449,7 +430,25 @@ export function CardBody({
               {send(false)}
             </form>
           )}
-          {mode && PR_MODES.includes(mode) ? (
+          {link ? (
+            <>
+              {open}
+              <button
+                type="button"
+                className="hm-cbtn hm-cbtn-primary"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () => window.aetheris.openLink({ taskId: card.task.id, url: link }),
+                    undefined,
+                    false,
+                  )
+                }
+              >
+                Open pull request{report.pr?.number ? ` #${report.pr.number}` : ""} ↗
+              </button>
+            </>
+          ) : mode && PR_MODES.includes(mode) ? (
             <button type="button" className="hm-cbtn hm-cbtn-primary" onClick={api.open}>
               Open task ↗
             </button>

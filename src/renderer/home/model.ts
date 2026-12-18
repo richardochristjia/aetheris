@@ -963,7 +963,10 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         stamp: reply ? `${reply.id}:${reply.revision}` : "end",
         kind: "result",
         word: "result",
-        title: images && !work && !delivered ? `${name} attached images` : `${name} has work ready`,
+        title:
+          images && !work && !delivered
+            ? `${name} attached images`
+            : firstLine(task.brief, `${name} has work ready`),
         reply,
         delivery: images && !work && !delivered ? "result" : deliveryWords(task),
         diff: task.diff,
