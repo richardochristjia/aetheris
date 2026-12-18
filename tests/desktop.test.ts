@@ -2311,7 +2311,7 @@ test("desktop: an antigravity check-in reply is echoed and a card put aside leav
 
 test("desktop: result cards read the delivery and offer the matching action", async (t) => {
   for (const [brief, words, action] of [
-    ["Prepare changes [pr]", "delivered · pull request", "Open task ↗"],
+    ["Prepare changes [pr]", "delivered · pull request", "Open pull request"],
     ["Prepare changes", "local branch", "Review changes"],
   ]) {
     const { profile, project } = gitFixture(t);
@@ -2329,6 +2329,91 @@ test("desktop: result cards read the delivery and offer the matching action", as
     assert.equal(await page.getByRole("button", { name: /merge/i }).count(), 0);
     await app.close();
   }
+});
+
+async function deliverNotes(t: TestContext, brief: string) {
+  const { profile, project } = gitFixture(t);
+  const launched = await launchWorkflow(t, project, profile);
+  const { page, button } = launched;
+  page.setDefaultTimeout(15000);
+  await startFrom(page, button, brief, "claude", "forge");
+  await reply(page).fill("Keep the dates");
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  const result = page.getByRole("article").filter({ hasText: "delivered" });
+  await result.waitFor();
+  return { ...launched, result };
+}
+
+test("desktop: the PR result card walks its tabs and opens the pull request", async (t) => {
+  const { app, page, result } = await deliverNotes(t, "Prepare changes [pr]");
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    Object.assign(globalThis, { opened });
+    shell.openExternal = async (url: string) => void opened.push(url);
+  });
+  await result.getByText("Notes keep their dates.").waitFor();
+  const alert = result.locator(".hm-alert");
+  const [a, b] = [await alert.boundingBox(), await result.locator(".hm-result-body").boundingBox()];
+  assert.ok(a && b);
+  assert.ok(Math.abs(a.x + a.width / 2 - (b.x + b.width / 2)) < 2, "alert is centred");
+  assert.equal(await result.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  // Review jumps to Your call, where Reply prefills the card's reply field.
+  await alert.getByRole("button", { name: "Review" }).click();
+  await result.getByRole("tab", { name: /Your call/, selected: true }).waitFor();
+  assert.equal(await result.locator(".hm-calls > li").count(), 2);
+  await result.getByRole("button", { name: "Reply" }).nth(1).click();
+  assert.equal(await reply(page).inputValue(), "About 2: ");
+  await result.getByRole("tab", { name: /Checks/ }).click();
+  await result.locator(".hm-step-marks li").first().waitFor();
+  await result.getByText("unit tests").waitFor();
+  await result.getByRole("tab", { name: /Changes/ }).click();
+  await result.locator(".hm-file-rows").first().waitFor();
+  await result.getByRole("button", { name: /^Open pull request/ }).click();
+  const link = "https://git.example.invalid/notes/repo/pull/19";
+  const opened = () => app.evaluate(() => (globalThis as { opened?: string[] }).opened);
+  for (let i = 0; i < 50 && !(await opened())?.length; i++) await page.waitForTimeout(100);
+  assert.deepEqual(await opened(), [link]);
+  // The record tabs read the same task: delivery on Workflow, nested helpers on Graph.
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Prepare changes/ })
+    .click();
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Workflow", exact: true }).click();
+  await record.getByRole("button", { name: "Show the card" }).waitFor();
+  await record.getByRole("button", { name: "Graph", exact: true }).click();
+  await record.getByText("Ship Plan", { exact: true }).waitFor();
+  assert.ok((await record.locator("ul li ul li").count()) > 0, "helpers nest under the worker");
+  await app.close();
+});
+
+test("desktop: opening a link that is not in the report is refused", async (t) => {
+  const { app, page } = await deliverNotes(t, "Prepare changes [pr]");
+  await app.evaluate(({ shell }) => {
+    shell.openExternal = async () => {
+      throw new Error("opened");
+    };
+  });
+  const message = await page.evaluate(async () => {
+    const [task] = await window.aetheris.listTasks();
+    const taskId = task?.id as string;
+    const urls = [
+      "https://evil.example.invalid/pull/1",
+      "http://git.example.invalid/notes/repo/pull/19",
+    ];
+    return Promise.all(
+      urls.map((url) =>
+        window.aetheris.openLink({ taskId, url }).then(
+          () => "opened",
+          (e: Error) => e.message,
+        ),
+      ),
+    );
+  });
+  for (const m of message) assert.doesNotMatch(m, /^opened/);
+  await app.close();
 });
 
 test("desktop: the window never gets narrower than the Tasks rail needs", async (t) => {
