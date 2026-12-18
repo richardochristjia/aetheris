@@ -118,9 +118,7 @@ export class TaskStore {
       }
       if (version <= 5)
         this.transaction(() =>
-          this.db.exec(
-            "ALTER TABLE tasks ADD COLUMN answer TEXT; PRAGMA user_version = 6;",
-          ),
+          this.db.exec("ALTER TABLE tasks ADD COLUMN answer TEXT; PRAGMA user_version = 6;"),
         );
       if (version <= 6)
         this.transaction(() =>
@@ -185,18 +183,12 @@ export class TaskStore {
     // Paths are stored as-is: a folder that no longer exists must not fail the upgrade.
     const rows = z
       .array(z.object({ rowid: z.int(), project: z.string() }))
-      .parse(
-        this.db
-          .prepare("SELECT rowid, project FROM tasks ORDER BY rowid")
-          .all(),
-      );
+      .parse(this.db.prepare("SELECT rowid, project FROM tasks ORDER BY rowid").all());
     const folders = [...new Set(rows.map((row) => row.project))];
     for (const path of folders)
       this.ensureRepository(
         path,
-        folders.some(
-          (other) => other !== path && folderOf(other) === folderOf(path),
-        ),
+        folders.some((other) => other !== path && folderOf(other) === folderOf(path)),
       );
     const counts = new Map<string, number>();
     const update = this.db.prepare(
@@ -209,9 +201,7 @@ export class TaskStore {
       update.run(id, number, index % 5, rowid);
     });
     for (const [id, count] of counts)
-      this.db
-        .prepare("UPDATE repositories SET next = ? WHERE id = ?")
-        .run(count + 1, id);
+      this.db.prepare("UPDATE repositories SET next = ? WHERE id = ?").run(count + 1, id);
     this.db.exec("PRAGMA user_version = 4");
   }
 
@@ -227,9 +217,7 @@ export class TaskStore {
     const name = displayName(path, names);
     const prefix = prefixFor(name, new Set(rows.map((row) => row.prefix)));
     this.db
-      .prepare(
-        "INSERT INTO repositories (id, name, path, prefix, next) VALUES (?, ?, ?, ?, 1)",
-      )
+      .prepare("INSERT INTO repositories (id, name, path, prefix, next) VALUES (?, ?, ?, ?, 1)")
       .run(randomUUID(), name, path, prefix);
     const created = this.findRepository("path", path);
     if (!created) throw new Error("Repository was not saved");
@@ -244,13 +232,8 @@ export class TaskStore {
     };
   }
 
-  private findRepository(
-    column: "id" | "path",
-    value: string,
-  ): Repository | undefined {
-    const row = this.db
-      .prepare(`${repositorySelect} WHERE r.${column} = ?`)
-      .get(value);
+  private findRepository(column: "id" | "path", value: string): Repository | undefined {
+    const row = this.db.prepare(`${repositorySelect} WHERE r.${column} = ?`).get(value);
     return row && this.projectRepository(row);
   }
 
@@ -276,9 +259,7 @@ export class TaskStore {
     this.transaction(() => {
       this.idleRepository(id);
       try {
-        this.db
-          .prepare("UPDATE repositories SET prefix = ? WHERE id = ?")
-          .run(prefix, id);
+        this.db.prepare("UPDATE repositories SET prefix = ? WHERE id = ?").run(prefix, id);
       } catch (error) {
         if (error instanceof Error && /UNIQUE/.test(error.message))
           throw new Error("Prefix is taken");
@@ -298,18 +279,13 @@ export class TaskStore {
   private actionPermissionMode(id: string): ActionPermissionMode {
     try {
       const json = this.getSetting(actionPermissionKey(id));
-      return json === undefined
-        ? "ask"
-        : actionPermissionMode.parse(JSON.parse(json));
+      return json === undefined ? "ask" : actionPermissionMode.parse(JSON.parse(json));
     } catch {
       return "ask";
     }
   }
 
-  taskActionPermissionMode(
-    id: string,
-    generation: number,
-  ): ActionPermissionMode {
+  taskActionPermissionMode(id: string, generation: number): ActionPermissionMode {
     const repositoryId = this.db
       .prepare(
         `SELECT r.id FROM tasks t JOIN repositories r ON r.id = t.repositoryId
@@ -317,25 +293,19 @@ export class TaskStore {
         AND t.state IN ('starting', 'active', 'awaiting-input')`,
       )
       .get(id, generation)?.id;
-    return typeof repositoryId === "string"
-      ? this.actionPermissionMode(repositoryId)
-      : "ask";
+    return typeof repositoryId === "string" ? this.actionPermissionMode(repositoryId) : "ask";
   }
 
   removeRepository(id: string) {
     this.transaction(() => {
       this.idleRepository(id);
       this.db.prepare("DELETE FROM repositories WHERE id = ?").run(id);
-      this.db
-        .prepare("DELETE FROM settings WHERE key = ?")
-        .run(actionPermissionKey(id));
+      this.db.prepare("DELETE FROM settings WHERE key = ?").run(actionPermissionKey(id));
     });
   }
 
   getSetting(key: string): string | undefined {
-    const value = this.db
-      .prepare("SELECT value FROM settings WHERE key = ?")
-      .get(key)?.value;
+    const value = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
     return typeof value === "string" ? value : undefined;
   }
 
@@ -360,47 +330,31 @@ export class TaskStore {
     return source?.answer.trim() ? source : undefined;
   }
 
-  insert(
-    record: Task,
-    origin?: { repositoryId: string; source: FindingsSource },
-  ) {
+  insert(record: Task) {
     const row = task.parse(record);
     // One transaction: a failed insert burns no number and registers no repository.
     this.transaction(() => {
       const { id: repositoryId } = this.ensureRepository(row.project);
-      const source = origin && this.findingsSource(origin.source);
-      if (
-        origin &&
-        (row.readOnly ||
-          !source ||
-          source.repositoryId !== repositoryId ||
-          origin.repositoryId !== repositoryId)
-      )
-        throw new Error("Findings source is no longer available.");
       const number = z
         .int()
         .parse(
           this.db
-            .prepare(
-              "UPDATE repositories SET next = next + 1 WHERE id = ? RETURNING next - 1 AS n",
-            )
+            .prepare("UPDATE repositories SET next = next + 1 WHERE id = ? RETURNING next - 1 AS n")
             .get(repositoryId)?.n,
         );
       this.db
         .prepare(
           `INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
-       repositoryId, number, crew, readOnly, createdAt, originTaskId)
+       repositoryId, number, crew, readOnly, createdAt)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, COALESCE($crew, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5), $readOnly, $createdAt, $originTaskId)`,
+       $repositoryId, $number, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5, $readOnly, $createdAt)`,
         )
         .run({
           ...row,
           readOnly: Number(row.readOnly),
           repositoryId,
           number,
-          crew: source?.crew ?? null,
-          originTaskId: origin?.source.taskId ?? null,
           createdAt: Date.now(),
         });
     });
@@ -410,10 +364,7 @@ export class TaskStore {
   promote(
     id: string,
     expectedGeneration: number,
-    changes: Pick<
-      Task,
-      "brief" | "mode" | "backend" | "provider" | "account" | "model"
-    >,
+    changes: Pick<Task, "brief" | "mode" | "backend" | "provider" | "account" | "model">,
   ) {
     const current = this.get(id);
     if (!current) throw new Error("Findings source is no longer available.");
@@ -422,7 +373,7 @@ export class TaskStore {
       .prepare(
         `UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
       provider = $provider, account = $account, model = $model, generation = generation + 1,
-      sessionRef = NULL, state = 'starting'
+      sessionRef = NULL, workflow = NULL, state = 'starting'
       WHERE id = $id AND generation = $expected AND readOnly = 1
         AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
         AND length(trim(answer)) > 0`,
@@ -437,9 +388,10 @@ export class TaskStore {
         account: next.account,
         model: next.model,
       });
-    if (result.changes !== 1)
-      throw new Error("Findings source is no longer available.");
-    return this.get(id)!;
+    if (result.changes !== 1) throw new Error("Findings source is no longer available.");
+    const promoted = this.get(id);
+    if (!promoted) throw new Error("Findings source is no longer available.");
+    return promoted;
   }
 
   get(id: string): Task | undefined {
@@ -463,13 +415,9 @@ export class TaskStore {
   }
 
   baseline(id: string): EvidenceBaseline | undefined {
-    const value = this.db
-      .prepare("SELECT baseline FROM tasks WHERE id = ?")
-      .get(id)?.baseline;
+    const value = this.db.prepare("SELECT baseline FROM tasks WHERE id = ?").get(id)?.baseline;
     if (typeof value !== "string") return;
-    return z
-      .record(z.string(), z.string().regex(/^[a-f0-9]{64}$/))
-      .parse(JSON.parse(value));
+    return z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)).parse(JSON.parse(value));
   }
 
   saveWorkflow(id: string, generation: number, view: WorkflowView) {
@@ -478,12 +426,7 @@ export class TaskStore {
       .run(JSON.stringify(view), id, generation);
   }
 
-  saveAnswer(
-    id: string,
-    generation: number,
-    text: string,
-    answerAttachmentId?: string,
-  ) {
+  saveAnswer(id: string, generation: number, text: string, answerAttachmentId?: string) {
     this.db
       .prepare(
         "UPDATE tasks SET answer = ?, answeredAt = ?, answerAttachmentId = ? WHERE id = ? AND generation = ?",
@@ -491,14 +434,8 @@ export class TaskStore {
       .run(text, Date.now(), answerAttachmentId ?? null, id, generation);
   }
 
-  saveAttachments(
-    id: string,
-    generation: number,
-    snapshots: readonly ImageSnapshot[],
-  ) {
-    const images = attachmentSet
-      .min(1)
-      .parse(snapshots.map(({ image }) => image));
+  saveAttachments(id: string, generation: number, snapshots: readonly ImageSnapshot[]) {
+    const images = attachmentSet.min(1).parse(snapshots.map(({ image }) => image));
     return this.transaction(() => {
       if (
         !this.db
@@ -510,17 +447,9 @@ export class TaskStore {
       )
         return;
       this.db.prepare("DELETE FROM attachments WHERE taskId = ?").run(id);
-      const insert = this.db.prepare(
-        "INSERT INTO attachments VALUES (?, ?, ?, ?, ?)",
-      );
+      const insert = this.db.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?)");
       images.forEach((image, position) => {
-        insert.run(
-          id,
-          image.id,
-          position,
-          JSON.stringify(image),
-          snapshots[position].bytes,
-        );
+        insert.run(id, image.id, position, JSON.stringify(image), snapshots[position].bytes);
       });
       return images;
     });
@@ -537,9 +466,7 @@ export class TaskStore {
   }
 
   workflow(id: string): WorkflowView | undefined {
-    const value = this.db
-      .prepare("SELECT workflow FROM tasks WHERE id = ?")
-      .get(id)?.workflow;
+    const value = this.db.prepare("SELECT workflow FROM tasks WHERE id = ?").get(id)?.workflow;
     if (typeof value === "string") return workflowView.parse(JSON.parse(value));
   }
 
@@ -567,8 +494,7 @@ export class TaskStore {
           ...row
         }) => {
           const result: TaskSummary = summary.parse(row);
-          if (typeof originTaskId === "string")
-            result.originTaskId = originTaskId;
+          if (typeof originTaskId === "string") result.originTaskId = originTaskId;
           if (typeof attachments === "string" && attachments !== "[]")
             result.attachments = attachmentSet.parse(JSON.parse(attachments));
           if (canRecover(result.state))
@@ -582,10 +508,7 @@ export class TaskStore {
             result.answerHasAttachments = true;
           if (typeof answer === "string" && answer) result.answer = answer;
           if (typeof createdAt === "number") result.createdAt = createdAt;
-          if (
-            typeof answeredAt === "number" &&
-            (result.answer || result.answerHasAttachments)
-          )
+          if (typeof answeredAt === "number" && (result.answer || result.answerHasAttachments))
             result.answeredAt = answeredAt;
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
@@ -600,8 +523,7 @@ export class TaskStore {
     changes: Partial<Pick<Task, "state" | "sessionRef" | "generation">>,
   ) {
     const current = this.get(id);
-    if (!current || current.generation !== expectedGeneration)
-      throw new Error("Stale task");
+    if (!current || current.generation !== expectedGeneration) throw new Error("Stale task");
     const next = task.parse({ ...current, ...changes });
     if (next.generation < expectedGeneration) throw new Error("Stale task");
     const result = this.db
@@ -609,13 +531,7 @@ export class TaskStore {
         `UPDATE tasks SET state = ?, sessionRef = ?, generation = ?
       WHERE id = ? AND generation = ?`,
       )
-      .run(
-        next.state,
-        next.sessionRef,
-        next.generation,
-        id,
-        expectedGeneration,
-      );
+      .run(next.state, next.sessionRef, next.generation, id, expectedGeneration);
     if (result.changes !== 1) throw new Error("Stale task");
   }
 
@@ -623,10 +539,7 @@ export class TaskStore {
     // Also repair helpers after a crash between writing the terminal state
     // and closing its observer. A saved checkpoint never proves liveness.
     for (const { id, generation, workflow } of this.list()) {
-      if (
-        !workflow ||
-        (workflow.saved && !workflow.helpers.some((h) => h.state === "running"))
-      )
+      if (!workflow || (workflow.saved && !workflow.helpers.some((h) => h.state === "running")))
         continue;
       for (const helper of workflow.helpers)
         if (helper.state === "running") helper.state = "interrupted";
@@ -652,8 +565,7 @@ const repositoryRow = z.strictObject({
   tasks: z.int(),
 });
 
-const actionPermissionKey = (id: string) =>
-  `repository:${id}:action-permission`;
+const actionPermissionKey = (id: string) => `repository:${id}:action-permission`;
 
 const crews = {
   0: "he",

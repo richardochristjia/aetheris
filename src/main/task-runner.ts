@@ -45,13 +45,12 @@ import {
 import { evidenceBaseline } from "./evidence";
 import { overlapsFor } from "./overlap";
 import { WorkflowObserver } from "./workflow";
-import { canRecover, reference, TaskStore } from "./storage";
+import { canRecover, reference, type Task, TaskStore } from "./storage";
 import {
   assertRepositoryRoot,
   type Preparation,
   PreparationError,
   diffSummary,
-  discardPreparedTask,
   prepareTask,
   hasOriginalWorktree,
 } from "./worktrees";
@@ -513,20 +512,14 @@ export class TaskRunner {
       throw new SessionError("A task is already starting from these findings.");
     this.preparingFindings.add(source.taskId);
     try {
-      return await this.start({ ...details, project }, { repositoryId: id, source });
+      return await this.promote({ ...details, project }, id, source);
     } finally {
       this.preparingFindings.delete(source.taskId);
     }
   }
 
-  async start(input: Preparation, origin?: { repositoryId: string; source: FindingsSource }) {
-    const validateFindings =
-      origin &&
-      (() => {
-        if (input.readOnly || this.findings(origin.source)?.repositoryId !== origin.repositoryId)
-          throw new SessionError("Findings source is no longer available for this editing task.");
-      });
-    validateFindings?.();
+  // Checks the selected worker, then returns the Forge workflow when the mode asks for one.
+  private async validateWorker(input: Preparation) {
     const { backend, provider, model, account } = input;
     if (input.readOnly && (input.mode === "forge" || backend === "antigravity"))
       throw new SessionError("Read-only tasks require an ordinary Pi or Claude worker.");
@@ -548,57 +541,105 @@ export class TaskRunner {
           "Forge is unavailable for this worker. Choose an ordinary session.",
       );
 
+    const currentOption = await this.sessions.workerOption(input);
+    if (!currentOption)
+      throw new SessionError(
+        "Selected worker account or model is no longer available. Refresh connections.",
+      );
+    if (forge && !currentOption.workflow)
+      throw new SessionError(
+        "Forge is no longer available for this worker. Choose a Forge worker or switch to Ordinary.",
+      );
+    return forge ? await this.sessions.preflightWorkflow(backend) : undefined;
+  }
+
+  // Opens a fresh worker session for a stored task and sends its first prompt.
+  private async launch(task: Task, workflow: Awaited<ReturnType<TaskRunner["validateWorker"]>>) {
+    try {
+      const baseline = workflow ? await evidenceBaseline(task.worktree) : undefined;
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
+      if (baseline) this.store.saveBaseline(task.id, task.generation, baseline);
+      const { backend, provider, account, model } = task;
+      // SessionManager checks the live account again before opening the adapter.
+      const key = await this.sessions.open({
+        role: "worker",
+        taskId: task.id,
+        generation: task.generation,
+        worktree: task.worktree,
+        readOnly: task.readOnly,
+        workflow: workflow && { ...workflow, baseline },
+        selection: { backend, provider, account, model },
+      });
+      if (!this.closing) {
+        this.prompt(key, workflow ? { kind: "forge", brief: task.brief } : task.brief);
+      }
+    } catch (error) {
+      if (!this.closing) {
+        this.store.update(task.id, task.generation, { state: "failed" });
+        this.issues.set(task.id, failure(error));
+        this.changed();
+        await this.retiring.get(task.id);
+      }
+    }
+    if (this.closing) throw new SessionError("Aetheris is shutting down.");
+    const launched = this.list().find(({ id }) => id === task.id);
+    if (!launched) throw new SessionError("The started task is no longer available.");
+    return launched;
+  }
+
+  async start(input: Preparation) {
     this.preparing++;
     try {
-      const currentOption = await this.sessions.workerOption(input);
-      if (!currentOption)
-        throw new SessionError(
-          "Selected worker account or model is no longer available. Refresh connections.",
-        );
-      if (forge && !currentOption.workflow)
-        throw new SessionError(
-          "Forge is no longer available for this worker. Choose a Forge worker or switch to Ordinary.",
-        );
-      const workflow = forge ? await this.sessions.preflightWorkflow(backend) : undefined;
+      const workflow = await this.validateWorker(input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      const task = await prepareTask(this.profile, input, validateFindings);
+      const task = await prepareTask(this.profile, input);
+      this.store.insert(task);
+      return await this.launch(task, workflow);
+    } finally {
+      this.preparing--;
+    }
+  }
+
+  // Turns an answered question task into an editing task in place: same id, key and worktree.
+  private async promote(input: Preparation, repositoryId: string, source: FindingsSource) {
+    const available = () => {
+      const row = this.findings(source);
+      if (input.readOnly || row?.repositoryId !== repositoryId || row.base !== input.base)
+        throw new SessionError("Findings source is no longer available for this editing task.");
+    };
+    available();
+    const task = this.store.get(source.taskId);
+    if (!task)
+      throw new SessionError("Findings source is no longer available for this editing task.");
+    this.preparing++;
+    try {
+      const workflow = await this.validateWorker(input);
+      if (!(await hasOriginalWorktree(this.profile, task)))
+        throw new SessionError("Original worktree unavailable. Check git worktree list.");
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
+      // The awaits above let the turn change: a follow-up or offer may have arrived.
+      available();
+      const key = this.current.get(task.id);
+      if (key) await this.sessions.stop(key);
+      await this.retiring.get(task.id);
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
+      const { brief, backend, provider, account, model } = input;
+      let promoted: Task;
       try {
-        if (this.closing) throw new SessionError("Aetheris is shutting down.");
-        validateFindings?.();
-        this.store.insert(task, origin);
-      } catch (error) {
-        if (origin) await discardPreparedTask(task);
-        throw error;
-      }
-      try {
-        const baseline = workflow ? await evidenceBaseline(task.worktree) : undefined;
-        if (this.closing) throw new SessionError("Aetheris is shutting down.");
-        if (baseline) this.store.saveBaseline(task.id, task.generation, baseline);
-        // SessionManager checks the live account again before opening the adapter.
-        const key = await this.sessions.open({
-          role: "worker",
-          taskId: task.id,
-          generation: task.generation,
-          worktree: task.worktree,
-          readOnly: task.readOnly,
-          workflow: workflow && { ...workflow, baseline },
-          selection: { backend, provider, account, model },
+        promoted = this.store.promote(task.id, source.generation, {
+          brief,
+          mode: input.mode ?? "ordinary",
+          backend,
+          provider,
+          account,
+          model,
         });
-        if (!this.closing) {
-          this.prompt(key, workflow ? { kind: "forge", brief: task.brief } : task.brief);
-        }
       } catch (error) {
-        if (!this.closing) {
-          this.store.update(task.id, task.generation, { state: "failed" });
-          this.issues.set(task.id, failure(error));
-          this.changed();
-          await this.retiring.get(task.id);
-        }
+        throw new SessionError(failure(error));
       }
-      if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      const launched = this.list().find(({ id }) => id === task.id);
-      if (!launched) throw new SessionError("The started task is no longer available.");
-      return launched;
+      this.issues.delete(task.id);
+      this.changed();
+      return await this.launch(promoted, workflow);
     } finally {
       this.preparing--;
     }
