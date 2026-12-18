@@ -61,6 +61,28 @@ None.
 
 ## Record updates
 - (home) entry`;
+const PR_LINK = "https://git.example.invalid/notes/repo/pull/19";
+// The shape ship-plan reports in: the result card reads these sections.
+const shipReport = (
+  branch: string,
+  pr: boolean,
+) => `I ran every step and ${pr ? "opened the pull request" : "kept the branch local"}.
+
+**What ships**
+- Branch \`${branch}\` has 1 commit.
+- Notes keep their dates.
+
+**Checks**
+- \`npm test\` (3 pass) and \`npm run test:desktop\` (2 pass) all pass.
+
+**Review**
+- The review led to one fix.
+
+**Needs your call**
+1. **Archive notes:** whether old notes should be kept.
+2. **Date format:** ISO or local.
+
+${pr ? `${branch}: pull request ${PR_LINK}. CI unknown.` : `${branch}: local branch, not pushed.`}`;
 const forge: Scenario = async (spec, context, text) => {
   const commands = spec.workflow?.commands;
   if (spec.role !== "worker" || !commands) return working(spec, context, text);
@@ -188,7 +210,10 @@ const forge: Scenario = async (spec, context, text) => {
       name: "Ship Plan",
       state: "completed",
     });
-    context.emit({ type: "end", state: "completed" });
+    context.emit({ type: "text", text: shipReport(branch, pull.has(spec.taskId)) });
+    // A pull request run stays idle like a real worker, so the report remains the card's reply;
+    // the conversation is dropped when a session ends.
+    if (!pull.has(spec.taskId)) context.emit({ type: "end", state: "completed" });
   } else {
     context.emit({
       type: "text",
