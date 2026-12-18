@@ -289,7 +289,16 @@ test("promote turns an answered read-only task into an editing one once, and onl
   };
   store.insert(question);
   assert.throws(() => store.promote(question.id, 1, changes), /no longer available/);
-  store.saveAnswer(question.id, 1, "Findings");
+  const image = {
+    id: randomUUID(),
+    kind: "image",
+    format: "png",
+    name: "a.png",
+    width: 1,
+    height: 1,
+  } as const;
+  store.saveAttachments(question.id, 1, [{ image, bytes: Buffer.from([1]) }]);
+  store.saveAnswer(question.id, 1, "Findings", image.id);
   store.saveWorkflow(question.id, 1, {
     phase: "ordinary",
     helpers: [],
@@ -310,6 +319,8 @@ test("promote turns an answered read-only task into an editing one once, and onl
     },
   );
   assert.equal(store.workflow(question.id), undefined);
+  assert.equal(store.attachment(question.id, image.id), null);
+  assert.equal(store.list()[0].attachments, undefined);
   assert.throws(() => store.promote(question.id, 1, changes), /no longer available/);
   assert.throws(() => store.promote(question.id, 2, changes), /no longer available/);
   assert.equal(store.list().length, 1);
