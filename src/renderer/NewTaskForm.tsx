@@ -84,7 +84,7 @@ export function NewTaskForm({
     });
   }, [project, brief, mode, base, selection, workerPreference, origin]);
   useEffect(() => {
-    if (origin && briefField.current?.value.startsWith("\n\nFindings")) {
+    if (origin && briefField.current?.value.startsWith("\n\nQuestion")) {
       briefField.current.focus();
       briefField.current.setSelectionRange(0, 0);
     }
@@ -199,7 +199,7 @@ export function NewTaskForm({
             : "Connect a worker to start a task."
           : blocked || (mode === "forge" && unavailable)
             ? (blocked ?? unavailable)
-            : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in a separate worktree. The provider may charge for usage.`;
+            : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in ${origin ? `${origin.key}'s` : "a separate"} worktree. The provider may charge for usage.`;
 
   return (
     <form className="new-task fx hm-frame-form" aria-label="New task" onSubmit={start}>
@@ -207,10 +207,10 @@ export function NewTaskForm({
         <CardFrame
           header={
             <>
-              <h2>New task</h2>
+              <h2>{origin ? `Continue ${origin.key}` : "New task"}</h2>
               {origin && (
                 <p className="hm-draft-source">
-                  From {origin.key} · {CREW_NAMES[origin.crew]}
+                  {CREW_NAMES[origin.crew]}
                 </p>
               )}
             </>
@@ -275,6 +275,7 @@ export function NewTaskForm({
                 required
                 maxLength={512}
                 value={base}
+                disabled={!!origin}
                 onChange={(event) => setBase(event.target.value)}
               />
             </label>

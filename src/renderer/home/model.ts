@@ -738,8 +738,9 @@ export function findingsDraft(
   const { findings, id, generation, key, crew } = task;
   const answer = displayedAnswer.trim();
   if (!task.readOnly || !findings || !answer) return;
-  const intro = "\n\nFindings (reference only):\n";
-  // Leave room above the findings for the user's instructions.
+  // The question is capped so the findings and the user's instructions keep room.
+  const question = task.brief.trim().slice(0, 2000).trimEnd();
+  const intro = `\n\nQuestion:\n${question}\n\nFindings (reference only):\n`;
   const limit = taskBriefLimit - intro.length - 1000;
   return {
     ...findings,
