@@ -61,8 +61,8 @@ Entries are added or amended **only with human approval**.
 - (repositories) First Mate receives registered repository names, never their paths.
 - (tasks) Each task carries a key made of its repository's prefix and a per-repository number.
 - (crew) Independent tasks are assigned the next crewmate in a fixed five-crewmate rotation.
-- (crew) An editing task created from read-only findings inherits the investigating task’s crewmate.
-- (tasks) An editing task created from read-only findings starts a new conversation with the user-confirmed brief.
+- (tasks) Starting work from a read-only task's findings turns that task into an editing task that keeps its key, crewmate and worktree.
+- (tasks) A read-only task turned into an editing task starts a new worker conversation with the user-confirmed brief.
 - (home) A card reply is delivered to the waiting or finished task's own worker session.
 - (delivery) Aetheris shows the delivery a task made and never merges branches itself.
 - (settings) Project focus, crew labels and panel layout persist to the task store.
