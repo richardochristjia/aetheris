@@ -159,6 +159,8 @@ function phasesOf(body: string): PlanSections["phases"] {
   if (heads.length) {
     const level = Math.min(...heads.map((h) => h.level));
     const cuts = heads.filter((h) => h.level === level).map((h) => h.at);
+    // Prose before the first phase fits no phase; an empty result shows the section as markdown.
+    if (lines.slice(0, cuts[0]).some((l) => l.trim())) return [];
     return cuts.map((at, i) => {
       const chunk = lines.slice(at, cuts[i + 1] ?? lines.length).join("\n");
       const title = (lines[at] as string)
@@ -217,12 +219,15 @@ function criteriaOf(body: string): { criteria: string[]; manual: string[] } {
     if (!m) criteria.push(text);
     else if (m[1]) manual.push(m[1]);
   };
-  for (const node of tree.children) {
+  const listed = tree.children.findIndex((n) => n.type === "list");
+  for (const [at, node] of tree.children.entries()) {
     if (node.type === "list") for (const item of node.children) take(itemText(body, item));
     else if (node.type === "paragraph")
       for (const line of slice(body, node).split("\n")) {
         const m = /^(?:\*\*)?manual:(?:\*\*)?\s*(.*)$/i.exec(line.trim());
         if (m?.[1]) manual.push(m[1]);
+        // Prose before the list fits no row; an empty result shows the section as markdown.
+        else if (!m && at < listed) return { criteria: [], manual: [] };
       }
   }
   return { criteria, manual };

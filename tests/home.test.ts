@@ -1498,6 +1498,13 @@ test("planSections hides missing tabs, falls back to raw and keeps heading varia
   assert.equal(planSections("tier m, no match. Tier S here").tier, "S");
 });
 
+test("planSections falls back to raw when prose precedes the phases or the criteria list", () => {
+  const s = planSections(
+    "## Phases\nIntro prose KEEPME\n### Phase 1: A\nDo A\n## Acceptance criteria\nIntro KEEPI\n- one\n",
+  );
+  assert.match(s.phasesRaw ?? "", /KEEPME/);
+  assert.match(s.criteriaRaw ?? "", /KEEPI/);
+});
 
 test("planSections keeps every input line in exactly one section", () => {
   for (const text of [
