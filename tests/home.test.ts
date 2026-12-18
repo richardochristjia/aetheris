@@ -9,6 +9,7 @@ import {
 } from "../src/shared/contracts";
 import { attention, overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
+import { parseForgeQuestions, replyText } from "../src/renderer/home/forge-questions";
 import { planTabs } from "../src/renderer/home/plan-tabs";
 import {
   clampCardSize,
@@ -1299,4 +1300,103 @@ test("a record opened from a card remembers it, and a later plain open forgets i
   assert.equal(from?.kind === "record" && from.from, "card:1");
   const [plain] = openRecord([from as StackEntry], task);
   assert.equal(plain?.kind === "record" && plain.from, undefined);
+});
+
+const FORGE_TURN = `Two decisions before I plan.
+
+1. **Which scope should this cover?**
+   - **A. Question cards only.** What: only cards ending in a question mark. Why: smallest change. Implications: misses check-ins.
+   - **B. Question and check-in cards (Recommended).** What: both card kinds. Why: forge often ends on its recommendation. Implications: slightly more false-positive risk.
+   - **C. Everything.** What: every card. Why: uniform. Implications: touches results.
+2. **Where should it live?**
+   - **A. Home cards.** What: popup cards. Why: what you asked about. Implications: Session tab unchanged.
+   - **B. Home and Session.** What: both. Why: consistent. Implications: about 30% more work.
+   - **C. Session only.** What: the task record. Why: rare. Implications: leaves Home.
+
+Why B: both kinds of turn reach the user.
+Why A: it is what you named.`;
+
+test("parseForgeQuestions reads a forge turn with bulleted bold options", () => {
+  const parsed = parseForgeQuestions(FORGE_TURN);
+  assert.equal(parsed?.intro, "Two decisions before I plan.");
+  assert.equal(parsed?.questions.length, 2);
+  const [q1, q2] = parsed?.questions ?? [];
+  assert.equal(q1?.title, "Which scope should this cover?");
+  assert.deepEqual(
+    q1?.options.map((o) => [o.letter, o.label, o.recommended]),
+    [
+      ["A", "Question cards only", false],
+      ["B", "Question and check-in cards", true],
+      ["C", "Everything", false],
+    ],
+  );
+  const a = q1?.options[0];
+  assert.equal(a?.what, "only cards ending in a question mark");
+  assert.equal(a?.why, "smallest change");
+  assert.equal(a?.impl, "misses check-ins");
+  assert.equal(q2?.n, 2);
+  assert.equal(q1?.recommendation, "both kinds of turn reach the user");
+  assert.equal(q2?.recommendation, "it is what you named");
+  assert.equal(parsed?.outro, "");
+});
+
+test("parseForgeQuestions reads bare lines, open questions and a custom start", () => {
+  const parsed = parseForgeQuestions(
+    "3. **Pick a style**\nA. First — does one\nB. Second — does two\n4. What should it be called?\n",
+  );
+  assert.deepEqual(
+    parsed?.questions.map((q) => [q.n, q.options.length]),
+    [
+      [3, 2],
+      [4, 0],
+    ],
+  );
+  const [q] = parsed?.questions ?? [];
+  assert.equal(q?.title, "Pick a style");
+  assert.deepEqual(q?.options[1], {
+    letter: "B",
+    label: "Second",
+    what: "does two",
+    recommended: false,
+  });
+});
+
+test("parseForgeQuestions flags a recommended option from the tag or the Recommend line", () => {
+  const outside = parseForgeQuestions(
+    "1. Q\n   - **A. One.** (Recommended) What: x.\n   - **B. Two.** What: y.\n",
+  );
+  assert.deepEqual(
+    outside?.questions[0]?.options.map((o) => [o.label, o.recommended]),
+    [
+      ["One", true],
+      ["Two", false],
+    ],
+  );
+  const line = parseForgeQuestions(
+    "1. Q\n   - **A. One.** What: x.\n   - **B. Two.** What: y.\n   Recommend B: it is simpler.\n",
+  );
+  const [q] = line?.questions ?? [];
+  assert.deepEqual(
+    q?.options.map((o) => o.recommended),
+    [false, true],
+  );
+  assert.equal(q?.recommendation, "it is simpler");
+});
+
+test("parseForgeQuestions leaves ordinary text alone", () => {
+  assert.equal(parseForgeQuestions("1. do this\n2. do that\n"), undefined);
+  assert.equal(parseForgeQuestions("Just a sentence?"), undefined);
+  assert.equal(parseForgeQuestions("1. Q\n   - A. only one\n"), undefined);
+});
+
+test("replyText writes labelled lines for a letter, text, or both", () => {
+  const { questions } = parseForgeQuestions(FORGE_TURN) ?? { questions: [] };
+  assert.equal(
+    replyText(questions, [{ letter: "B" }, { text: "none" }]),
+    "1. B — Question and check-in cards\n2. none",
+  );
+  assert.equal(
+    replyText(questions, [{ letter: "A", text: "but keep it small" }, {}]),
+    "1. A — Question cards only. but keep it small",
+  );
 });
