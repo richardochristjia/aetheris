@@ -6,6 +6,7 @@ import { errorText, overlapFiles } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
+import { parseForgeQuestions } from "./forge-questions";
 import {
   CREW_NAMES,
   findingsDraft,
@@ -14,6 +15,7 @@ import {
   type ThreadEntry,
 } from "./model";
 import { planTabs } from "./plan-tabs";
+import { QuestionFlow } from "./QuestionFlow";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
 export interface CardApi {
@@ -56,6 +58,8 @@ export function CardBody({
   // The tab belongs to one offer stamp: a revised plan opens on Plan again.
   const [picked, setPicked] = useState({ stamp: "", id: "plan" });
   const replyRef = useRef<HTMLInputElement>(null);
+  // The question flow portals its Back / Next buttons into the card footer.
+  const [flowFoot, setFlowFoot] = useState<HTMLElement | null>(null);
   const name = CREW_NAMES[card.task.crew];
   const conversation = card.task.conversation;
   const readOnlyAnswer = card.kind === "check-in" && card.task.readOnly;
@@ -148,6 +152,21 @@ export function CardBody({
     </button>
   );
 
+  const flow = (text: string | undefined) => {
+    const parsed = text ? parseForgeQuestions(text) : undefined;
+    if (!parsed || !offer) return undefined;
+    return (
+      <QuestionFlow
+        key={card.stamp}
+        parsed={parsed}
+        busy={busy}
+        name={name}
+        footer={flowFoot}
+        onSend={(reply) => void respond({ ...key(offer), kind: "question", text: reply }, reply)}
+      />
+    );
+  };
+  const flowNext = <span className="hm-flow-foot" ref={setFlowFoot} />;
   const step = card.kind === "question" ? card.offer.step : undefined;
   let body: ReactNode;
   let leading: ReactNode;
@@ -250,6 +269,12 @@ export function CardBody({
       };
       // The card title already shows the first line.
       const more = question.trim().split("\n").slice(1).join("\n").trim();
+      const asked = options?.length ? undefined : flow(question);
+      if (asked) {
+        body = asked;
+        next = flowNext;
+        break;
+      }
       body = (
         <>
           {more && (
@@ -274,6 +299,9 @@ export function CardBody({
                     disabled={busy}
                     onClick={() => choose(index)}
                   >
+                    <span className="hm-ltr" aria-hidden>
+                      {String.fromCharCode(65 + index)}
+                    </span>
                     <span className={multiSelect ? "hm-mark-box" : "hm-mark-dot"} aria-hidden />
                     <span className="hm-option-text">
                       <span>
@@ -348,6 +376,17 @@ export function CardBody({
           ? card.task.attachments
           : undefined
         : conversation?.attachments;
+      const asked = card.saved || readOnlyAnswer ? undefined : flow(conversation?.text);
+      if (asked) {
+        body = (
+          <>
+            {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
+            {asked}
+          </>
+        );
+        next = flowNext;
+        break;
+      }
       body = (
         <>
           {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}

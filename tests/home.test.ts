@@ -1,16 +1,64 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  settingKey,
-  settingWrite,
-  type TaskState,
-  type TaskSummary,
-} from "../src/shared/contracts";
-import { attention, overlapFiles } from "../src/renderer/task-labels";
 import { AGENTS } from "../src/renderer/home/Avatar";
-import { parseForgeQuestions, replyText } from "../src/renderer/home/forge-questions";
-import { planTabs } from "../src/renderer/home/plan-tabs";
+import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
+import {
+  activityFrom,
+  activityOpacity,
+  ageLabel,
+  appendActivity,
+  briefTitle,
+  CREW_NAMES,
+  cardPlacement,
+  cardsFrom,
+  chooseWorker,
+  countTasks,
+  crewLabel,
+  crewName,
+  crewState,
+  DONE_LIMIT,
+  deliveryWords,
+  departures,
+  depth,
+  draftedLine,
+  fallMotion,
+  findingsDraft,
+  focusFirst,
+  groupTasks,
+  hideEntry,
+  initialWorkerSelection,
+  isDimmed,
+  type LayoutCrew,
+  layoutRings,
+  MAX_ACTIVITY,
+  markSeen,
+  nextCrew,
+  nextKey,
+  nextSpeed,
+  openDraft,
+  openRecord,
+  type Proposal,
+  parseWorkerPreference,
+  pickArrival,
+  place,
+  proposedRows,
+  questionLine,
+  questionTask,
+  RING_SPECS,
+  removeEntry,
+  ringRadius,
+  rowName,
+  type StackEntry,
+  sceneScale,
+  snapshotText,
+  sparkDots,
+  spawnMotion,
+  stackItems,
+  type TaskCard,
+  wrapAngle,
+} from "../src/renderer/home/model";
+import { createOrbitLoop, type OrbitLoopDeps } from "../src/renderer/home/orbit-loop";
 import {
   clampCardSize,
   modelKey,
@@ -22,63 +70,15 @@ import {
   railPanels,
   setHidden,
 } from "../src/renderer/home/panels";
+import { planTabs } from "../src/renderer/home/plan-tabs";
+import { attention, overlapFiles } from "../src/renderer/task-labels";
 import {
-  activityFrom,
-  activityOpacity,
-  ageLabel,
-  appendActivity,
-  countTasks,
-  focusFirst,
-  isDimmed,
-  cardsFrom,
-  deliveryWords,
-  markSeen,
-  pickArrival,
-  snapshotText,
-  type StackEntry,
-  type TaskCard,
-  CREW_NAMES,
-  cardPlacement,
-  crewLabel,
-  crewName,
-  crewState,
-  depth,
-  departures,
-  DONE_LIMIT,
-  fallMotion,
-  groupTasks,
-  type LayoutCrew,
-  layoutRings,
-  MAX_ACTIVITY,
-  nextSpeed,
-  place,
-  RING_SPECS,
-  ringRadius,
-  rowName,
-  sceneScale,
-  sparkDots,
-  spawnMotion,
-  wrapAngle,
-  briefTitle,
-  chooseWorker,
-  initialWorkerSelection,
-  parseWorkerPreference,
-  findingsDraft,
-  questionTask,
-  questionLine,
-  draftedLine,
-  nextCrew,
-  nextKey,
-  type Proposal,
-  proposedRows,
-  hideEntry,
-  openDraft,
-  openRecord,
-  removeEntry,
-  stackItems,
-} from "../src/renderer/home/model";
+  settingKey,
+  settingWrite,
+  type TaskState,
+  type TaskSummary,
+} from "../src/shared/contracts";
 import type { Connection, ModelOption } from "../src/shared/session";
-import { createOrbitLoop, type OrbitLoopDeps } from "../src/renderer/home/orbit-loop";
 
 let counter = 0;
 function summary(patch: Partial<TaskSummary> = {}): TaskSummary {
@@ -1399,4 +1399,10 @@ test("replyText writes labelled lines for a letter, text, or both", () => {
     replyText(questions, [{ letter: "A", text: "but keep it small" }, {}]),
     "1. A — Question cards only. but keep it small",
   );
+});
+
+test("shortForm shows letters and marks free-text-only answers", () => {
+  const { questions } = parseForgeQuestions(FORGE_TURN) ?? { questions: [] };
+  assert.equal(shortForm(questions, [{ letter: "B" }, { text: "none" }]), "1B · 2 ✎");
+  assert.equal(shortForm(questions, [{ letter: "A", text: "x" }, {}]), "1A");
 });
