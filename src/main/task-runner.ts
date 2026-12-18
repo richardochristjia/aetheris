@@ -593,6 +593,7 @@ export class TaskRunner {
       const workflow = await this.validateWorker(input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       const task = await prepareTask(this.profile, input);
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
       this.store.insert(task);
       return await this.launch(task, workflow);
     } finally {
