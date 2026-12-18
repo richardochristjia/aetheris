@@ -1,6 +1,4 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { parse } from "./plan-tabs";
 
 export interface ParsedOption {
   letter: string;
@@ -118,7 +116,7 @@ function parseQuestion(n: number, source: string): ParsedQuestion {
 
 /** Reads a worker's text as numbered questions with lettered options, or undefined when unsure. */
 export function parseForgeQuestions(text: string): ParsedQuestions | undefined {
-  const tree = fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const tree = parse(text);
   const list = tree.children.find((n) => n.type === "list" && n.ordered);
   if (list?.type !== "list" || !list.position) return undefined;
   const start = list.start ?? 1;
