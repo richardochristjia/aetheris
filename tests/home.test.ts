@@ -637,6 +637,12 @@ test("questionLine follows the task with status words and never the answer", () 
   assert.equal(questionLine({ ...running, state: "completed" }).showCard, false);
   assert.match(questionLine({ ...running, state: "completed" }).text, /answered/);
   assert.equal(questionLine({ ...running, state: "stopped" }).text, "APP-14 was dropped");
+  const promoted = { ...saved, readOnly: false, state: "active" as TaskState };
+  assert.deepEqual(questionLine(promoted), {
+    text: "APP-14 continues as an editing task",
+    showCard: false,
+    failed: false,
+  });
   const failed = questionLine({ ...running, state: "failed", issue: "Sign in again." });
   assert.deepEqual([failed.text, failed.failed], ["Sign in again.", true]);
   for (const task of [running, answered, saved])
