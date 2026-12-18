@@ -9,7 +9,8 @@ const pull = new Set<string>();
 const forge: Scenario = async (spec, context, text) => {
   const commands = spec.workflow?.commands;
   if (spec.role !== "worker" || !commands) return working(spec, context, text);
-  if (spec.generation > 1) {
+  // A promoted question task starts a fresh Forge run at generation 2, so only plain text is a follow-up.
+  if (spec.generation > 1 && !text.startsWith("/")) {
     context.emit({ type: "text", text: `New reply received: ${text}` });
   } else if (text.startsWith(`/${commands.forge} `)) {
     if (text.includes("[pr]")) pull.add(spec.taskId);

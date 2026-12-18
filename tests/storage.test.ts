@@ -370,6 +370,31 @@ test("v8 migration keeps independent rotation and legacy origin rows", (t) => {
   );
 });
 
+test("legacy origin rows still list with their crew after reopening", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-legacy-origin-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  const source = {
+    ...record("/work/alpha", "/w/source"),
+    readOnly: true,
+    state: "interrupted",
+  } as const;
+  const child = record("/work/alpha", "/w/child");
+  store.insert(source);
+  store.insert(child);
+  store.saveAnswer(source.id, 1, "Findings");
+  store.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  db.prepare("UPDATE tasks SET originTaskId = ?, crew = 0 WHERE id = ?").run(source.id, child.id);
+  db.close();
+  const reopened = new TaskStore(profile);
+  t.after(() => reopened.close());
+  const [linked] = reopened.list().filter(({ id }) => id === child.id);
+  assert.equal(linked.originTaskId, source.id);
+  assert.equal(linked.crew, "he");
+  assert.ok(reopened.findingsSource({ taskId: source.id, generation: 1 }));
+});
+
 test("repository action permission persists by ID, defaults to ask, and is removed with the repository", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-action-permission-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));

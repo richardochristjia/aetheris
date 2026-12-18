@@ -1388,15 +1388,16 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
     await captureCardFooter(page, "findings-answer");
     await useFindings.press("Enter");
     const form = draftForm(page);
-    await form.getByText(`From ${key} · ${crewNames[original.crew]}`).waitFor();
+    await form.getByRole("heading", { name: `Continue ${key}` }).waitFor();
     const body = form.getByLabel("Brief");
     const prefilling = await body.inputValue();
     assert.match(
       prefilling,
-      /^\n\nFindings \(reference only\):\nThis fixture stores notes in notes.txt\./,
+      /^\n\nQuestion:\nWhat does this app do\?\n\nFindings \(reference only\):\nThis fixture stores notes in notes.txt\./,
     );
     assert.doesNotMatch(prefilling, /fixture-secret|javascript:|example\.invalid|<img|\*\*Reader/);
     assert.ok(await form.getByLabel("Repository").isDisabled());
+    assert.ok(await form.getByLabel("Base branch, tag or commit").isDisabled());
     assert.equal(
       await form.getByLabel("Base branch, tag or commit").inputValue(),
       git(project, "rev-parse", "HEAD"),
@@ -1434,20 +1435,28 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   }
   const approve = button("Approve plan");
   await approve.waitFor();
-  const [editing, source] = await page.evaluate(() => window.aetheris.listTasks());
-  assert.equal(editing.crew, source.crew);
-  assert.equal(editing.originTaskId, source.id);
+  const tasks = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(tasks.length, 1);
+  const [editing] = tasks;
+  assert.equal(editing.id, original.id);
+  assert.equal(editing.key, key);
+  assert.equal(editing.crew, original.crew);
+  assert.equal(editing.originTaskId, undefined);
+  assert.equal(editing.readOnly, false);
+  assert.equal(editing.generation, original.generation + 1);
   assert.equal(editing.backend, "pi");
   assert.equal(editing.mode, "forge");
   assert.equal(
     editing.brief,
     "Preserve the note dates\n\nFindings (reference only):\nEdited reference",
   );
-  assert.notEqual(editing.conversation?.session.sessionId, source.conversation?.session.sessionId);
-  assert.equal(source.readOnly, true);
-  assert.equal(source.answer, original.answer);
+  assert.notEqual(
+    editing.conversation?.session.sessionId,
+    original.conversation?.session.sessionId,
+  );
   assert.equal(editing.workflow?.helpers.length ?? 0, 0);
-  assert.equal(git(project, "worktree", "list").split("\n").length, 3);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
+  assert.equal(await page.getByRole("article", { name: `${key} check-in` }).count(), 0);
   await captureCardFooter(page, "pi-plan");
   await approve.click();
   await button(/^Allow$/).click();
@@ -1456,9 +1465,10 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   );
   const [completed] = await page.evaluate(() => window.aetheris.listTasks());
   assert.equal(completed.workflow?.helpers.filter(({ name }) => name === "Ship Plan").length, 1);
-  const questionWorktree = join(profile, "worktrees", source.id);
-  assert.equal(git(questionWorktree, "status", "--porcelain"), "");
-  assert.equal(git(questionWorktree, "show", "HEAD:notes.txt"), "committed");
+  const questionWorktree = join(profile, "worktrees", original.id);
+  // The task's one worktree now holds the delivered edit; only the fixture's plan files remain.
+  assert.equal(git(questionWorktree, "status", "--porcelain"), "?? .plans/");
+  assert.equal(git(questionWorktree, "show", "HEAD:notes.txt"), "Updated notes");
   assert.equal(git(project, "status", "--porcelain"), before);
   await captureCardFooter(page, "pi-delivery");
 });
