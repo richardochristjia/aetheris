@@ -1990,6 +1990,9 @@ test("desktop: a lettered forge task walks the question flow and the visual plan
     tabs.map((x) => x.replace(/\s*\d+$/, "").trim()),
     ["Overview", "Phases", "Criteria", "Tests", "Decisions"],
   );
+  // Plan tabs must not become a vertical scroller; only the result tab bar scrolls sideways.
+  const bar = plan.getByRole("tablist");
+  assert.equal(await bar.evaluate((el) => getComputedStyle(el).overflowY), "visible");
   await plan.getByText("Tier L", { exact: true }).waitFor();
   await plan.getByText("3 phases").waitFor();
   const sent = await page.evaluate(
@@ -2359,6 +2362,8 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   assert.ok(a && b);
   assert.ok(Math.abs(a.x + a.width / 2 - (b.x + b.width / 2)) < 2, "alert is centred");
   assert.equal(await result.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  const tabs = result.getByRole("tablist");
+  assert.equal(await tabs.evaluate((el) => getComputedStyle(el).overflowY), "hidden");
   // Review jumps to Your call, where Reply prefills the card's reply field.
   await alert.getByRole("button", { name: "Review" }).click();
   await result.getByRole("tab", { name: /Your call/, selected: true }).waitFor();
