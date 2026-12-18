@@ -719,8 +719,6 @@ export type Card =
       /** "local branch", "pull request planned" or "delivered · pull request". */
       delivery: string;
       diff?: TaskDiff;
-      /** Names of the finished workflow steps. */
-      checked: string[];
     });
 export type TaskCard = Exclude<Card, { kind: "proposal" }>;
 
@@ -970,7 +968,6 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         reply,
         delivery: images && !work && !delivered ? "result" : deliveryWords(task),
         diff: task.diff,
-        checked: (task.workflow?.steps ?? []).filter((s) => s.status === "done").map((s) => s.name),
       },
     ];
   }
