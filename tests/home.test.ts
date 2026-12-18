@@ -1346,6 +1346,17 @@ test("parseForgeQuestions leaves ordinary text alone", () => {
   assert.equal(parseForgeQuestions("1. Q\n   - A. only one\n"), undefined);
 });
 
+test("parseForgeQuestions rejects a question with one lettered option beside a full one", () => {
+  const text = "1. Which DB?\n   A. Postgres\n2. Which cache?\n   A. Redis\n   B. None\n";
+  assert.equal(parseForgeQuestions(text), undefined);
+});
+
+test("parseForgeQuestions gives up when a numbered question remains after the list", () => {
+  const text =
+    "1. Which DB?\n   A. Postgres\n   B. SQLite\n\nNote: x\n\n2. Which cache?\n   A. Redis\n   B. None\n";
+  assert.equal(parseForgeQuestions(text), undefined);
+});
+
 test("replyText writes labelled lines for a letter, text, or both", () => {
   const { questions } = parseForgeQuestions(FORGE_TURN) ?? { questions: [] };
   assert.equal(
@@ -1486,6 +1497,7 @@ test("planSections hides missing tabs, falls back to raw and keeps heading varia
   );
   assert.equal(planSections("tier m, no match. Tier S here").tier, "S");
 });
+
 
 test("planSections keeps every input line in exactly one section", () => {
   for (const text of [

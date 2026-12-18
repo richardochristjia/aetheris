@@ -127,6 +127,8 @@ export function parseForgeQuestions(text: string): ParsedQuestions | undefined {
   );
   if (questions.some((q) => q.options.length === 1)) return undefined;
   if (!questions.some((q) => q.options.length >= 2)) return undefined;
+  // A numbered line after the list is a question we didn't parse; sending a partial reply is worse than no flow.
+  if (/^\s*\d+[.)]\s/m.test(text.slice(list.position.end.offset))) return undefined;
   // Forge may put its "Why B: ..." lines after the list, one per question in order.
   const outro: string[] = [];
   const pending = questions.filter((q) => q.options.length);
