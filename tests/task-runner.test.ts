@@ -7,7 +7,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import sharp from "sharp";
 import { git, gitFixture, threeRepositories } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
-import { SessionError, type SessionContext } from "../src/main/session/manager";
+import { SessionError, type SessionContext, type SessionSpec } from "../src/main/session/manager";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
 import { TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
@@ -103,26 +103,20 @@ test("concurrent workers receive one prompt each and persist separate task and s
   }
 });
 
-test("findings start validates the current settled source and launch selection, then inherits only crew", async (t) => {
+// A question task with settled findings, ready to be promoted.
+async function answered(
+  t: Parameters<typeof gitFixture>[0],
+  scenario: (spec: SessionSpec, context: SessionContext, text: string) => Promise<void>,
+  backend: "pi" | "claude" = "pi",
+) {
   const { project, profile } = gitFixture(t);
-  const answers: string[] = [];
-  const adapter = offlineAdapter("pi", async (spec, context, text) => {
-    if (spec.readOnly) {
-      if (text.includes("pending follow-up")) {
-        await new Promise<void>((resolve) =>
-          context.signal.addEventListener("abort", () => resolve(), { once: true }),
-        );
-      } else context.emit({ type: "text", text: "Current findings" });
-    } else answers.push(text);
-  });
-  let available = true;
-  const discover = adapter.discover;
-  adapter.discover = async () => (available ? discover() : { backend: "pi", options: [] });
+  const adapter = offlineAdapter(backend, scenario);
   const runner = new TaskRunner(profile, [adapter]);
   const repository = await runner.registerRepository(project);
   await runner.discover();
   const request = {
     ...selection,
+    backend,
     repositoryId: repository.id,
     base: "baseline",
     brief: "Find the notes",
@@ -131,52 +125,144 @@ test("findings start validates the current settled source and launch selection, 
   await nextTurn();
   const original = runner.list().find(({ id }) => id === question.id);
   assert.ok(original?.findings);
-  assert.deepEqual(original.findings.selection, selection);
-  assert.equal(original.findings.base, git(project, "rev-parse", "baseline"));
-  const source = { taskId: question.id, generation: question.generation };
   const start = {
     ...request,
     base: original.findings.base,
     brief: "Add the notes\n\nFindings (reference only):\nEdited findings",
-    source,
+    source: { taskId: question.id, generation: question.generation },
+  };
+  return { project, profile, adapter, runner, question, original, start };
+}
+
+test("findings start promotes the answered question in place, keeping its id, key, crew and worktree", async (t) => {
+  const answers: string[] = [];
+  const { project, profile, adapter, runner, question, original, start } = await answered(
+    t,
+    async (spec, context, text) => {
+      if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
+      else answers.push(text);
+    },
+  );
+  assert.deepEqual(original.findings?.selection, selection);
+  const source = start.source;
+  const unchanged = () => {
+    const [row, ...rest] = runner.list();
+    assert.equal(rest.length, 0);
+    assert.deepEqual(
+      [row.id, row.readOnly, row.generation, row.state],
+      [question.id, true, 1, "active"],
+    );
   };
   await assert.rejects(
     runner.startTask({ ...start, source: { ...source, generation: 2 } }),
     /Findings source/,
   );
   await assert.rejects(runner.startTask({ ...start, readOnly: true }), /Findings source/);
-  available = false;
+  await assert.rejects(runner.startTask({ ...start, base: "main" }), /Findings source/);
+  // A failed worker or Forge check leaves the question task as it was.
+  await assert.rejects(runner.startTask({ ...start, model: "gone" }), /available worker/);
+  await assert.rejects(runner.startTask({ ...start, mode: "forge" }), /Forge is unavailable/);
+  unchanged();
+  const discover = adapter.discover;
+  adapter.discover = async () => ({ backend: "pi", options: [] });
   await assert.rejects(runner.startTask(start), /model is no longer available/);
+  adapter.discover = discover;
+  unchanged();
   assert.equal(git(project, "worktree", "list").split("\n").length, 2);
-  available = true;
-  const child = await runner.startTask(start);
-  assert.equal(child.crew, question.crew);
-  assert.equal(child.originTaskId, question.id);
-  assert.notEqual(child.id, question.id);
-  assert.equal(child.readOnly, false);
-  assert.deepEqual(answers, [start.brief]);
+
+  const promoted = await runner.startTask(start);
   assert.deepEqual(
-    runner.list().find(({ id }) => id === question.id)?.conversation,
-    original.conversation,
+    [promoted.id, promoted.key, promoted.crew, promoted.readOnly, promoted.generation],
+    [question.id, question.key, question.crew, false, 2],
   );
-  const conversation = original.conversation;
-  assert.ok(conversation?.reply);
-  runner.respond({
-    session: conversation.session,
-    answer: { ...conversation.reply, kind: "question", text: "pending follow-up" },
-  });
+  assert.equal(promoted.originTaskId, undefined);
+  assert.equal(runner.list().length, 1);
+  assert.deepEqual(answers, [start.brief]);
+  assert.equal(git(project, "worktree", "list").split("\n").length, 2);
   await assert.rejects(runner.startTask(start), /Findings source/);
-  assert.equal(git(project, "worktree", "list").split("\n").length, 3);
   await runner.shutdown();
   const store = new TaskStore(profile);
   t.after(() => store.close());
-  const read = store.get(question.id);
-  const edit = store.get(child.id);
-  assert.ok(read && edit);
-  assert.notEqual(read.worktree, edit.worktree);
-  assert.notEqual(read.sessionRef, edit.sessionRef);
-  assert.equal(edit.base, read.base);
-  assert.equal(git(read.worktree, "status", "--short"), "");
+  const row = store.get(question.id);
+  assert.equal(row?.worktree, store.get(question.id)?.worktree);
+  assert.deepEqual(
+    [row?.readOnly, row?.brief, row?.generation, row?.model],
+    [false, start.brief, 2, selection.model],
+  );
+  assert.equal(git(row?.worktree ?? "", "status", "--short"), "");
+});
+
+test("promotion stops the live question session first, so its late events change nothing", async (t) => {
+  const contexts: SessionContext[] = [];
+  const { runner, question, start } = await answered(t, async (spec, context) => {
+    if (spec.readOnly) {
+      contexts.push(context);
+      context.emit({ type: "text", text: "Current findings" });
+    } else
+      await new Promise<void>((resolve) =>
+        context.signal.addEventListener("abort", () => resolve()),
+      );
+  });
+  const results = await Promise.allSettled([runner.startTask(start), runner.startTask(start)]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ["fulfilled", "rejected"],
+  );
+  assert.match(String((results[1] as PromiseRejectedResult).reason), /already starting/);
+  assert.equal(contexts.length, 1);
+  assert.ok(contexts[0].signal.aborted);
+  contexts[0].emit({ type: "text", text: "late words" });
+  contexts[0].emit({ type: "end", state: "completed" });
+  await nextTurn();
+  const [task, ...rest] = runner.list();
+  assert.equal(rest.length, 0);
+  assert.deepEqual(
+    [task.id, task.readOnly, task.generation, task.state],
+    [question.id, false, 2, "active"],
+  );
+  assert.ok(!JSON.stringify(task.conversation).includes("late words"));
+  await runner.shutdown();
+});
+
+test("promotion to Forge saves the baseline at the new generation and inherits no workflow", async (t) => {
+  const { runner, profile, question, start } = await answered(
+    t,
+    async (spec, context) => {
+      if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
+      else
+        await new Promise<void>((resolve) =>
+          context.signal.addEventListener("abort", () => resolve()),
+        );
+    },
+    "claude",
+  );
+  // The question's own observer saves a view for generation 1 on close.
+  const promoted = await runner.startTask({ ...start, mode: "forge" });
+  assert.equal(promoted.generation, 2);
+  assert.equal(promoted.mode, "forge");
+  await runner.shutdown();
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  assert.ok(store.baseline(question.id));
+  assert.notEqual(store.workflow(question.id)?.phase, "ordinary");
+});
+
+test("a failed open after promotion marks the same task failed", async (t) => {
+  const { runner, adapter, question, start } = await answered(t, async (spec, context) => {
+    if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
+  });
+  t.after(() => runner.shutdown());
+  const open = adapter.open;
+  adapter.open = async (spec, context, ref) => {
+    if (!spec.readOnly) throw new Error("no worker");
+    return open(spec, context, ref);
+  };
+  const failed = await runner.startTask(start);
+  assert.deepEqual(
+    [failed.id, failed.state, failed.generation, runner.list().length],
+    [question.id, "failed", 2, 1],
+  );
+  assert.ok(failed.issue);
 });
 
 test("read-only prevents incompatible checkouts and survives restart, resume and replies", async (t) => {
