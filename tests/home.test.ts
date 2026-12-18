@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { AGENTS } from "../src/renderer/home/Avatar";
+import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
 import {
   activityFrom,
@@ -1526,4 +1527,70 @@ test("planSections keeps every input line in exactly one section", () => {
         .sort(),
     );
   }
+});
+
+const PR19_REPORT = [
+  "I ran every tier L step and opened the pull request. It is not merged, and the repo has no CI.",
+  "",
+  "**What ships**",
+  "- Branch `forge-cards` has 11 commits and is pushed.",
+  "- Forge's lettered questions now step through a flow card.",
+  "- AskUserQuestion option rows get letter badges.",
+  "- The plan card now has a tier chip and five tabs.",
+  "",
+  "**Checks**",
+  "- `npm run check`, `npm run lint`, `npm test` (216 pass) and `npm run test:desktop` (58 pass) all pass.",
+  "",
+  "**Review**",
+  "- The review led to four fixes, each with a test that fails without it.",
+  "",
+  "**Needs your call** (these are also in the pull request description)",
+  "1. **Not tried yet:** the two manual checks.",
+  "2. **Steps text can become a flow:** a numbered list with lettered sub-items turns into a flow.",
+  "   - a. first",
+  "",
+  "forge-cards: pull request https://github.com/richardochristjia/aetheris/pull/19. CI unknown. 5 need your call.",
+].join("\n");
+
+test("parseReport reads a ship-plan report", () => {
+  const r = parseReport(PR19_REPORT);
+  assert.deepEqual(r.pr, {
+    number: 19,
+    url: "https://github.com/richardochristjia/aetheris/pull/19",
+  });
+  assert.equal(r.branch, "forge-cards");
+  assert.equal(r.commits, 11);
+  assert.equal(r.ci, "none");
+  assert.deepEqual(r.tests, [
+    { label: "unit tests", value: 216 },
+    { label: "desktop tests", value: 58 },
+  ]);
+  assert.equal(r.shipped.length, 4);
+  assert.equal(r.calls.length, 2);
+  assert.deepEqual(r.calls[0], { title: "Not tried yet", text: "the two manual checks." });
+  assert.match(r.calls[1]?.text ?? "", /; a\. first$/);
+  assert.match(r.review ?? "", /four fixes/);
+});
+
+test("parseReport leaves an ordinary answer as rest", () => {
+  const text = "Here is the answer.\n\n- one\n- two";
+  assert.deepEqual(parseReport(text), { tests: [], shipped: [], calls: [], rest: text });
+  assert.deepEqual(parseReport(""), { tests: [], shipped: [], calls: [], rest: "" });
+});
+
+test("parseReport reads a local-branch report without a PR", () => {
+  const r = parseReport(
+    "**What shipped**\n- Added the parser.\n\n**Checks**\n- `npm test` (12 pass)",
+  );
+  assert.equal(r.pr, undefined);
+  assert.deepEqual(r.shipped, ["Added the parser."]);
+  assert.deepEqual(r.tests, [{ label: "unit tests", value: 12 }]);
+});
+
+test("parseReport strips a trailing period from the link and ignores non-https", () => {
+  assert.equal(
+    parseReport("Done: https://git.example.com/o/r/pulls/7.").pr?.url,
+    "https://git.example.com/o/r/pulls/7",
+  );
+  assert.equal(parseReport("see http://example.com/o/r/pull/7").pr?.url, undefined);
 });
