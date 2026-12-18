@@ -208,11 +208,7 @@ export function NewTaskForm({
           header={
             <>
               <h2>{origin ? `Continue ${origin.key}` : "New task"}</h2>
-              {origin && (
-                <p className="hm-draft-source">
-                  {CREW_NAMES[origin.crew]}
-                </p>
-              )}
+              {origin && <p className="hm-draft-source">{CREW_NAMES[origin.crew]}</p>}
             </>
           }
           footer={
