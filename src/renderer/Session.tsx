@@ -1,8 +1,9 @@
-import { type ReactNode, useId, useRef, useState } from "react";
-import type { ConversationView, TaskSummary } from "../shared/contracts";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ConversationView, isRunning, type TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { AttachmentGallery } from "./AttachmentGallery";
+import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
 import { CREW_NAMES, clockTime } from "./home/model";
 import { errorText } from "./task-labels";
@@ -63,6 +64,8 @@ export function Session({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
+  const [chosen, setChosen] = useState<Intervention>();
+  const [whole, setWhole] = useState(false);
   const ended = task.state === "completed" || task.state === "stopped";
   const pointsAtAnswer = !!onShowCard && task.readOnly && !!conversation?.reply;
   const canShowCard = !!onShowCard && (!conversation || !task.readOnly || pointsAtAnswer);
@@ -79,6 +82,7 @@ export function Session({
   const { send, busy, error } = useRequest(decisionKey);
   const draft = decisionKey ? (drafts[decisionKey] ?? "") : "";
   const interventions = conversation?.controls?.interventions ?? [];
+  const action = chosen && interventions.includes(chosen) ? chosen : interventions.at(-1);
   const review = conversation?.review;
   const latest = conversation?.text;
   const showLatest =
@@ -155,22 +159,6 @@ export function Session({
                 Open Lavish review ↗
               </button>
             )}
-            {conversation &&
-              interventions.map((action, index) => (
-                <button
-                  key={action}
-                  type="button"
-                  className={
-                    !decision && !canShowCard && !review && index === interventions.length - 1
-                      ? "hm-cbtn hm-cbtn-primary"
-                      : "hm-cbtn"
-                  }
-                  disabled={busy}
-                  onClick={() => intervene(action, conversation.session)}
-                >
-                  {action === "steer" ? "Steer now" : "Queue follow-up"}
-                </button>
-              ))}
             {decision &&
               (decision.kind === "permission" ? (
                 <button
@@ -258,6 +246,7 @@ export function Session({
         {canResume && (
           <form
             id={formId}
+            className="rec-resume"
             onSubmit={(event) => {
               event.preventDefault();
               void send(() =>
@@ -286,21 +275,22 @@ export function Session({
             </p>
           </form>
         )}
+        {conversation && isRunning(task.state) && <LiveStrip task={task} />}
         {decisions.length > 1 && (
-          <label>
-            Current decision
-            <select
-              disabled={busy}
-              value={decisionKey}
-              onChange={(event) => setPicked(event.target.value)}
-            >
-              {decisions.map((offer) => (
-                <option key={offerKey(offer)} value={offerKey(offer)}>
-                  {decisionLabel(offer)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <fieldset aria-label="Current decision" className="rec-chips">
+            {decisions.map((offer) => (
+              <button
+                key={offerKey(offer)}
+                type="button"
+                className="rec-chip"
+                aria-pressed={offerKey(offer) === decisionKey}
+                disabled={busy}
+                onClick={() => setPicked(offerKey(offer))}
+              >
+                {decisionLabel(offer)}
+              </button>
+            ))}
+          </fieldset>
         )}
         {decision && (
           <DecisionBody
@@ -328,9 +318,17 @@ export function Session({
         {showLatest && (
           <>
             <h3>Latest message</h3>
-            <div className="message">
-              {task.readOnly ? <AnswerMarkdown text={latest} /> : latest}
+            <div className="rec-said">
+              <Avatar agent={task.crew} size={22} />
+              <div className="message" data-folded={folds(latest) && !whole ? "" : undefined}>
+                <AnswerMarkdown text={latest} />
+              </div>
             </div>
+            {folds(latest) && (
+              <button type="button" className="hm-cbtn" onClick={() => setWhole(!whole)}>
+                {whole ? "Show less" : "Show the whole message"}
+              </button>
+            )}
           </>
         )}
         {!!task.attachments?.length && (
@@ -341,21 +339,66 @@ export function Session({
           !conversation.attachments?.length &&
           !decisions.length &&
           !review && <p className="muted">No message available for this turn.</p>}
-        {interventions.length > 0 && (
-          <fieldset className="controls" disabled={busy}>
+        {conversation && action && (
+          <fieldset className="controls rec-composer" disabled={busy}>
+            {interventions.length > 1 && (
+              <div className="rec-switch">
+                {interventions.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={name === action}
+                    onClick={() => setChosen(name)}
+                  >
+                    {name === "steer" ? "Steer now" : "Queue follow-up"}
+                  </button>
+                ))}
+              </div>
+            )}
             <label>
               Message the worker
               <input
+                className="rec-field"
                 placeholder="Message the worker"
                 maxLength={8000}
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
               />
             </label>
+            <button
+              type="button"
+              className="hm-cbtn hm-cbtn-primary"
+              onClick={() => intervene(action, conversation.session)}
+            >
+              Send to {CREW_NAMES[task.crew]}
+            </button>
           </fieldset>
         )}
       </CardFrame>
     </section>
+  );
+}
+
+const folds = (text: string) => text.split("\n").length > 12 || text.length > 1200;
+
+function LiveStrip({ task }: { task: TaskSummary }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const steps = task.workflow?.steps ?? [];
+  const step = steps.find((s) => s.status === "incomplete")?.name ?? task.workflow?.phase;
+  const helpers = task.workflow?.helpers.filter((h) => h.state === "running").length ?? 0;
+  const minutes =
+    task.createdAt === undefined ? 0 : Math.max(0, Math.floor((now - task.createdAt) / 60_000));
+  return (
+    <p className="rec-live">
+      <i className="rec-dot" data-state="running" aria-hidden="true" />
+      {step ?? "Working"}
+      {helpers > 0 && ` · ${helpers} ${helpers === 1 ? "helper" : "helpers"} running`}
+      {task.createdAt !== undefined && <span className="muted"> · {minutes} min</span>}
+    </p>
   );
 }
 

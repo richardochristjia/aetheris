@@ -291,9 +291,11 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
   );
   await page.getByLabel("Message the worker").fill("Keep the notes");
   await button("Steer now").click();
+  await button(/^Send to /).click();
   await page.getByText(/steer received: Keep the notes/).waitFor();
   await page.getByLabel("Message the worker").fill("Check spelling");
   await button("Queue follow-up").click();
+  await button(/^Send to /).click();
   await page.getByText(/follow-up received: Check spelling/).waitFor();
   const session = await page.evaluate(async () => {
     const tasks = await window.aetheris.listTasks();
@@ -2057,7 +2059,11 @@ test("desktop: record Session submits only the selected decision and keeps separ
   );
   await showRecord(page);
   const record = recordOf(page);
-  const current = record.getByRole("combobox", { name: "Current decision" });
+  const decisions = record.getByRole("group", { name: "Current decision" });
+  const current = {
+    selectOption: ({ label }: { label: string }) =>
+      decisions.getByRole("button", { name: label, exact: true }).click(),
+  };
   const answer = record.getByLabel("Your answer");
   const footer = record.locator(".hm-frame-foot");
   await current.selectOption({ label: "Which dates?" });
@@ -2752,6 +2758,7 @@ test("desktop: Esc does nothing while a worker message is being sent", async (t)
   await button(/^Session$/).click();
   await page.getByLabel("Message the worker").fill("Keep the notes");
   await button("Steer now").click();
+  await button(/^Send to /).click();
   await page.locator("fieldset.controls:disabled").waitFor();
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
