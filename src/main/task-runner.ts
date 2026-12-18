@@ -602,15 +602,16 @@ export class TaskRunner {
 
   // Turns an answered question task into an editing task in place: same id, key and worktree.
   private async promote(input: Preparation, repositoryId: string, source: FindingsSource) {
+    const unavailable = () =>
+      new SessionError("Findings source is no longer available for this editing task.");
     const available = () => {
       const row = this.findings(source);
       if (input.readOnly || row?.repositoryId !== repositoryId || row.base !== input.base)
-        throw new SessionError("Findings source is no longer available for this editing task.");
+        throw unavailable();
     };
     available();
     const task = this.store.get(source.taskId);
-    if (!task)
-      throw new SessionError("Findings source is no longer available for this editing task.");
+    if (!task) throw unavailable();
     this.preparing++;
     try {
       const workflow = await this.validateWorker(input);
