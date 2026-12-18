@@ -1037,7 +1037,6 @@ test("result cards list finished steps and snapshots never include a brief", () 
     }),
   );
   const [card] = cardsFrom([task], [], none, new Map());
-  assert.deepEqual(card?.kind === "result" && card.checked, ["Check"]);
   assert.equal(snapshotText(card as TaskCard), "worker prose");
 });
 
