@@ -224,6 +224,24 @@ test("promotion stops the live question session first, so its late events change
   await runner.shutdown();
 });
 
+test("promotion refuses a question whose follow-up turn is unsettled", async (t) => {
+  const { runner, start, original } = await answered(t, async (spec, context, text) => {
+    if (text.includes("pending follow-up"))
+      await new Promise<void>((resolve) =>
+        context.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    else if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
+  });
+  const conversation = original.conversation;
+  assert.ok(conversation?.reply);
+  runner.respond({
+    session: conversation.session,
+    answer: { ...conversation.reply, kind: "question", text: "pending follow-up" },
+  });
+  await assert.rejects(runner.startTask(start), /Findings source/);
+  await runner.shutdown();
+});
+
 test("promotion to Forge saves the baseline at the new generation and inherits no workflow", async (t) => {
   const { runner, profile, question, start } = await answered(
     t,
