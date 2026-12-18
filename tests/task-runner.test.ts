@@ -1136,3 +1136,22 @@ test("shutdown while the worktree is being prepared reports shutdown, not a clos
   while (!existsSync(worktrees) || !readdirSync(worktrees).length) await nextTurn();
   await Promise.all([assert.rejects(started, /Aetheris is shutting down/), runner.shutdown()]);
 });
+
+test("openLink returns only an https link found in the task's reply or saved answer", async (t) => {
+  const link = "https://github.com/example/notes/pull/7";
+  const { runner, profile, question } = await answered(t, async (_spec, context) =>
+    context.emit({ type: "text", text: `Opened ${link}. See http://example.com/x too.` }),
+  );
+  const open = (taskId: string, url: string) => runner.openLink({ taskId, url });
+  assert.equal(open(question.id, link), link);
+  assert.throws(() => open(question.id, "http://example.com/x"), /https/);
+  assert.throws(
+    () => open(question.id, "https://github.com/example/notes/pull/8"),
+    /isn't in the task's report/,
+  );
+  assert.throws(() => open(crypto.randomUUID(), link), /isn't in the task's report/);
+  await runner.shutdown();
+  const restarted = new TaskRunner(profile, []);
+  assert.equal(restarted.openLink({ taskId: question.id, url: link }), link);
+  await restarted.shutdown();
+});

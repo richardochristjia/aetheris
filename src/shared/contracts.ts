@@ -97,6 +97,9 @@ export type Response = z.infer<typeof response>;
 export const reviewRequest = z.strictObject({ session: sessionKey, review: offerKey });
 export type ReviewRequest = z.infer<typeof reviewRequest>;
 
+export const linkRequest = z.strictObject({ taskId: z.uuid(), url: z.string().url().max(2000) });
+export type LinkRequest = z.infer<typeof linkRequest>;
+
 export const attachmentRequest = z.strictObject({ taskId: z.uuid(), id: z.uuid() });
 export type AttachmentRequest = z.infer<typeof attachmentRequest>;
 
@@ -280,6 +283,7 @@ export interface DesktopBridge {
   control(input: ControlRequest): Promise<void>;
   respond(input: Response): Promise<void>;
   openReview(request: ReviewRequest): Promise<void>;
+  openLink(request: LinkRequest): Promise<void>;
 }
 
 declare global {

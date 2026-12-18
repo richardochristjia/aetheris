@@ -12,6 +12,7 @@ import type {
   Repository,
   RepositoryActionPermissionWrite,
   Response,
+  LinkRequest,
   ReviewRequest,
   SettingKey,
   SettingWrite,
@@ -34,6 +35,7 @@ export type Command =
   | { type: "control"; input: ControlRequest }
   | { type: "respond"; input: Response }
   | { type: "review"; input: ReviewRequest }
+  | { type: "open-link"; input: LinkRequest }
   | { type: "busy" }
   | { type: "discover" }
   | { type: "start"; details: NewTask }
@@ -56,6 +58,7 @@ export type Results = {
   control: undefined;
   respond: undefined;
   review: string;
+  "open-link": string;
   busy: boolean;
   discover: Connection[];
   start: TaskSummary;
@@ -109,6 +112,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return undefined;
       case "review":
         return runner.openReview(command.input);
+      case "open-link":
+        return runner.openLink(command.input);
       case "list":
         return runner.list();
       case "read-attachment":

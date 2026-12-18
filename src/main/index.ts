@@ -13,6 +13,7 @@ import {
   resumeRequest,
   closeRequest,
   response,
+  linkRequest,
   reviewRequest,
   settingKey,
   settingWrite,
@@ -238,6 +239,14 @@ function start() {
     const input = reviewRequest.safeParse(args[0]);
     if (!input.success) throw new Error("Invalid review request.");
     const url = await worker.request({ type: "review", input: input.data });
+    validate(event, args.length, 1);
+    await shell.openExternal(url);
+  });
+  ipcMain.handle("tasks:open-link", async (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = linkRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid link request.");
+    const url = await worker.request({ type: "open-link", input: input.data });
     validate(event, args.length, 1);
     await shell.openExternal(url);
   });
