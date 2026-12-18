@@ -40,9 +40,7 @@ const task = z.strictObject({
   state: taskState,
 });
 export type Task = z.infer<typeof task>;
-const storedTask = task.extend({
-  readOnly: z.literal([0, 1]).transform(Boolean),
-});
+const storedTask = task.extend({ readOnly: z.literal([0, 1]).transform(Boolean) });
 
 export function canRecover(state: Task["state"]) {
   return state === "interrupted" || state === "failed" || state === "stopped";
@@ -226,10 +224,7 @@ export class TaskStore {
 
   private projectRepository(row: unknown): Repository {
     const result = repositoryRow.parse(row);
-    return {
-      ...result,
-      actionPermissionMode: this.actionPermissionMode(result.id),
-    };
+    return { ...result, actionPermissionMode: this.actionPermissionMode(result.id) };
   }
 
   private findRepository(column: "id" | "path", value: string): Repository | undefined {
@@ -287,11 +282,9 @@ export class TaskStore {
 
   taskActionPermissionMode(id: string, generation: number): ActionPermissionMode {
     const repositoryId = this.db
-      .prepare(
-        `SELECT r.id FROM tasks t JOIN repositories r ON r.id = t.repositoryId
+      .prepare(`SELECT r.id FROM tasks t JOIN repositories r ON r.id = t.repositoryId
         WHERE t.id = ? AND t.generation = ? AND t.readOnly = 0
-        AND t.state IN ('starting', 'active', 'awaiting-input')`,
-      )
+        AND t.state IN ('starting', 'active', 'awaiting-input')`)
       .get(id, generation)?.id;
     return typeof repositoryId === "string" ? this.actionPermissionMode(repositoryId) : "ask";
   }
@@ -319,12 +312,10 @@ export class TaskStore {
 
   findingsSource({ taskId, generation }: FindingsSource) {
     const row = this.db
-      .prepare(
-        `SELECT t.repositoryId, t.crew, t.base, t.backend, t.provider, t.account, t.model, t.answer, t.state
+      .prepare(`SELECT t.repositoryId, t.base, t.backend, t.provider, t.account, t.model, t.answer, t.state
       FROM tasks t JOIN repositories r ON r.id = t.repositoryId
       WHERE t.id = ? AND t.generation = ? AND t.readOnly = 1 AND t.state IN ('active', 'awaiting-input', 'interrupted', 'failed')
-        AND length(trim(t.answer)) > 0`,
-      )
+        AND length(trim(t.answer)) > 0`)
       .get(taskId, generation);
     const source = row && findingsRow.parse(row);
     return source?.answer.trim() ? source : undefined;
@@ -343,13 +334,11 @@ export class TaskStore {
             .get(repositoryId)?.n,
         );
       this.db
-        .prepare(
-          `INSERT INTO tasks
+        .prepare(`INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
        repositoryId, number, crew, readOnly, createdAt)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5, $readOnly, $createdAt)`,
-        )
+       $repositoryId, $number, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5, $readOnly, $createdAt)`)
         .run({
           ...row,
           readOnly: Number(row.readOnly),
@@ -367,17 +356,15 @@ export class TaskStore {
     changes: Pick<Task, "brief" | "mode" | "backend" | "provider" | "account" | "model">,
   ) {
     const current = this.get(id);
-    if (!current) throw new Error("Findings source is no longer available.");
+    if (!current) throw new Error(unavailable);
     const next = task.parse({ ...current, ...changes });
     const result = this.db
-      .prepare(
-        `UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
+      .prepare(`UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
       provider = $provider, account = $account, model = $model, generation = generation + 1,
       sessionRef = NULL, workflow = NULL, state = 'starting'
       WHERE id = $id AND generation = $expected AND readOnly = 1
         AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
-        AND length(trim(answer)) > 0`,
-      )
+        AND length(trim(answer)) > 0`)
       .run({
         id,
         expected: expectedGeneration,
@@ -388,28 +375,24 @@ export class TaskStore {
         account: next.account,
         model: next.model,
       });
-    if (result.changes !== 1) throw new Error("Findings source is no longer available.");
+    if (result.changes !== 1) throw new Error(unavailable);
     const promoted = this.get(id);
-    if (!promoted) throw new Error("Findings source is no longer available.");
+    if (!promoted) throw new Error(unavailable);
     return promoted;
   }
 
   get(id: string): Task | undefined {
     const row = this.db
-      .prepare(
-        `SELECT id, brief, project, base, worktree, backend, provider,
-      model, account, generation, sessionRef, state, mode, readOnly FROM tasks WHERE id = ?`,
-      )
+      .prepare(`SELECT id, brief, project, base, worktree, backend, provider,
+      model, account, generation, sessionRef, state, mode, readOnly FROM tasks WHERE id = ?`)
       .get(id);
     return row && storedTask.parse(row);
   }
 
   saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
     const result = this.db
-      .prepare(
-        `UPDATE tasks SET baseline = ?
-      WHERE id = ? AND generation = ? AND mode = 'forge' AND baseline IS NULL`,
-      )
+      .prepare(`UPDATE tasks SET baseline = ?
+      WHERE id = ? AND generation = ? AND mode = 'forge' AND baseline IS NULL`)
       .run(JSON.stringify(revisions), id, generation);
     if (result.changes !== 1) throw new Error("Stale workflow baseline");
   }
@@ -439,10 +422,8 @@ export class TaskStore {
     return this.transaction(() => {
       if (
         !this.db
-          .prepare(
-            `SELECT 1 FROM tasks WHERE id = ? AND generation = ?
-        AND state IN ('active', 'awaiting-input')`,
-          )
+          .prepare(`SELECT 1 FROM tasks WHERE id = ? AND generation = ?
+        AND state IN ('active', 'awaiting-input')`)
           .get(id, generation)
       )
         return;
@@ -457,10 +438,8 @@ export class TaskStore {
 
   attachment(taskId: string, id: string): Uint8Array | null {
     const bytes = this.db
-      .prepare(
-        `SELECT bytes FROM attachments WHERE taskId = ? AND id = ?
-      AND length(bytes) BETWEEN 1 AND ?`,
-      )
+      .prepare(`SELECT bytes FROM attachments WHERE taskId = ? AND id = ?
+      AND length(bytes) BETWEEN 1 AND ?`)
       .get(taskId, id, attachmentLimits.bytes)?.bytes;
     return bytes instanceof Uint8Array ? bytes : null;
   }
@@ -527,10 +506,8 @@ export class TaskStore {
     const next = task.parse({ ...current, ...changes });
     if (next.generation < expectedGeneration) throw new Error("Stale task");
     const result = this.db
-      .prepare(
-        `UPDATE tasks SET state = ?, sessionRef = ?, generation = ?
-      WHERE id = ? AND generation = ?`,
-      )
+      .prepare(`UPDATE tasks SET state = ?, sessionRef = ?, generation = ?
+      WHERE id = ? AND generation = ?`)
       .run(next.state, next.sessionRef, next.generation, id, expectedGeneration);
     if (result.changes !== 1) throw new Error("Stale task");
   }
@@ -565,29 +542,17 @@ const repositoryRow = z.strictObject({
   tasks: z.int(),
 });
 
+const unavailable = "Findings source is no longer available.";
+
 const actionPermissionKey = (id: string) => `repository:${id}:action-permission`;
 
-const crews = {
-  0: "he",
-  1: "ne",
-  2: "ar",
-  3: "kr",
-  4: "rn",
-} as const satisfies Record<number, Crew>;
+const crews = { 0: "he", 1: "ne", 2: "ar", 3: "kr", 4: "rn" } as const satisfies Record<
+  number,
+  Crew
+>;
 const findingsRow = task
-  .pick({
-    base: true,
-    backend: true,
-    provider: true,
-    account: true,
-    model: true,
-    state: true,
-  })
-  .extend({
-    repositoryId: z.uuid(),
-    crew: z.literal([0, 1, 2, 3, 4]),
-    answer: z.string(),
-  });
+  .pick({ base: true, backend: true, provider: true, account: true, model: true, state: true })
+  .extend({ repositoryId: z.uuid(), answer: z.string() });
 const summary = storedTask
   .pick({
     readOnly: true,
