@@ -27,19 +27,23 @@ export function CardFrame({
 }
 
 export function CardFooter({
+  above,
   leading,
   children,
   feedback,
 }: {
+  /** A row above the actions, such as a composer. */
+  above?: ReactNode;
   leading?: ReactNode;
   children?: ReactNode;
   feedback?: ReactNode;
 }) {
   const hasNext = Children.toArray(children).length > 0;
-  if (!leading && !hasNext && !feedback) return null;
+  if (!above && !leading && !hasNext && !feedback) return null;
   return (
     <footer className="hm-frame-foot">
       {feedback && <div className="hm-foot-feedback">{feedback}</div>}
+      {above}
       {(leading || hasNext) && (
         <div className="hm-foot-actions">
           {leading && <div className="hm-foot-group">{leading}</div>}

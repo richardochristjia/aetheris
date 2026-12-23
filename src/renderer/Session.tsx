@@ -112,6 +112,54 @@ export function Session({
         header={header}
         footer={
           <CardFooter
+            above={
+              conversation &&
+              action && (
+                <fieldset className="controls rec-composer" disabled={busy}>
+                  {interventions.length > 1 && (
+                    <fieldset className="rec-switch" aria-label="When to deliver">
+                      {interventions.map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          aria-pressed={name === action}
+                          onClick={() => setChosen(name)}
+                        >
+                          {name === "steer" ? "Steer now" : "Queue follow-up"}
+                        </button>
+                      ))}
+                    </fieldset>
+                  )}
+                  <label>
+                    Message the worker
+                    <input
+                      className="rec-field"
+                      placeholder="Message the worker"
+                      maxLength={8000}
+                      value={message}
+                      onChange={(event) => setMessage(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="rec-send"
+                    aria-label={`Send to ${CREW_NAMES[task.crew]}`}
+                    title={`Send to ${CREW_NAMES[task.crew]}`}
+                    onClick={() => intervene(action, conversation.session)}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M12 19V5M5 12l7-7 7 7"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                </fieldset>
+              )
+            }
             leading={
               (canEnd || decision?.kind === "permission") && (
                 <>
@@ -219,16 +267,6 @@ export function Session({
                   {decision.text ? "Send answer" : "Send reply"}
                 </button>
               ))}
-            {canResume && (
-              <button
-                type="submit"
-                form={formId}
-                className="hm-cbtn hm-cbtn-primary"
-                disabled={busy || !resumeDraft.trim()}
-              >
-                Continue
-              </button>
-            )}
           </CardFooter>
         }
       >
@@ -258,21 +296,31 @@ export function Session({
               );
             }}
           >
-            <label>
-              Reply to continue
-              <textarea
-                required
-                rows={3}
-                maxLength={8000}
-                disabled={busy}
-                value={resumeDraft}
-                onChange={(event) => setResumeDraft(event.target.value)}
-              />
-            </label>
-            <p className="muted">
-              Reconnects to the original worker and worktree. Earlier prompts and approvals will not
-              be resent.
+            <p>
+              The worker’s last answer is saved. Continue reconnects to the same worker and
+              worktree; earlier prompts and approvals are not resent.
             </p>
+            <div className="rec-composer">
+              <label>
+                Reply to continue
+                <input
+                  className="rec-field"
+                  required
+                  maxLength={8000}
+                  placeholder="Reply to continue…"
+                  disabled={busy}
+                  value={resumeDraft}
+                  onChange={(event) => setResumeDraft(event.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                className="hm-cbtn hm-cbtn-small hm-cbtn-primary rec-continue"
+                disabled={busy || !resumeDraft.trim()}
+              >
+                Continue
+              </button>
+            </div>
           </form>
         )}
         {conversation && isRunning(task.state) && <LiveStrip task={task} />}
@@ -317,7 +365,7 @@ export function Session({
         )}
         {showLatest && (
           <>
-            <h3>Latest message</h3>
+            <h3 className="rec-k">Latest message</h3>
             <div className="rec-said">
               <Avatar agent={task.crew} size={22} />
               <div className="message" data-folded={folds(latest) && !whole ? "" : undefined}>
@@ -325,7 +373,11 @@ export function Session({
               </div>
             </div>
             {folds(latest) && (
-              <button type="button" className="hm-cbtn" onClick={() => setWhole(!whole)}>
+              <button
+                type="button"
+                className="hm-cbtn hm-cbtn-small hm-cbtn-ghost rec-unfold"
+                onClick={() => setWhole(!whole)}
+              >
                 {whole ? "Show less" : "Show the whole message"}
               </button>
             )}
@@ -339,46 +391,12 @@ export function Session({
           !conversation.attachments?.length &&
           !decisions.length &&
           !review && <p className="muted">No message available for this turn.</p>}
-        {conversation && action && (
-          <fieldset className="controls rec-composer" disabled={busy}>
-            {interventions.length > 1 && (
-              <div className="rec-switch">
-                {interventions.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-pressed={name === action}
-                    onClick={() => setChosen(name)}
-                  >
-                    {name === "steer" ? "Steer now" : "Queue follow-up"}
-                  </button>
-                ))}
-              </div>
-            )}
-            <label>
-              Message the worker
-              <input
-                className="rec-field"
-                placeholder="Message the worker"
-                maxLength={8000}
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className="hm-cbtn hm-cbtn-primary"
-              onClick={() => intervene(action, conversation.session)}
-            >
-              Send to {CREW_NAMES[task.crew]}
-            </button>
-          </fieldset>
-        )}
       </CardFrame>
     </section>
   );
 }
 
+const phaseNames = { forge: "Forge", "approve-plan": "Approve plan", "ship-plan": "Ship plan" };
 const folds = (text: string) => text.split("\n").length > 12 || text.length > 1200;
 
 function LiveStrip({ task }: { task: TaskSummary }) {
@@ -388,16 +406,27 @@ function LiveStrip({ task }: { task: TaskSummary }) {
     return () => clearInterval(timer);
   }, []);
   const steps = task.workflow?.steps ?? [];
-  const step = steps.find((s) => s.status === "incomplete")?.name ?? task.workflow?.phase;
+  const phase = task.workflow?.phase;
+  const where = [
+    phase && phase !== "ordinary" ? phaseNames[phase] : undefined,
+    steps.find((s) => s.status === "incomplete")?.name,
+  ].filter(Boolean);
   const helpers = task.workflow?.helpers.filter((h) => h.state === "running").length ?? 0;
   const minutes =
     task.createdAt === undefined ? 0 : Math.max(0, Math.floor((now - task.createdAt) / 60_000));
   return (
     <p className="rec-live">
       <i className="rec-dot" data-state="running" aria-hidden="true" />
-      {step ?? "Working"}
-      {helpers > 0 && ` · ${helpers} ${helpers === 1 ? "helper" : "helpers"} running`}
-      {task.createdAt !== undefined && <span className="muted"> · {minutes} min</span>}
+      <span>
+        <b>{where.join(" · ") || "Working"}</b>
+        {helpers > 0 && (
+          <span className="muted">
+            {" "}
+            · {helpers} {helpers === 1 ? "helper" : "helpers"} running
+          </span>
+        )}
+      </span>
+      {task.createdAt !== undefined && <span className="rec-time">{minutes} min</span>}
     </p>
   );
 }
@@ -439,29 +468,43 @@ function DecisionBody({
             if (text.trim()) onSubmit();
           }}
         >
-          {offer.text && <div className="message">{offer.text}</div>}
-          {offer.options?.some((o) => o.description) && (
-            <ul className="muted">
-              {offer.options.map(
-                (o, i) =>
-                  o.description && (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
-                    <li key={i}>
-                      {o.label} — {o.description}
-                    </li>
-                  ),
-              )}
-            </ul>
-          )}
+          {offer.text && <h3 className="rec-ask-title">{offer.text}</h3>}
           {offer.multiSelect && <p className="muted">Separate multiple answers with commas.</p>}
           {offer.options?.length ? (
-            <div className="hm-foot-group">
-              {offer.options.map(({ label: choice }, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
-                <button type="button" className="hm-cbtn" key={i} onClick={() => onChange(choice)}>
-                  {choice}
-                </button>
-              ))}
+            <div className="rec-opts">
+              {offer.options.map(({ label: choice, description, recommended }, i) => {
+                const picked = text.split(/,\s*/).includes(choice);
+                return (
+                  <button
+                    type="button"
+                    className="rec-opt"
+                    // biome-ignore lint/suspicious/noArrayIndexKey: labels can repeat or be empty
+                    key={i}
+                    aria-pressed={picked}
+                    onClick={() =>
+                      onChange(
+                        offer.multiSelect
+                          ? (picked
+                              ? text.split(/,\s*/).filter((x) => x && x !== choice)
+                              : [...text.split(/,\s*/).filter(Boolean), choice]
+                            ).join(", ")
+                          : choice,
+                      )
+                    }
+                  >
+                    <span className="rec-ltr" aria-hidden="true">
+                      {String.fromCharCode(65 + i)}
+                    </span>
+                    <span className="rec-opt-text">
+                      <span>
+                        <b>{choice}</b>
+                        {recommended && <span className="rec-rec">Recommended</span>}
+                      </span>
+                      {description && <span className="rec-sub">{description}</span>}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : null}
           <label>

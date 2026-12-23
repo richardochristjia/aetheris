@@ -64,49 +64,33 @@ export function FirstMate({
     }
   }
 
+  const pick = (event: { target: { value: string } }) => {
+    setIndex(Number(event.target.value));
+    setResult(undefined);
+    setError(undefined);
+  };
+  const feedback = error && (
+    <div className="hm-foot-feedback">
+      <p role="alert">{error}</p>
+    </div>
+  );
+
   return (
     <section className="hm-frame-form" aria-label="First Mate" aria-busy={pending}>
       <CardFrame
         header={header}
         footer={
-          models && (
-            <CardFooter feedback={error && <p role="alert">{error}</p>}>
-              <button type="button" className="hm-cbtn" onClick={refresh} disabled={pending}>
-                Refresh connections
-              </button>
-              {model && (
-                <button
-                  type="submit"
-                  form={formId}
-                  className="hm-cbtn hm-cbtn-primary"
-                  disabled={pending || !question.trim()}
-                >
-                  Ask First Mate
-                </button>
-              )}
-            </CardFooter>
-          )
-        }
-      >
-        {notices}
-        {!models ? (
-          <p role="status">Checking Pi and Claude connections…</p>
-        ) : model ? (
-          <form
-            id={formId}
-            onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
-              event.preventDefault();
-              void ask(question);
-            }}
-          >
-            <fieldset disabled={pending}>
-              <h3>First Mate</h3>
+          models &&
+          (model ? (
+            <footer className="hm-frame-foot rec-fm-foot">
+              {feedback}
               <div className="rec-chips">
                 {SUGGESTED.map((text) => (
                   <button
                     key={text}
                     type="button"
-                    className="rec-chip"
+                    className="rec-suggest"
+                    disabled={pending}
                     onClick={() => {
                       setQuestion(text);
                       void ask(text);
@@ -116,67 +100,133 @@ export function FirstMate({
                   </button>
                 ))}
               </div>
-              <label>
-                Account and model
-                <select
-                  value={index}
-                  disabled={pending}
-                  onChange={(event) => {
-                    setIndex(Number(event.target.value));
-                    setResult(undefined);
-                    setError(undefined);
-                  }}
+              <form
+                id={formId}
+                className="rec-composer"
+                onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
+                  event.preventDefault();
+                  void ask(question);
+                }}
+              >
+                <label className="rec-model">
+                  Account and model
+                  <select value={index} disabled={pending} onChange={pick}>
+                    {models.map((item, i) => (
+                      <option key={JSON.stringify(item)} value={i}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Ask about this task
+                  <input
+                    className="rec-field"
+                    required
+                    maxLength={1000}
+                    placeholder="Ask about this task"
+                    value={question}
+                    disabled={pending}
+                    onChange={(event) => {
+                      setQuestion(event.target.value);
+                      setResult(undefined);
+                      setError(undefined);
+                    }}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="rec-send"
+                  aria-label="Ask First Mate"
+                  title="Ask First Mate"
+                  disabled={pending || !question.trim()}
                 >
-                  {models.map((item, i) => (
-                    <option key={JSON.stringify(item)} value={i}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Ask about this task
-                <textarea
-                  rows={2}
-                  required
-                  maxLength={1000}
-                  placeholder="What needs my attention?"
-                  value={question}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M12 19V5M5 12l7-7 7 7"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              </form>
+              <p className="rec-privacy">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <g stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <rect x="5" y="11" width="14" height="10" rx="2" />
+                    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+                  </g>
+                </svg>
+                <span>
+                  Sends your question and a snapshot of task status. No tools, no approvals. Keep
+                  secrets out.
+                </span>
+                <button
+                  type="button"
+                  className="hm-cbtn hm-cbtn-small hm-cbtn-ghost"
+                  onClick={refresh}
                   disabled={pending}
-                  onChange={(event) => {
-                    setQuestion(event.target.value);
-                    setResult(undefined);
-                    setError(undefined);
-                  }}
-                />
-              </label>
-              <p className="muted">
-                Sends your question and a snapshot of task status. No tools, no approvals. Keep
-                secrets out.
+                >
+                  Refresh connections
+                </button>
               </p>
-            </fieldset>
-          </form>
+            </footer>
+          ) : (
+            <CardFooter feedback={error && <p role="alert">{error}</p>}>
+              <button type="button" className="hm-cbtn" onClick={refresh} disabled={pending}>
+                Refresh connections
+              </button>
+            </CardFooter>
+          ))
+        }
+      >
+        {notices}
+        {!models ? (
+          <p role="status">Checking Pi and Claude connections…</p>
+        ) : !model ? (
+          <div className="rec-intro" data-off="">
+            <span className="rec-xe" aria-hidden="true">
+              Xe
+            </span>
+            <p role="status">
+              Connect Pi or Claude to ask a question. You can still inspect this task.
+            </p>
+          </div>
         ) : (
-          <p role="status">
-            Connect Pi or Claude to ask a question. You can still inspect this task.
-          </p>
+          !asked && (
+            <div className="rec-intro">
+              <span className="rec-xe" aria-hidden="true">
+                Xe
+              </span>
+              <p>
+                <b>Ask First Mate about {task.key}</b>
+                <span>Answers from the task’s status, steps and record.</span>
+              </p>
+            </div>
+          )
         )}
         <div aria-live="polite" className="rec-chat">
           {asked && (pending || result || error) && <p className="rec-ask">{asked.text}</p>}
           {pending && (
             <p role="status" className="rec-reply">
-              <span className="rec-xe">Xe</span>
-              <span>
-                Checking the task snapshot
+              <span className="rec-xe" aria-hidden="true">
+                Xe
+              </span>
+              <span className="rec-checking">
                 <span className="rec-dots" aria-hidden="true" />
+                Checking the task snapshot…
               </span>
             </p>
           )}
           {result && asked && (
-            <>
-              <div className="rec-reply">
-                <span className="rec-xe">Xe</span>
-                <p className="message">
+            <div className="rec-reply">
+              <span className="rec-xe" aria-hidden="true">
+                Xe
+              </span>
+              <div className="rec-answer">
+                <p>
                   <span>{result.answer}</span>{" "}
                   {result.citations.map(({ id }, i) => (
                     <sup key={id} className="rec-cite">
@@ -184,16 +234,23 @@ export function FirstMate({
                     </sup>
                   ))}
                 </p>
+                {result.citations.length > 0 && (
+                  <div className="rec-evidence">
+                    <h3 className="rec-k">Evidence when you asked · {clockTime(asked.at)}</h3>
+                    <ol>
+                      {result.citations.map(({ id, fact }, i) => (
+                        <li key={id}>
+                          <span className="rec-cite" aria-hidden="true">
+                            {i + 1}
+                          </span>
+                          <span>{fact}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </div>
-              <h3>Evidence when you asked · {clockTime(asked.at)}</h3>
-              <ol className="rec-evidence">
-                {result.citations.map(({ id, fact }) => (
-                  <li key={id} className="metadata">
-                    {fact}
-                  </li>
-                ))}
-              </ol>
-            </>
+            </div>
           )}
         </div>
       </CardFrame>

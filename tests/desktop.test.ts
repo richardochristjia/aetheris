@@ -2390,7 +2390,7 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await record.getByRole("button", { name: "Show the card" }).waitFor();
   assert.equal(await record.locator(".rec-tiles li").count(), 4);
   assert.equal(await record.locator(".rec-tiles li[data-state=current]").count(), 1);
-  await record.locator(".rec-tier .hm-pill-ok").waitFor();
+  await record.locator(".rec-tier .rec-tier-chip").waitFor();
   await record.locator(".rec-bar i").first().waitFor();
   await record.locator(".rec-steps .rec-mark").first().waitFor();
   await record.getByText("Aetheris never merges").waitFor();
@@ -2428,9 +2428,9 @@ test("desktop: a running task's Session shows the live strip and First Mate answ
   await record.locator(".rec-ask", { hasText: "What changed?" }).waitFor();
   await record.locator(".rec-reply .rec-xe").first().waitFor();
   await record.getByRole("heading", { name: /^Evidence when you asked/ }).waitFor();
-  assert.ok((await record.locator(".rec-cite").count()) > 0);
+  assert.ok((await record.locator(".rec-answer > p .rec-cite").count()) > 0);
   assert.equal(
-    await record.locator(".rec-cite").count(),
+    await record.locator(".rec-answer > p .rec-cite").count(),
     await record.locator(".rec-evidence li").count(),
   );
   await app.close();
@@ -2866,7 +2866,7 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   const picker = record.getByRole("combobox", { name: /Account and model/ });
   await picker.waitFor();
   assert.deepEqual(await appearances(picker), ["base-select"]);
-  await checkTextarea(record.getByLabel("Ask about this task"));
+  await record.locator(".rec-composer").getByLabel("Ask about this task").waitFor();
 });
 
 test("desktop: Esc does nothing while a worker message is being sent", async (t) => {
