@@ -1613,3 +1613,36 @@ test("helperTree nests by parent, roots a missing parent and cuts cycles", () =>
     [3, []],
   ]);
 });
+
+test("parseForgeQuestions reads dash-lettered options and a bold title with context", () => {
+  const parsed = parseForgeQuestions(
+    [
+      "**Tier L for planning:** Two choices affect the scope:",
+      "",
+      "1. **Should this cover Add only, or also restore Edit?** Edit opens a read-only view.",
+      "   - **A — Add only (recommended):** Enable decimals in the form users can already save.",
+      "   - **B — Add and Edit:** Restore an Edit entry point.",
+      "2. **What decimal precision should the form accept?**",
+      "   - **A — No frontend precision cap (recommended unless the backend specifies one):** Accept 0.5.",
+      "   - **B — Two decimals:** Round to 0.01.",
+      "",
+    ].join("\n"),
+  );
+  const [q1, q2] = parsed?.questions ?? [];
+  assert.equal(q1?.title, "Should this cover Add only, or also restore Edit?");
+  assert.equal(q1?.body, "Edit opens a read-only view.");
+  assert.deepEqual(
+    q1?.options.map((o) => [o.letter, o.label, o.recommended, o.what]),
+    [
+      ["A", "Add only", true, "Enable decimals in the form users can already save"],
+      ["B", "Add and Edit", false, "Restore an Edit entry point"],
+    ],
+  );
+  assert.deepEqual(
+    q2?.options.map((o) => [o.label, o.recommended]),
+    [
+      ["No frontend precision cap (unless the backend specifies one)", true],
+      ["Two decimals", false],
+    ],
+  );
+});

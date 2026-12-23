@@ -21,10 +21,13 @@ export interface ParsedQuestions {
   outro: string;
 }
 
-const OPTION = /^\s*(?:[-*]\s+)?(\*\*)?([A-H])[.)]\s+(.*)$/;
+// "A. x", "A) x", "A: x" or "A — x"; the dash needs spaces so "A-list" stays prose.
+const OPTION = /^\s*(?:[-*]\s+)?(\*\*)?([A-H])(?:[.):]|\s+[—–-])\s+(.*)$/;
 const RECOMMEND = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:Recommend(?:ed|s|ation)?\b|Why\s+[A-H]\b)/i;
 const MARKER = /(?:\*\*)?\b(What|Why|Implications?|Trade-?offs?)\s*:(?:\*\*)?\s*/gi;
 const TAG = /\s*\(recommended\)\.?/i;
+// "(recommended unless the backend specifies one)": flag it, keep the condition.
+const TAG_IF = /\(recommended\s+([^)]+)\)/i;
 
 const clean = (s: string) =>
   s
@@ -48,8 +51,8 @@ function parseOption(letter: string, bold: boolean, first: string, rest: string[
   }
   const tagged = (t: string) => TAG.test(t);
   const lead = remainder.match(/^\s*\(recommended\)\.?/i);
-  const recommended = tagged(label) || lead !== null;
-  label = clean(label.replace(TAG, ""));
+  const recommended = tagged(label) || TAG_IF.test(label) || lead !== null;
+  label = clean(label.replace(TAG, "").replace(TAG_IF, "($1)"));
   if (lead) remainder = remainder.slice(lead[0].length);
   const text = [remainder, ...rest.map((l) => l.replace(/^\s*[-*]\s+/, ""))]
     .join(" ")
@@ -87,8 +90,10 @@ function applyRecommendation(q: ParsedQuestion, rec: string[]) {
 function parseQuestion(n: number, source: string): ParsedQuestion {
   const lines = source.split("\n");
   lines[0] = (lines[0] ?? "").replace(/^\s*\d+[.)]\s*/, "");
-  const q: ParsedQuestion = { n, title: clean(lines[0] ?? ""), options: [] };
-  const body: string[] = [];
+  // "**Question?** context…" on one line: the bold part is the title, the rest is body.
+  const lead = /^\*\*(.+?)\*\*\s*(.*)$/.exec(lines[0] ?? "");
+  const q: ParsedQuestion = { n, title: clean(lead?.[1] ?? lines[0] ?? ""), options: [] };
+  const body: string[] = lead?.[2] ? [lead[2].trim()] : [];
   const rec: string[] = [];
   let cur: { letter: string; bold: boolean; first: string; rest: string[] } | undefined;
   const flush = () => {
