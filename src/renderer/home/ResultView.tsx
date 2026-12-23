@@ -70,12 +70,24 @@ export function ResultView({
   const fileCount = files.length + (card.diff?.more ?? 0);
   const chips = report.pr ? (
     <span className="hm-pill-ok">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M5 12l5 5 9-10"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
       {report.pr.number ? `PR #${report.pr.number} open` : "Pull request"}
     </span>
   ) : null;
+  const plural = (n: number, word: string) => (n === 1 ? word.replace(/s$/, "") : word);
   const stats: [string, string][] = [
-    ...(report.commits ? [[String(report.commits), "commits"] as [string, string]] : []),
-    ...(fileCount ? [[String(fileCount), "files"] as [string, string]] : []),
+    ...(report.commits
+      ? [[String(report.commits), plural(report.commits, "commits")] as [string, string]]
+      : []),
+    ...(fileCount ? [[String(fileCount), plural(fileCount, "files")] as [string, string]] : []),
     ...(report.tests[0] ? [[String(report.tests[0].value), "tests"] as [string, string]] : []),
   ];
   const biggest = Math.max(1, ...files.map((f) => f.added + f.removed));
@@ -157,12 +169,21 @@ export function ResultView({
                       .join(" · ")}
                   </span>
                 </span>
-                <button type="button" className="hm-cbtn" onClick={() => choose("calls")}>
+                <button
+                  type="button"
+                  className="hm-cbtn hm-cbtn-small"
+                  onClick={() => choose("calls")}
+                >
                   Review
                 </button>
               </div>
             )}
-            {report.review && <p className="hm-review">{report.review}</p>}
+            {report.review && (
+              <>
+                <h4 className="hm-plan-label">Review</h4>
+                <p className="hm-result-review">{report.review}</p>
+              </>
+            )}
             {(!parsed || report.rest) && (text ?? "").trim() && (
               <AnswerMarkdown text={parsed ? report.rest : (text as string)} />
             )}
@@ -179,7 +200,7 @@ export function ResultView({
                 </span>
                 <button
                   type="button"
-                  className="hm-cbtn"
+                  className="hm-cbtn hm-cbtn-small hm-cbtn-ghost"
                   onClick={() => onReply(`About ${i + 1}: `)}
                 >
                   Reply
@@ -199,7 +220,7 @@ export function ResultView({
                 ))}
                 {report.ci && (
                   <span>
-                    <b>CI</b> {report.ci}
+                    <b>{report.ci}</b> CI
                   </span>
                 )}
               </div>
@@ -208,8 +229,8 @@ export function ResultView({
               <ul className="hm-step-marks">
                 {steps.map((s) => (
                   <li key={s.name} data-state={s.status}>
-                    <span aria-hidden>{MARKS[s.status]}</span> {s.name}
-                    <span className="hm-sr"> {s.status}</span>
+                    <span aria-hidden>{MARKS[s.status]}</span>
+                    <b>{s.name}</b> <span className="hm-step-word">{s.status}</span>
                   </li>
                 ))}
               </ul>
@@ -220,7 +241,9 @@ export function ResultView({
           <>
             {groupFiles(files).map(([group, list]) => (
               <section key={group} aria-label={group}>
-                <h4 className="hm-plan-label">{group}</h4>
+                <h4 className="hm-plan-label">
+                  {group} · {list.length}
+                </h4>
                 <ul className="hm-file-rows">
                   {list.map((f) => (
                     <li key={f.path}>
@@ -235,7 +258,8 @@ export function ResultView({
                         />
                       </span>
                       <span className="hm-diff">
-                        <b className="hm-add">+{f.added}</b> <b className="hm-del">−{f.removed}</b>
+                        +{f.added}
+                        {f.removed > 0 && ` −${f.removed}`}
                       </span>
                     </li>
                   ))}

@@ -26,6 +26,16 @@ const deliveryMode = {
 };
 
 const views = ["Workflow", "Graph", "Session", "First Mate"] as const;
+const tone: Record<TaskSummary["state"], string> = {
+  starting: "run",
+  prepared: "run",
+  active: "run",
+  "awaiting-input": "attn",
+  stopped: "idle",
+  interrupted: "idle",
+  completed: "ok",
+  failed: "bad",
+};
 export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => void }) {
   const [view, setView] = useState<(typeof views)[number]>(
     attention(task) || task.mode === "ordinary" ? "Session" : "Workflow",
@@ -54,7 +64,7 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
     <>
       <div className="record-head">
         <span className="metadata record-meta">
-          <span className={attention(task) ? "pill pill-attn" : "pill"}>
+          <span className={attention(task) ? "pill pill-attn" : `pill pill-${tone[task.state]}`}>
             {stateLabel[task.state]}
           </span>
           <span>
@@ -99,7 +109,7 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
         </p>
       )}
       {task.issue && <p role="alert">{task.issue}</p>}
-      {task.workflow?.issue && <p role="status">{task.workflow.issue}</p>}
+      {task.workflow?.issue && view !== "Workflow" && <p role="status">{task.workflow.issue}</p>}
     </>
   );
   return (
@@ -141,44 +151,57 @@ const deliveryWords = {
   verified: "verified",
 };
 const marks = { done: "✓", failed: "✕", skipped: "–", incomplete: "•" };
+const countWords = { done: "done", failed: "failed", incomplete: "running", skipped: "skipped" };
 
 function Workflow({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => void }) {
   const { workflow } = task;
   const delivery = workflow?.delivery;
   const steps = workflow?.steps ?? [];
-  const count = (status: string) => steps.filter((s) => s.status === status).length;
+  const counts = (["done", "failed", "incomplete", "skipped"] as const)
+    .map((status) => [status, steps.filter((s) => s.status === status).length] as const)
+    .filter(([, n]) => n > 0);
   const index = workflow ? order.indexOf(workflow.phase as (typeof order)[number]) : -1;
   const delivered =
     delivery?.status !== undefined && delivery.status !== "planned"
       ? true
       : task.state === "completed" && !steps.some((s) => s.status === "failed");
   const current = delivered ? 3 : index;
+  const failed = steps.find((s) => s.status === "failed");
   return (
     <section aria-label="Workflow" className="rec">
-      <h3>{phases[workflow?.phase ?? task.mode]}</h3>
+      <h3 className={index >= 0 ? "hm-sr" : undefined}>{phases[workflow?.phase ?? task.mode]}</h3>
       {index >= 0 && (
         <ol className="rec-tiles">
-          {tiles.map((name, i) => (
-            <li key={name} data-state={i < current ? "done" : i === current ? "current" : "later"}>
-              {name}
-            </li>
-          ))}
+          {tiles.map((name, i) => {
+            const state = i < current ? "done" : i === current ? "current" : "later";
+            return (
+              <li key={name} data-state={state}>
+                <span>
+                  {i + 1}
+                  {state === "done" ? " · ✓" : state === "current" ? " · now" : ""}
+                </span>
+                <b>{name}</b>
+              </li>
+            );
+          })}
         </ol>
       )}
       {workflow?.tier && (
         <p className="rec-tier">
-          <span className="hm-pill-ok">Tier {workflow.tier}</span> {tierLine[workflow.tier]}{" "}
-          <span className="muted">{workflow.loop} loop</span>
+          <span className="rec-tier-chip">Tier {workflow.tier}</span>
+          {workflow.loop && <span className="rec-loop">{workflow.loop} loop</span>}
+          <span>{tierLine[workflow.tier]}</span>
         </p>
       )}
       {steps.length ? (
-        <>
+        <div className="rec-progress">
           <p className="rec-count">
-            {count("done")} done · {count("failed")} failed · {count("skipped")} skipped
+            <span className="rec-k">{index >= 0 ? `${tiles[index]} steps` : "Steps"}</span>
+            <span>{counts.map(([status, n]) => `${n} ${countWords[status]}`).join(" · ")}</span>
           </p>
           <div className="rec-bar" aria-hidden="true">
-            {steps.map((s) => (
-              <i key={s.name} data-state={s.status} />
+            {counts.map(([status, n]) => (
+              <i key={status} data-state={status} style={{ flex: n }} />
             ))}
           </div>
           <ol className="rec-steps">
@@ -192,7 +215,7 @@ function Workflow({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => 
               </li>
             ))}
           </ol>
-        </>
+        </div>
       ) : (
         <p className="muted">
           {task.mode === "ordinary"
@@ -200,15 +223,36 @@ function Workflow({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => 
             : "No checkpoints recorded yet."}
         </p>
       )}
+      {workflow?.issue && (
+        <div className="rec-issue" role="status">
+          <span aria-hidden="true">✕</span>
+          <p>
+            <b>{failed ? `${failed.name} failed` : "Workflow issue"}</b>
+            <span className="rec-sub">{workflow.issue}</span>
+          </p>
+        </div>
+      )}
       {delivery && (
         <div className="rec-delivery">
-          <span aria-hidden="true">⎇</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="6" cy="6" r="2.5" />
+              <circle cx="6" cy="18" r="2.5" />
+              <circle cx="18" cy="18" r="2.5" />
+              <path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" />
+            </g>
+          </svg>
           <p>
-            {deliveryMode[delivery.mode]} · {deliveryWords[delivery.status]}
-            <small>Aetheris never merges</small>
+            <b>
+              {deliveryMode[delivery.mode]} · {deliveryWords[delivery.status]}
+            </b>
+            <small className="rec-sub">
+              {delivery.status === "reported" ? "Aetheris hasn’t verified it. " : ""}Aetheris never
+              merges.
+            </small>
           </p>
           {onShowCard && (
-            <button type="button" className="hm-cbtn" onClick={onShowCard}>
+            <button type="button" className="hm-cbtn hm-cbtn-small" onClick={onShowCard}>
               Show the card
             </button>
           )}
@@ -225,9 +269,11 @@ function Branch({ nodes }: { nodes: HelperNode[] }) {
         <li key={helper.id}>
           <span className="rec-node">
             <i className="rec-dot" data-state={helper.state} aria-hidden="true" />
-            <b>{helper.name}</b>
+            <span className="rec-name">{helper.name}</span>
             <code>#{helper.id}</code>
-            <span className="muted">{helper.state}</span>
+            <span className="rec-w" data-state={helper.state}>
+              {helper.state}
+            </span>
           </span>
           {children.length > 0 && <Branch nodes={children} />}
         </li>
@@ -236,26 +282,53 @@ function Branch({ nodes }: { nodes: HelperNode[] }) {
   );
 }
 
+const depth = (nodes: HelperNode[]): number =>
+  nodes.length ? 1 + Math.max(...nodes.map((n) => depth(n.children))) : 0;
+
 function Graph({ task }: { task: TaskSummary }) {
   const helpers = task.workflow?.helpers ?? [];
   const states = [...new Set(helpers.map((h) => h.state))];
+  const tree = helperTree(helpers);
+  const levels = depth(tree);
+  const phase = task.workflow?.phase;
   return (
     <section aria-label="Graph" className="rec">
       {helpers.length ? (
         <>
-          <p className="rec-count">
-            {states.map((s) => `${helpers.filter((h) => h.state === s).length} ${s}`).join(" · ")}
+          <p className="rec-count rec-counts">
+            <span>
+              <b>{helpers.length}</b> {helpers.length === 1 ? "helper" : "helpers"}
+            </span>
+            {states.map((state) => (
+              <span key={state}>
+                <i className="rec-dot" data-state={state} aria-hidden="true" />
+                <b>{helpers.filter((h) => h.state === state).length}</b> {state}
+              </span>
+            ))}
+            {levels > 1 && (
+              <span>
+                <b>{levels}</b> levels deep
+              </span>
+            )}
           </p>
           <ul className="rec-tree rec-root">
             <li>
-              <span className="rec-node">
+              <span className="rec-node rec-worker">
                 <Avatar agent={task.crew} size={22} />
-                <b>
-                  {CREW_NAMES[task.crew]} · {workerName[task.backend]}
-                </b>
-                <span className="muted">{stateLabel[task.state]}</span>
+                <span className="rec-who">
+                  <b>
+                    {CREW_NAMES[task.crew]} · {workerName[task.backend]}
+                  </b>
+                  <small>
+                    the task’s worker
+                    {phase && phase !== "ordinary" ? ` · runs ${phase}` : ""}
+                  </small>
+                </span>
+                <span className="rec-w" data-state={task.state}>
+                  {stateLabel[task.state].toLowerCase()}
+                </span>
               </span>
-              <Branch nodes={helperTree(helpers)} />
+              <Branch nodes={tree} />
             </li>
           </ul>
         </>

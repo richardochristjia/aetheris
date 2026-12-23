@@ -412,8 +412,9 @@ export function CardBody({
           }}
         />
       );
-      leading = (
-        <button type="button" className="hm-cbtn" onClick={api.dismiss}>
+      // Close task sits in next, after the reply row, so tab order matches what you see.
+      const close = (
+        <button type="button" className="hm-cbtn hm-cbtn-ghost hm-foot-left" onClick={api.dismiss}>
           Close task
         </button>
       );
@@ -425,11 +426,12 @@ export function CardBody({
       next = (
         <>
           {card.reply && (
-            <form className="hm-card-reply" onSubmit={sendReply}>
+            <form className="hm-card-reply hm-result-reply" onSubmit={sendReply}>
               {field()}
               {send(false)}
             </form>
           )}
+          {close}
           {link ? (
             <>
               {open}
