@@ -898,6 +898,18 @@ test("Claude workers report the real cause without provider prose", async () => 
   }
 });
 
+test("a Claude worker reads a rejected rate_limit_event as a usage limit", async () => {
+  const f = mockClaude();
+  const { manager, spec } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  f.frames.push({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
+  });
+  await assert.rejects(manager.prompt(key, "fail"), /usage limit was reached/);
+  await manager.close(key);
+});
+
 test("an old Claude error never explains a later failure", async () => {
   const limited = [
     {
