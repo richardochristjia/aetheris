@@ -344,6 +344,17 @@ test("a waiting card shows the last message below the request, and never the req
     return { ...task, conversation: { ...task.conversation, text } };
   };
   const permission = render(saying("I looked first.", "permission"));
+  // indexOf is -1 for a missing request, which would pass the order check.
+  assert.match(permission, /npm test/);
+  const asked = saying("I looked first.", "question");
+  assert.ok(asked.conversation);
+  const [question] = asked.conversation.offers;
+  asked.conversation.offers = [
+    { ...question, options: [{ label: "Keep both" }] } as typeof question,
+  ];
+  const choices = render(asked);
+  assert.match(choices, /Keep both/);
+  assert.ok(choices.indexOf("Keep both") < choices.indexOf("Last message"));
   assert.ok(permission.indexOf("npm test") < permission.indexOf("Why not?"));
   assert.ok(permission.indexOf("Why not?") < permission.indexOf("Last message"));
   assert.match(permission, /I looked first\./);
