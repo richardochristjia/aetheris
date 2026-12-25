@@ -410,6 +410,9 @@ test("the diff summary reads uncommitted, branch and pushed state from Git", asy
   git(worktree, "remote", "add", "origin", remote);
   git(worktree, "push", "-q", "origin", "refs/heads/notes");
   assert.deepEqual(await state(), { branch: "notes", ahead: true, dirty: false, pushed: true });
+  git(worktree, "commit", "-qm", "Local only", "--allow-empty");
+  assert.deepEqual(await state(), { branch: "notes", ahead: true, dirty: false, pushed: false });
+  git(worktree, "reset", "-q", "HEAD~1");
   writeFileSync(file, "edited");
   assert.deepEqual(await state(), { branch: "notes", ahead: true, dirty: true, pushed: true });
 });
