@@ -401,15 +401,18 @@ function conversation(
       for await (const frame of stream) {
         if (context.signal.aborted) break;
         if (frame.session_id && frame.session_id !== id) throw new SessionError(missing);
-        if (spec.role === "first-mate" && frame.type === "rate_limit_event") {
+        if (frame.type === "rate_limit_event") {
           limit = frame.rate_limit_info.status === "rejected" ? frame.rate_limit_info : undefined;
         }
         if (frame.type === "assistant" && !frame.parent_tool_use_id) {
-          if (spec.role === "first-mate" && frame.error) {
+          // An errored frame's text is provider prose: keep it for the cause, never show it.
+          if (frame.error) {
             failure = frame.error;
             detail = frame.message.content.find((part) => part.type === "text")?.text ?? "";
             continue;
           }
+          failure = limit = undefined;
+          detail = "";
           for (const [i, part] of frame.message.content.entries()) {
             if (part.type === "text")
               context.emit({ type: "text", text: part.text }, `${frame.uuid}-${i}`);
@@ -492,9 +495,7 @@ function conversation(
           );
         if (frame.type === "result" && turn) {
           if (frame.subtype !== "success" || frame.is_error) {
-            const message =
-              spec.role === "first-mate" ? claudeFailure(failure, limit, detail) : failed;
-            turn.reject(new SessionError(message));
+            turn.reject(new SessionError(claudeFailure(failure, limit, detail)));
           } else turn.resolve();
           turn = undefined;
         }
@@ -513,6 +514,8 @@ function conversation(
   return {
     async prompt(text) {
       if (turn || context.signal.aborted) throw new SessionError("Claude is busy or disconnected.");
+      failure = limit = undefined;
+      detail = "";
       await new Promise<void>((resolve, reject) => {
         turn = { resolve, reject };
         input.write({

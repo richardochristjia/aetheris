@@ -10,6 +10,7 @@ import {
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
+import { EndTask } from "../Session";
 import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
@@ -46,6 +47,8 @@ export interface CardApi {
 }
 
 const PR_MODES = ["pr", "draft-pr"];
+/** Sent by Continue on an empty field, and shown as its placeholder. */
+const CONTINUE = "Continue from where you stopped.";
 
 export function CardBody({
   card,
@@ -106,7 +109,7 @@ export function CardBody({
     if (!conversation) return Promise.resolve();
     return run(() => window.aetheris.respond({ session: conversation.session, answer }), sentText);
   };
-  const offer = "offer" in card ? card.offer : card.reply;
+  const offer = "offer" in card ? card.offer : card.kind === "failure" ? undefined : card.reply;
   const answerText = () =>
     offer && typed ? respond({ ...key(offer), kind: "question", text: typed }, typed) : undefined;
   const sendReply = (event: FormEvent) => {
@@ -386,6 +389,32 @@ export function CardBody({
         <form className="hm-card-reply" onSubmit={sendReply}>
           {field(readOnlyAnswer ? "Write a follow-up…" : undefined)}
           {send()}
+        </form>
+      );
+      break;
+    }
+    case "failure": {
+      const resumable = card.task.recovery === "try-resume";
+      const carryOn = (event: FormEvent) => {
+        event.preventDefault();
+        const words = typed || CONTINUE;
+        const { id: taskId, generation } = card.task;
+        void run(() => window.aetheris.resume({ taskId, generation, text: words }), words);
+      };
+      body = (
+        <>
+          <p>{card.cause}</p>
+          <p>Its worktree and changes are kept.</p>
+          {!resumable && <p>No session was saved, so this task cannot continue.</p>}
+        </>
+      );
+      leading = <EndTask task={card.task} disabled={busy} dropOnly />;
+      next = resumable && (
+        <form className="hm-card-reply" onSubmit={carryOn}>
+          {field(CONTINUE)}
+          <button type="submit" className="hm-cbtn hm-cbtn-primary" disabled={busy}>
+            Continue
+          </button>
         </form>
       );
       break;

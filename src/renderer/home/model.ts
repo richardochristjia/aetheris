@@ -418,7 +418,15 @@ export function activityFrom(
       isRunning(old.state) &&
       (task.state === "completed" || task.state === "stopped" || task.state === "failed")
     ) {
-      add(task, task.state, endText[task.state]);
+      add(task, task.state, endText[task.state], task.state === "failed");
+    }
+    // Compare cards, not reply ids: the diff arrives after the turn. Closing a task turns the
+    // stamp to "end", which is the same result, so only a new card or a new reply speaks.
+    const [card] = cardsOf(task);
+    if (card?.kind === "result") {
+      const [was] = cardsOf(old);
+      if (was?.kind !== "result" || (card.reply && was.stamp !== card.stamp))
+        add(task, `result:${card.stamp}`, "has work ready", true);
     }
     // Both tasks of a pair carry the overlap: only the one whose key sorts first speaks.
     const known = new Set(old.overlaps?.map((o) => o.key));
@@ -559,7 +567,11 @@ export function questionLine(task: TaskSummary): {
   const name = CREW_NAMES[task.crew];
   const answered = `${name} answered (${task.key})`;
   if (task.state === "failed" && !task.answer && !task.answerHasAttachments)
-    return { text: task.issue ?? "Could not finish the reader.", showCard: false, failed: true };
+    return {
+      text: task.issue ?? "Could not finish the reader.",
+      showCard: Boolean(attention(task)),
+      failed: true,
+    };
   // Use findings promoted the answered question in place: the card is now the editing run.
   if (!task.readOnly)
     return {
@@ -677,7 +689,7 @@ export interface Turn {
 
 // ---- Cards -----------------------------------------------------------------------------------
 
-export type CardWord = "decision" | "permission" | "check-in" | "result";
+export type CardWord = "decision" | "permission" | "check-in" | "result" | "failed";
 type OfferKey = Pick<Offer, "id" | "revision">;
 type OfferOf<K extends Offer["kind"]> = Extract<Offer, { kind: K }>;
 
@@ -720,7 +732,8 @@ export type Card =
       delivery: string;
       imagesOnly: boolean;
       diff?: TaskDiff;
-    });
+    })
+  | (TaskCardBase & { kind: "failure"; cause: string });
 export type TaskCard = Exclude<Card, { kind: "proposal" }>;
 
 // ---- Stack entries ---------------------------------------------------------------------------
@@ -926,6 +939,18 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         saved: true,
       },
     ];
+  if (task.state === "failed" && task.issue)
+    return [
+      {
+        ...base,
+        id: cardId(task.id, "failure", task.generation),
+        stamp: String(task.generation),
+        kind: "failure",
+        word: "failed",
+        title: firstLine(task.brief, `${name} could not finish`),
+        cause: task.issue,
+      },
+    ];
   const work = (task.diff?.files.length ?? 0) > 0;
   const status = task.workflow?.delivery?.status;
   const delivered = status === "reported" || status === "verified";
@@ -973,8 +998,8 @@ function cardsOf(task: TaskSummary): TaskCard[] {
 const order = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
 
 /**
- * Every card the user could act on: proposals (newest first), then waiting cards (offers and
- * check-ins) oldest first, then results newest first. `seen` holds when each card id first
+ * Every card the user could act on: proposals (newest first), then waiting cards (offers,
+ * check-ins and failures) oldest first, then results newest first. `seen` holds when each card id first
  * appeared; ids not in it yet count as newest, and ties keep task age. Needs a diff computed this
  * session for a result, so tasks that finished long ago never resurface.
  */
@@ -1045,6 +1070,8 @@ export function snapshotText(card: TaskCard) {
       return card.offer.text.trim();
     case "permission":
       return `Allow ${card.offer.tool}? ${card.offer.detail}`.trim();
+    case "failure":
+      return card.cause;
     default:
       return (
         (card.kind === "check-in" && card.saved

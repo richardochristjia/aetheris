@@ -2031,7 +2031,8 @@ button.hm-resize-se {
   font-size: 12px;
 }
 .hm-word-decision,
-.hm-word-permission {
+.hm-word-permission,
+.hm-word-failed {
   color: var(--amber, #f5b34a);
 }
 .hm-word-check-in {

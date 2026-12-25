@@ -22,6 +22,8 @@ export const hasSavedAnswer = (task: TaskSummary) =>
 export function attention(task: TaskSummary) {
   const view = task.conversation;
   if (hasSavedAnswer(task)) return "Read answer";
+  // Only while the cause is known: older failures must not flood "Waiting on you".
+  if (task.state === "failed" && task.issue) return "See what failed";
   if (task.state === "interrupted") return "Inspect session";
   if (view?.review) return "Review in Lavish";
   switch (view?.offers[0]?.kind) {

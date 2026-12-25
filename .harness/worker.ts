@@ -1,5 +1,6 @@
 import { appendFile, lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { SessionError } from "../src/main/session/manager";
 import { runWorker } from "../src/main/worker";
 import { git } from "./fixture";
 import { offlineAdapter, type Scenario, working } from "./providers";
@@ -7,6 +8,7 @@ import { offlineAdapter, type Scenario, working } from "./providers";
 // The simulated harness owns approval and handoff, just as the real plugin does.
 const pull = new Set<string>();
 const lettered = new Set<string>();
+const limited = new Set<string>();
 const LETTERED_QUESTIONS = `Three decisions before I plan.
 
 1. **Which scope should this cover?**
@@ -86,6 +88,15 @@ ${note && `- ${note}\n`}
 ${pr ? `${branch}: pull request ${PR_LINK}. CI unknown.` : `${branch}: local branch, not pushed.`}`;
 const forge: Scenario = async (spec, context, text) => {
   const commands = spec.workflow?.commands;
+  // A [limit] brief hits the usage limit once; after Continue it repeats what it received.
+  if (spec.role === "worker" && spec.generation === 1 && text.includes("[limit]")) {
+    limited.add(spec.taskId);
+    throw new SessionError("The usage limit was reached. Try again later or switch providers.");
+  }
+  if (limited.has(spec.taskId) && !text.startsWith("/")) {
+    context.emit({ type: "text", text: `New reply received: ${text}` });
+    return;
+  }
   if (spec.role !== "worker" || !commands) return working(spec, context, text);
   // A promoted question task starts a fresh Forge run at generation 2, so only plain text is a follow-up.
   if (lettered.has(spec.taskId) && !text.startsWith("/")) {
