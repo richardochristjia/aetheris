@@ -1467,9 +1467,7 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   await captureCardFooter(page, "pi-plan");
   await approve.click();
   await button(/^Allow$/).click();
-  await page.waitForFunction(
-    async () => (await window.aetheris.listTasks())[0].workflow?.delivery?.status === "verified",
-  );
+  await until(page, ([task]) => task?.workflow?.delivery?.status === "verified");
   const [completed] = await page.evaluate(() => window.aetheris.listTasks());
   assert.equal(completed.workflow?.helpers.filter(({ name }) => name === "Ship Plan").length, 1);
   const questionWorktree = join(profile, "worktrees", original.id);
