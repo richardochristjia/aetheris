@@ -304,7 +304,6 @@ test("a failed open after promotion marks the same task failed", async (t) => {
   const { runner, adapter, question, start } = await answered(t, async (spec, context) => {
     if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
   });
-  t.after(() => runner.shutdown());
   const open = adapter.open;
   adapter.open = async (spec, context, ref) => {
     if (!spec.readOnly) throw new Error("no worker");
@@ -316,6 +315,8 @@ test("a failed open after promotion marks the same task failed", async (t) => {
     [question.id, "failed", 2, 1],
   );
   assert.ok(failed.issue);
+  // Before the fixture is removed: a diff read may still be writing into it.
+  await runner.shutdown();
 });
 
 test("read-only prevents incompatible checkouts and survives restart, resume and replies", async (t) => {
