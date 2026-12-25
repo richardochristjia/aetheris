@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type ConversationView, isRunning, type TaskSummary } from "../shared/contracts";
 import type { Answer, Intervention, Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
@@ -81,6 +81,7 @@ export function Session({
   const decisionKey = decision ? offerKey(decision) : undefined;
   const { send, busy, error } = useRequest(decisionKey);
   const draft = decisionKey ? (drafts[decisionKey] ?? "") : "";
+  const note = draft.trim();
   const interventions = conversation?.controls?.interventions ?? [];
   const action = chosen && interventions.includes(chosen) ? chosen : interventions.at(-1);
   const review = conversation?.review;
@@ -96,6 +97,10 @@ export function Session({
         () => window.aetheris.respond({ session: conversation.session, answer }),
         decisionKey,
       );
+  }
+
+  function decide({ id, revision }: Offer, approve: boolean) {
+    return respond({ id, revision, kind: "plan", approve, ...(note && { message: note }) });
   }
 
   async function intervene(action: Intervention, session: ConversationView["session"]) {
@@ -115,53 +120,66 @@ export function Session({
             above={
               conversation &&
               action && (
-                <fieldset className="controls rec-composer" disabled={busy}>
-                  {interventions.length > 1 && (
-                    <fieldset className="rec-switch" aria-label="When to deliver">
-                      {interventions.map((name) => (
-                        <button
-                          key={name}
-                          type="button"
-                          aria-pressed={name === action}
-                          onClick={() => setChosen(name)}
-                        >
-                          {name === "steer" ? "Steer now" : "Queue follow-up"}
-                        </button>
-                      ))}
-                    </fieldset>
-                  )}
-                  <label>
-                    Message the worker
-                    <input
-                      className="rec-field"
-                      placeholder="Message the worker"
-                      maxLength={8000}
-                      value={message}
-                      onChange={(event) => setMessage(event.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="rec-send"
-                    aria-label={`Send to ${CREW_NAMES[task.crew]}`}
-                    title={`Send to ${CREW_NAMES[task.crew]}`}
-                    onClick={() => intervene(action, conversation.session)}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M12 19V5M5 12l7-7 7 7"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void intervene(action, conversation.session);
+                  }}
+                >
+                  <fieldset className="controls rec-composer" disabled={busy}>
+                    {interventions.length > 1 && (
+                      <fieldset className="rec-switch" aria-label="When to deliver">
+                        {interventions.map((name) => (
+                          <button
+                            key={name}
+                            type="button"
+                            aria-pressed={name === action}
+                            onClick={() => setChosen(name)}
+                          >
+                            {name === "steer" ? "Steer now" : "Queue follow-up"}
+                          </button>
+                        ))}
+                      </fieldset>
+                    )}
+                    <label>
+                      Message the worker
+                      <input
+                        className="rec-field"
+                        placeholder="Message the worker"
+                        maxLength={8000}
+                        value={message}
+                        onChange={(event) => setMessage(event.target.value)}
                       />
-                    </svg>
-                  </button>
-                </fieldset>
+                    </label>
+                    <button
+                      type="submit"
+                      className="rec-send"
+                      aria-label={`Send to ${CREW_NAMES[task.crew]}`}
+                      title={`Send to ${CREW_NAMES[task.crew]}`}
+                      disabled={!message.trim()}
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M12 19V5M5 12l7-7 7 7"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </fieldset>
+                </form>
               )
             }
             leading={
-              (canEnd || decision?.kind === "permission") && (
+              (canEnd || decision?.kind === "permission" || decision?.kind === "plan") && (
                 <>
                   {canEnd && <EndTask key={decisionKey} task={task} disabled={busy} />}
                   {decision?.kind === "permission" && (
@@ -179,6 +197,16 @@ export function Session({
                       }
                     >
                       Deny
+                    </button>
+                  )}
+                  {decision?.kind === "plan" && (
+                    <button
+                      type="button"
+                      className="hm-cbtn hm-cbtn-danger"
+                      disabled={busy}
+                      onClick={() => decide(decision, false)}
+                    >
+                      Decline
                     </button>
                   )}
                 </>
@@ -226,33 +254,14 @@ export function Session({
                 </button>
               ) : decision.kind === "plan" ? (
                 <>
-                  <button
-                    type="button"
-                    className="hm-cbtn"
-                    disabled={busy}
-                    onClick={() =>
-                      respond({
-                        id: decision.id,
-                        revision: decision.revision,
-                        kind: "plan",
-                        approve: false,
-                      })
-                    }
-                  >
-                    Request changes
+                  <button type="submit" form={formId} className="hm-cbtn" disabled={busy || !note}>
+                    Send
                   </button>
                   <button
                     type="button"
                     className="hm-cbtn hm-cbtn-primary"
                     disabled={busy}
-                    onClick={() =>
-                      respond({
-                        id: decision.id,
-                        revision: decision.revision,
-                        kind: "plan",
-                        approve: true,
-                      })
-                    }
+                    onClick={() => decide(decision, true)}
                   >
                     Approve plan
                   </button>
@@ -446,6 +455,22 @@ function DecisionBody({
   onChange: (text: string) => void;
   onSubmit: () => void;
 }) {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (text.trim()) onSubmit();
+  };
+  const reply = (label: string) => (
+    <label>
+      {label}
+      <textarea
+        required
+        rows={3}
+        maxLength={8000}
+        value={text}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
   return (
     <fieldset className="decision" disabled={busy}>
       {offer.kind === "permission" ? (
@@ -459,15 +484,12 @@ function DecisionBody({
           <div className="message">
             <AnswerMarkdown text={offer.text} />
           </div>
+          <form id={formId} onSubmit={submit}>
+            {reply("Reply to worker")}
+          </form>
         </>
       ) : (
-        <form
-          id={formId}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text.trim()) onSubmit();
-          }}
-        >
+        <form id={formId} onSubmit={submit}>
           {offer.text && <h3 className="rec-ask-title">{offer.text}</h3>}
           {offer.multiSelect && <p className="muted">Separate multiple answers with commas.</p>}
           {offer.options?.length ? (
@@ -507,16 +529,7 @@ function DecisionBody({
               })}
             </div>
           ) : null}
-          <label>
-            {offer.text ? "Your answer" : "Reply to worker"}
-            <textarea
-              required
-              rows={3}
-              maxLength={8000}
-              value={text}
-              onChange={(event) => onChange(event.target.value)}
-            />
-          </label>
+          {reply(offer.text ? "Your answer" : "Reply to worker")}
         </form>
       )}
     </fieldset>

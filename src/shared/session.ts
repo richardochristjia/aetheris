@@ -100,7 +100,11 @@ export const answer = z.discriminatedUnion("kind", [
     message: z.string().trim().min(1).max(2000).optional(),
   }),
   offerKey.extend({ kind: z.literal("question"), text: z.string().trim().min(1).max(8000) }),
-  offerKey.extend({ kind: z.literal("plan"), approve: z.boolean() }),
+  offerKey.extend({
+    kind: z.literal("plan"),
+    approve: z.boolean(),
+    message: z.string().trim().min(1).max(8000).optional(),
+  }),
 ]);
 export type Answer = z.infer<typeof answer>;
 
