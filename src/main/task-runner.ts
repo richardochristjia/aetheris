@@ -99,7 +99,7 @@ export class TaskRunner {
   // Git is too slow for list(), which runs on every streamed event.
   private readonly diffs = new Map<string, TaskDiff>();
   private readonly paths = new Map<string, readonly string[]>();
-  private readonly refreshing = new Set<string>();
+  private readonly reads = new Map<string, Promise<unknown>>();
   // A refresh asked for mid-flight may miss the latest edits, so it reruns once after.
   private readonly dirty = new Set<string>();
   private tick: NodeJS.Timeout | undefined;
@@ -190,26 +190,31 @@ export class TaskRunner {
       if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
-    if (data.type === "turn-end" || (data.type === "state" && !isRunning(data.state)))
+    // Closing sessions at shutdown ends tasks, and those reads would only delay the quit.
+    if (
+      !this.closing &&
+      (data.type === "turn-end" || (data.type === "state" && !isRunning(data.state)))
+    )
       void this.refreshDiff(taskId);
   }
 
   private async refreshDiff(taskId: string) {
     const task = this.store.get(taskId);
     if (!task) return;
-    if (this.refreshing.has(taskId)) {
+    if (this.reads.has(taskId)) {
       this.dirty.add(taskId);
       return;
     }
-    this.refreshing.add(taskId);
+    const read = diffSummary(task.worktree, task.base);
+    this.reads.set(taskId, read);
     try {
-      const { paths, ...diff } = await diffSummary(task.worktree, task.base);
+      const { paths, ...diff } = await read;
       this.diffs.set(taskId, diff);
       this.paths.set(taskId, paths);
     } catch {
       return;
     } finally {
-      this.refreshing.delete(taskId);
+      this.reads.delete(taskId);
       // Shutdown closes the store, so a rerun then would throw.
       if (this.dirty.delete(taskId) && !this.closing) void this.refreshDiff(taskId);
     }
@@ -671,6 +676,8 @@ export class TaskRunner {
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
     await Promise.allSettled(this.retiring.values());
+    // A diff read writes into the repository: don't leave one running behind the app.
+    await Promise.allSettled(this.reads.values());
     this.store.interruptRunning();
     this.store.close();
   }

@@ -294,7 +294,7 @@ function connect(
         throw new Error(last.errorMessage);
     } catch (error) {
       if (!context.signal.aborted)
-        throw new SessionError(piFailure(!worker && error instanceof Error ? error.message : ""));
+        throw new SessionError(piFailure(error instanceof Error ? error.message : ""));
     }
   };
   return {

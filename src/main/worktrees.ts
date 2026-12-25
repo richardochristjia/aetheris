@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { NewTask, TaskDiff } from "../shared/contracts";
@@ -9,7 +10,11 @@ import type { Task } from "./storage";
 const execute = promisify(execFile);
 export class PreparationError extends Error {}
 
-async function git(cwd: string, ...args: string[]) {
+function git(cwd: string, ...args: string[]) {
+  return gitWith({}, cwd, ...args);
+}
+
+async function gitWith(extra: NodeJS.ProcessEnv, cwd: string, ...args: string[]) {
   // A GUI launched from a Git hook or another worktree may inherit its index and repository.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
@@ -17,8 +22,10 @@ async function git(cwd: string, ...args: string[]) {
   const overrides = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
   const { stdout } = await execute("git", [...overrides, ...args], {
     cwd,
-    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
+    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...extra },
     timeout: 120000,
+    // A numstat of thousands of files outgrows the 1 MiB default.
+    maxBuffer: 64 * 1024 * 1024,
   });
   return stdout.replace(/\n$/, "");
 }
@@ -30,16 +37,81 @@ export async function verifyLocalBranch(worktree: string, name: string, base: st
   return head !== base && (await git(worktree, "merge-base", base, head)) === base;
 }
 
+// Exit code 1 is an answer for some commands; every other failure still throws.
+function allowExit1(error: unknown) {
+  if ((error as { code?: unknown }).code !== 1) throw error;
+  return "";
+}
+
+// New files only show in a diff once Git knows them, so they are added to a throwaway copy of the
+// index. The worker's index and `git status` stay as they are.
+async function numstat(worktree: string, base: string) {
+  const index = join(await git(worktree, "rev-parse", "--absolute-git-dir"), "index");
+  const folder = await mkdtemp(join(tmpdir(), "aetheris-index-"));
+  try {
+    const copy = join(folder, "index");
+    // Read before copying: a later time on older content would hide an edit.
+    const seconds = Math.floor((await stat(index)).mtimeMs / 1000);
+    await copyFile(index, copy);
+    // Git rechecks files not older than the index, so the copy keeps the original's time.
+    await utimes(copy, seconds, seconds);
+    const run = (...args: string[]) =>
+      gitWith({ GIT_INDEX_FILE: copy }, worktree, "-c", "core.bigFileThreshold=50m", ...args);
+    // Exit 1: a nested repository without a commit was skipped, everything else was added.
+    await run("add", "-A", "-N", "--sparse", "--ignore-errors", "--", ".").catch(allowExit1);
+    return await run("diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+// For when Git can't read a new file or run a required filter. `diff-index` never writes the
+// worker's index.
+// shortcut: every new file counts 0 lines, readable ones included, so `added` is too low; leave out
+// only the files Git can't read when such totals mislead someone.
+async function withoutNewLines(worktree: string, base: string) {
+  const [tracked, fresh] = await Promise.all([
+    git(worktree, "diff-index", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--"),
+    git(worktree, "ls-files", "-o", "--exclude-standard", "-z"),
+  ]);
+  const rows = fresh.split("\0").filter(Boolean);
+  return tracked + rows.map((path) => `0\t0\t${path}\0`).join("");
+}
+
+async function gitState(worktree: string, base: string): Promise<TaskDiff["git"]> {
+  const [ref, head, status] = await Promise.all([
+    // The full ref: `--short` answers `heads/<name>` when a tag has the branch's name.
+    git(worktree, "symbolic-ref", "-q", "HEAD").catch(allowExit1),
+    git(worktree, "rev-parse", "HEAD"),
+    git(worktree, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"),
+  ]);
+  const branch = ref.replace(/^refs\/heads\//, "");
+  const ahead = head !== base;
+  // Only a remote branch of the same name counts: other remote branches can hold HEAD too.
+  const pushed =
+    ahead &&
+    !!branch &&
+    !!(await git(
+      worktree,
+      "for-each-ref",
+      "--contains",
+      "HEAD",
+      "--count=1",
+      `refs/remotes/*/${branch}`,
+    ));
+  return { ...(branch && { branch }), ahead, dirty: !!status, pushed };
+}
+
 // Working tree against the pinned base: workers edit a detached checkout, often without committing.
 export async function diffSummary(
   worktree: string,
   base: string,
 ): Promise<TaskDiff & { paths: string[] }> {
-  const [tracked, untracked] = await Promise.all([
-    git(worktree, "diff", "--numstat", "-z", "--no-renames", base, "--"),
-    git(worktree, "ls-files", "-o", "--exclude-standard", "-z"),
+  const [output, state] = await Promise.all([
+    numstat(worktree, base).catch(() => withoutNewLines(worktree, base)),
+    gitState(worktree, base),
   ]);
-  const files: TaskDiff["files"] = tracked
+  const files: TaskDiff["files"] = output
     .split("\0")
     .filter(Boolean)
     .map((row) => {
@@ -50,25 +122,13 @@ export async function diffSummary(
         removed: Number(removed) || 0,
       };
     });
-  const fresh = untracked.split("\0").filter(Boolean);
-  const shown = files.slice(0, 3);
-  // Only the files shown are read, so a build output folder costs nothing.
-  for (const path of fresh.slice(0, 3 - shown.length)) {
-    // A worker controls these paths: never follow a symlink, open a device or read a huge file.
-    const file = join(worktree, path);
-    const stat = await lstat(file).catch(() => null);
-    const readable = stat?.isFile() && stat.size <= 1024 * 1024;
-    const text = readable ? await readFile(file, "utf8").catch(() => "\0") : "\0";
-    shown.push({
-      path,
-      added: text.includes("\0") ? 0 : text.split("\n").length - +text.endsWith("\n"),
-      removed: 0,
-    });
-  }
   return {
-    files: shown,
-    more: files.length + fresh.length - shown.length,
-    paths: [...new Set([...files.map((file) => file.path), ...fresh])],
+    files: files.slice(0, 3),
+    more: Math.max(0, files.length - 3),
+    added: files.reduce((sum, file) => sum + file.added, 0),
+    removed: files.reduce((sum, file) => sum + file.removed, 0),
+    git: state,
+    paths: files.map((file) => file.path),
   };
 }
 

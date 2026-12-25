@@ -99,3 +99,5 @@ Entries are added or amended **only with human approval**.
 - (home) Home's plan card renders a plan's sections as Overview, Phases, Criteria, Tests and Decisions tabs.
 - (home) A result card shows the worker's final report as Summary, Your call, Checks and Changes tabs.
 - (delivery) Aetheris opens a pull request link only when it is an https link found in that task's final reply.
+- (home) Approve plan and Decline send the words typed in the plan card's reply field to the worker.
+- (home) A result card's delivery label and line totals come from Git rather than the worker's report.

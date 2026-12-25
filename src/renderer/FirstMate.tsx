@@ -4,7 +4,7 @@ import { CardFooter, CardFrame } from "./home/CardFrame";
 import { clockTime } from "./home/model";
 import { errorText } from "./task-labels";
 
-const SUGGESTED = ["What needs my attention?", "Is it safe to merge?", "What changed?"];
+const SUGGESTED = ["What needs my attention?"];
 
 export function FirstMate({
   task,

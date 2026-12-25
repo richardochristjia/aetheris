@@ -1,12 +1,14 @@
 import { appendFile, lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "./fixture";
+import { SessionError } from "../src/main/session/manager";
 import { runWorker } from "../src/main/worker";
-import { offlineAdapter, working, type Scenario } from "./providers";
+import { git } from "./fixture";
+import { offlineAdapter, type Scenario, working } from "./providers";
 
 // The simulated harness owns approval and handoff, just as the real plugin does.
 const pull = new Set<string>();
 const lettered = new Set<string>();
+const limited = new Set<string>();
 const LETTERED_QUESTIONS = `Three decisions before I plan.
 
 1. **Which scope should this cover?**
@@ -66,12 +68,13 @@ const PR_LINK = "https://git.example.invalid/notes/repo/pull/19";
 const shipReport = (
   branch: string,
   pr: boolean,
+  note: string,
 ) => `I ran every step and ${pr ? "opened the pull request" : "kept the branch local"}.
 
 **What ships**
 - Branch \`${branch}\` has 1 commit.
 - Notes keep their dates.
-
+${note && `- ${note}\n`}
 **Checks**
 - \`npm test\` (3 pass) and \`npm run test:desktop\` (2 pass) all pass.
 
@@ -85,6 +88,28 @@ const shipReport = (
 ${pr ? `${branch}: pull request ${PR_LINK}. CI unknown.` : `${branch}: local branch, not pushed.`}`;
 const forge: Scenario = async (spec, context, text) => {
   const commands = spec.workflow?.commands;
+  // A [limit] brief hits the usage limit once; after Continue it repeats what it received.
+  if (spec.role === "worker" && spec.generation === 1 && text.includes("[limit]")) {
+    limited.add(spec.taskId);
+    throw new SessionError("The usage limit was reached. Try again later or switch providers.");
+  }
+  if (limited.has(spec.taskId) && !text.startsWith("/")) {
+    context.emit({ type: "text", text: `New reply received: ${text}` });
+    return;
+  }
+  // A [long] brief says a lot, then asks to edit: the permission card must keep the request on top.
+  if (spec.role === "worker" && text.includes("[long]")) {
+    const message = Array.from({ length: 40 }, (_, i) => `Note ${i + 1} keeps its date.`);
+    context.emit({ type: "text", text: message.join("\n\n") });
+    await context.request({
+      kind: "permission",
+      id: "long",
+      revision: 1,
+      tool: "Edit",
+      detail: "Update notes.txt",
+    });
+    return;
+  }
   if (spec.role !== "worker" || !commands) return working(spec, context, text);
   // A promoted question task starts a fresh Forge run at generation 2, so only plain text is a follow-up.
   if (lettered.has(spec.taskId) && !text.startsWith("/")) {
@@ -158,7 +183,9 @@ const forge: Scenario = async (spec, context, text) => {
             : "Should the notes retain their dates?",
       });
     }
-  } else if (text === `/${commands.approvePlan}`) {
+  } else if (text === `/${commands.approvePlan}` || text.startsWith(`/${commands.approvePlan} `)) {
+    // Words typed beside Approve arrive after the command; the ship report repeats them.
+    const note = text.slice(`/${commands.approvePlan} `.length);
     const root = join(spec.worktree, ".plans", "notes");
     await mkdir(join(spec.worktree, ".plans"));
     await mkdir(root);
@@ -210,7 +237,7 @@ const forge: Scenario = async (spec, context, text) => {
       name: "Ship Plan",
       state: "completed",
     });
-    context.emit({ type: "text", text: shipReport(branch, pull.has(spec.taskId)) });
+    context.emit({ type: "text", text: shipReport(branch, pull.has(spec.taskId), note) });
     // A pull request run stays idle like a real worker, so the report remains the card's reply;
     // the conversation is dropped when a session ends.
     if (!pull.has(spec.taskId)) context.emit({ type: "end", state: "completed" });

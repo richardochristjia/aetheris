@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { gitFixture, git, threeRepositories } from "../.harness/fixture";
-import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
-import { modelKey } from "../src/renderer/home/panels";
-import { crewNames } from "../src/shared/contracts";
+import { promisify } from "node:util";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
+import { git, gitFixture, threeRepositories } from "../.harness/fixture";
+import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
+import { modelKey } from "../src/renderer/home/panels";
+import { crewNames, type TaskSummary } from "../src/shared/contracts";
+
+// `waitForFunction` does not wait on an async predicate, so poll the task list from here.
+async function until(page: Page, ready: (tasks: TaskSummary[]) => boolean) {
+  for (let i = 0; i < 100; i++) {
+    if (ready(await page.evaluate(() => window.aetheris.listTasks()))) return;
+    await page.waitForTimeout(50);
+  }
+  assert.fail("The task list never reached the expected state.");
+}
 
 test("desktop: the isolated renderer starts without Node privileges", async (t) => {
   const profile = await mkdtemp(join(tmpdir(), "aetheris-test-"));
@@ -167,9 +176,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   }
   // The waiting worker publishes its Git diff asynchronously. Capture the full
   // snapshot before checking that First Mate leaves both tasks unchanged.
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).some((task) => task.brief === "Update notes" && task.diff),
-  );
+  await until(page, (all) => all.some((task) => task.brief === "Update notes" && !!task.diff));
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
   for (const task of tasks) assert.match(task.key, /^[A-Z][A-Z0-9]{2}-\d+$/);
   assert.match(await page.locator("main").innerText(), new RegExp(tasks[0].key));
@@ -267,9 +274,17 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
   }
   await button(/Check session/).waitFor();
-  assert.doesNotMatch(await page.locator("main").innerText(), /paused here|Reviewing the fixture/);
+  await page
+    .getByRole("article")
+    .getByText(/I have paused here/)
+    .waitFor();
+  assert.doesNotMatch(await page.locator("main").innerText(), /Reviewing the fixture/);
   await button(/Check session/).press("Enter");
-  await page.getByText("I have paused here.").waitFor();
+  await recordOf(page)
+    .getByText(/I have paused here/)
+    .waitFor();
+  await recordOf(page).locator(".record-meta").getByText("Waiting on you").waitFor();
+  assert.equal(await recordOf(page).locator(".rec-live").count(), 0);
   await page.getByLabel("Reply to worker").waitFor();
   assert.equal(await button("Steer now").count(), 0);
   await page.keyboard.press("Escape");
@@ -289,11 +304,27 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Reply in plain text/,
   );
-  await page.getByLabel("Message the worker").fill("Keep the notes");
+  const box = page.getByLabel("Message the worker");
+  await box.fill("   ");
+  assert.ok(await button(/^Send to /).isDisabled());
+  await box.fill("Keep the notes");
   await button("Steer now").click();
-  await button(/^Send to /).click();
+  await box.press("Enter");
   await page.getByText(/steer received: Keep the notes/).waitFor();
-  await page.getByLabel("Message the worker").fill("Check spelling");
+  assert.equal(await box.inputValue(), "");
+  assert.ok(await button(/^Send to /).isDisabled());
+  await box.press("Enter");
+  await page.waitForTimeout(300);
+  const sends = await page.evaluate(async () =>
+    (await window.aetheris.listTasks()).map(
+      (task) => task.conversation?.text.match(/received:/g)?.length ?? 0,
+    ),
+  );
+  assert.equal(
+    sends.reduce((sum, n) => sum + n),
+    1,
+  );
+  await box.fill("Check spelling");
   await button("Queue follow-up").click();
   await button(/^Send to /).click();
   await page.getByText(/follow-up received: Check spelling/).waitFor();
@@ -317,9 +348,9 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Invalid session control/,
   );
-  // The worker field stays in the body. Task endings and confirmation share the leading footer group.
+  // The worker field is in the footer. Task endings and confirmation share the leading footer group.
   assert.equal(
-    await recordOf(page).locator(".hm-frame-body").getByLabel("Message the worker").count(),
+    await recordOf(page).locator(".hm-frame-foot").getByLabel("Message the worker").count(),
     1,
   );
   const ending = recordOf(page)
@@ -330,6 +361,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     .locator(".hm-frame-foot .hm-foot-actions > .hm-foot-group")
     .first();
   await confirmation.getByRole("button", { name: "Confirm drop" }).waitFor();
+  await recordOf(page).getByText("Its worktree and changes will be kept.").waitFor();
   assert.equal(await button("Drop task").count(), 0);
   await confirmation.getByRole("button", { name: "Keep it" }).click();
   await page.waitForFunction(() => document.activeElement?.textContent === "Drop task");
@@ -563,9 +595,7 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   const detail = page.getByRole("region", { name: "Task details" });
   await detail.getByLabel("Your answer").fill("Keep the dates");
   await detail.getByRole("button", { name: "Send answer" }).click();
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).every((task) => task.overlaps?.length),
-  );
+  await until(page, (all) => all.every((task) => !!task.overlaps?.length));
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
   assert.deepEqual(
     tasks.map((task) => task.overlaps),
@@ -730,6 +760,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await card.waitFor();
   await card.getByRole("heading", { name: `Start ${key}: ${ask}?` }).waitFor();
   await card.getByText(`${crewNames.ne} takes it`).waitFor();
+  await card.getByText(`You asked: “${ask}”`).waitFor();
   const proposed = card.getByLabel("Proposed work");
   assert.equal(await proposed.inputValue(), ask);
   await checkTextarea(proposed);
@@ -745,7 +776,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   assert.equal(await page.getByRole("button", { name: new RegExp(key) }).count(), 0);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   const start = card.locator(".hm-frame-foot").getByRole("button", { name: "Start", exact: true });
   assert.ok(await hitsInside(page, await centre(start), ".hm-frame-foot button"));
   await proposed.fill("");
@@ -877,7 +908,7 @@ test("desktop: Any ERF recovery requires keyboard target selection before a sepa
   await page.locator(".hm-input:enabled").waitFor();
   const viewportSizes = [
     { width: 1440, height: 900 },
-    { width: 900, height: 450 },
+    { width: 960, height: 640 },
   ];
   const pill = page.locator(".hm-pill");
   const composerPositions = [];
@@ -1164,7 +1195,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await checkAnswer(viewer);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setContentSize(900, 450),
+    BrowserWindow.getAllWindows()[0].setContentSize(960, 640),
   );
   for (const selector of ["pre", ".answer-table"]) {
     assert.ok(
@@ -1203,7 +1234,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await page.keyboard.press("Meta+k");
   await page.keyboard.press("Meta+.");
   assert.ok(await stack.evaluate((el) => el.contains(document.activeElement)));
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 900);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 960);
   await page.keyboard.press("Escape");
   assert.equal(await waitMotion(), 1);
   assert.equal(await reader.evaluate((el) => el.scrollTop), 125);
@@ -1345,7 +1376,7 @@ test("desktop: a Forge proposal waits for Start and keeps workflow mode", async 
 const homeSizes = [
   { width: 1440, height: 900 },
   { width: 1100, height: 760 },
-  { width: 900, height: 450 },
+  { width: 960, height: 640 },
 ];
 
 async function checkComposer(page: Page) {
@@ -1462,14 +1493,12 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   await captureCardFooter(page, "pi-plan");
   await approve.click();
   await button(/^Allow$/).click();
-  await page.waitForFunction(
-    async () => (await window.aetheris.listTasks())[0].workflow?.delivery?.status === "verified",
-  );
+  await until(page, ([task]) => task?.workflow?.delivery?.status === "verified");
   const [completed] = await page.evaluate(() => window.aetheris.listTasks());
   assert.equal(completed.workflow?.helpers.filter(({ name }) => name === "Ship Plan").length, 1);
   const questionWorktree = join(profile, "worktrees", original.id);
   // The task's one worktree now holds the delivered edit; only the fixture's plan files remain.
-  assert.equal(git(questionWorktree, "status", "--porcelain"), "?? .plans/");
+  assert.equal(git(questionWorktree, "status", "--porcelain", "--ignored"), "!! .plans/");
   assert.equal(git(questionWorktree, "show", "HEAD:notes.txt"), "Updated notes");
   assert.equal(git(project, "status", "--porcelain"), before);
   await captureCardFooter(page, "pi-delivery");
@@ -1478,7 +1507,7 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
 test("desktop: unavailable Forge stays selected through More options until switched to Ordinary", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page } = await launchWorkflow(t, project, profile, { AETHERIS_FIXTURE_NO_WORKFLOW: "1" });
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await page.locator(".hm-input:enabled").waitFor();
   await page.evaluate(() => window.aetheris.registerRepository());
   const input = page.getByLabel("Message Xenon");
@@ -1830,7 +1859,8 @@ const reply = (page: Page) => page.getByRole("article").getByLabel(/^Reply to /)
 test("desktop: a card reply reaches the worker as its next prompt and revises the plan card", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
-  await startFrom(page, button, "Prepare changes", "claude", "forge");
+  page.setDefaultTimeout(15000);
+  await startFrom(page, button, "Prepare changes [pr]", "claude", "forge");
   const question = page.getByRole("article").filter({ hasText: "Should the notes retain" });
   await question.waitFor();
   await reply(page).fill("Keep the dates");
@@ -1838,15 +1868,60 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   const plan = page.getByRole("article").filter({ hasText: "Prompt: Keep the dates" });
   await plan.waitFor();
   assert.doesNotMatch(await plan.innerText(), /revised/);
+  assert.equal(await page.getByRole("button", { name: "Request changes" }).count(), 0);
+  assert.ok(await plan.getByRole("button", { name: "Send", exact: true }).isDisabled());
   await reply(page).fill("Use ISO dates");
-  await plan.getByRole("button", { name: "Request changes" }).click();
+  await plan.getByRole("button", { name: "Send", exact: true }).click();
   const revised = page.getByRole("article").filter({ hasText: "Prompt: Use ISO dates" });
   await revised.getByText(/revised/).waitFor();
+  assert.equal(await reply(page).inputValue(), "");
+  await reply(page).fill("Shorter");
+  await revised.getByRole("button", { name: "Decline" }).click();
+  const declined = page.getByRole("article").filter({ hasText: "show it again: Shorter" });
+  await declined.waitFor();
+  assert.equal(await reply(page).inputValue(), "");
+  await declined.getByRole("button", { name: "Approve plan" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await until(page, (all) => !!all[0]?.conversation?.text.includes("What ships"));
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.doesNotMatch(task?.conversation?.text ?? "", /added:/);
   await page.getByRole("button", { name: "Chat" }).click();
+  const thread = page.getByRole("complementary", { name: /^Thread with / });
+  await thread.getByText("Use ISO dates", { exact: true }).waitFor();
+  await thread.getByText("Shorter", { exact: true }).waitFor();
+  await app.close();
+});
+
+test("desktop: the record sends, declines and approves a plan with words", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  page.setDefaultTimeout(15000);
+  await startFrom(page, button, "Prepare changes [pr]", "claude", "forge");
+  await reply(page).fill("Keep the dates");
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan" }).waitFor();
   await page
-    .getByRole("complementary", { name: /^Thread with / })
-    .getByText("Use ISO dates", { exact: true })
-    .waitFor();
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Prepare changes/ })
+    .click();
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  const words = record.getByLabel("Reply to worker");
+  const send = record.getByRole("button", { name: "Send", exact: true });
+  assert.equal(await record.getByRole("button", { name: "Request changes" }).count(), 0);
+  assert.ok(await send.isDisabled());
+  await words.fill("Use ISO dates");
+  await send.click();
+  await record.locator(".decision").getByText("Prompt: Use ISO dates").waitFor();
+  assert.equal(await words.inputValue(), "");
+  await words.fill("Smaller");
+  await record.getByRole("button", { name: "Decline" }).click();
+  await record.locator(".decision").getByText("show it again: Smaller").waitFor();
+  await words.fill("keep the old API");
+  await record.getByRole("button", { name: "Approve plan" }).click();
+  // The permission card that arrives comes in front of the record.
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await until(page, (all) => !!all[0]?.conversation?.text.includes("added: keep the old API"));
   await app.close();
 });
 
@@ -2055,11 +2130,9 @@ test("desktop: a new card reopens a closed stack without taking focus, and waits
 test("desktop: record Session submits only the selected decision and keeps separate drafts", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await startFrom(page, button, "Prepare changes [decisions]", "claude", "forge");
-  await page.waitForFunction(
-    async () => (await window.aetheris.listTasks())[0]?.conversation?.offers.length === 3,
-  );
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
   await showRecord(page);
   const record = recordOf(page);
   const decisions = record.getByRole("group", { name: "Current decision" });
@@ -2094,10 +2167,10 @@ test("desktop: record Session submits only the selected decision and keeps separ
   assert.equal(await answer.inputValue(), "Archive notes");
   await footer.getByRole("button", { name: "Send answer" }).click();
   await footer.getByRole("button", { name: "Allow once" }).click();
-  await page.waitForFunction(async () => {
-    const [task] = await window.aetheris.listTasks();
-    return task.conversation?.text.includes("Every date / Archive notes / true");
-  });
+  await until(
+    page,
+    (all) => !!all[0]?.conversation?.text.includes("Every date / Archive notes / true"),
+  );
 });
 
 test("desktop: an arrival comes to the front of a record", async (t) => {
@@ -2279,11 +2352,83 @@ test("desktop: denying a permission card with text puts the text in the failure"
   await permission.waitFor();
   await reply(page).fill("Not in this repo");
   await reply(page).press("Enter");
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).some((task) =>
-      JSON.stringify(task).includes("could not edit the notes. Not in this repo"),
-    ),
+  await until(page, (all) =>
+    all.some((task) => !!task.issue?.includes("could not edit the notes. Not in this repo")),
   );
+  await page
+    .getByRole("article")
+    .filter({ hasText: "could not edit the notes. Not in this repo" })
+    .waitFor();
+  await app.close();
+});
+
+test("desktop: a usage limit is a card that continues with a default or typed words, or drops", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  const failure = page.getByRole("article").filter({ hasText: "usage limit was reached" });
+  const heard = (words: string, backend: string) =>
+    until(page, (all) =>
+      all.some(
+        (task) =>
+          task.backend === backend &&
+          task.generation === 2 &&
+          task.conversation?.text === `New reply received: ${words}`,
+      ),
+    );
+
+  await startFrom(page, button, "Prepare changes [limit]", "claude");
+  await failure.getByText("Its worktree and changes are kept.").waitFor();
+  await page
+    .getByRole("region", { name: "Waiting on you" })
+    .getByRole("button", { name: /Prepare changes.*See what failed/ })
+    .waitFor();
+  await failure.getByRole("button", { name: "Continue" }).click();
+  await heard("Continue from where you stopped.", "claude");
+
+  await startFrom(page, button, "Prepare changes [limit]", "pi");
+  // Scoped to the failure card: the first task's check-in has a reply field too.
+  const field = failure.getByLabel(/^Reply to /);
+  await field.fill("Only the dates");
+  await field.press("Enter");
+  await heard("Only the dates", "pi");
+
+  await startFrom(page, button, "Prepare changes [limit]", "claude");
+  await failure.getByRole("button", { name: "Drop task" }).click();
+  await failure.getByRole("button", { name: "Confirm drop" }).click();
+  await failure.waitFor({ state: "hidden" });
+  await until(page, (all) => all.some((task) => task.state === "stopped"));
+  assert.equal(git(project, "worktree", "list").split("\n").length, 4);
+  await app.close();
+});
+
+test("desktop: a permission after a long message keeps the request in view at 960x640", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.setViewportSize({ width: 960, height: 640 });
+  await startFrom(page, button, "Prepare changes [long]", "claude");
+  const card = page.getByRole("article").filter({ hasText: "Allow Edit?" });
+  const heading = card.getByRole("heading", { name: "Last message" });
+  await heading.waitFor();
+  const body = card.locator(".hm-frame-body");
+  assert.ok(await body.evaluate((el) => el.scrollTop === 0 && el.scrollHeight > el.clientHeight));
+  const view = await body.boundingBox();
+  const tool = await card.getByText("Allow Edit?", { exact: true }).boundingBox();
+  const detail = await card.locator("pre.hm-card-text").boundingBox();
+  const below = await heading.boundingBox();
+  assert.ok(view && tool && detail && below);
+  assert.ok(tool.y >= view.y && detail.height > 20);
+  assert.ok(detail.y + detail.height <= view.y + view.height, "the detail is in view");
+  assert.ok(below.y > detail.y + detail.height, "the message is below the request");
+  await captureCardFooter(page, "permission-long-message");
+  // The task waits, so its record says so and shows no Working strip.
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Prepare changes.*Waiting on you/ })
+    .click();
+  const record = recordOf(page);
+  await record.locator(".record-meta").getByText("Waiting on you").waitFor();
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  assert.equal(await record.locator(".rec-live").count(), 0);
   await app.close();
 });
 
@@ -2295,13 +2440,13 @@ test("desktop: an antigravity check-in reply is echoed and a card put aside leav
   await card.waitFor();
   await reply(page).fill("Keep it short");
   await card.getByRole("button", { name: "Send" }).click();
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).some((task) =>
-      task.conversation?.text.includes("Prompt: Keep it short"),
-    ),
+  await until(page, (all) =>
+    all.some((task) => !!task.conversation?.text.includes("Prompt: Keep it short")),
   );
   const waiting = page.getByRole("article").filter({ hasText: "is waiting for you" });
   await waiting.waitFor();
+  // An editing worker that changed no file says why on its card.
+  await waiting.getByText(/Prompt: Keep it short/).waitFor();
   await page.getByText(/^Sent ·/).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Put aside", exact: true }).click();
   await waiting.waitFor({ state: "hidden" });
@@ -2313,9 +2458,9 @@ test("desktop: an antigravity check-in reply is echoed and a card put aside leav
 });
 
 test("desktop: result cards read the delivery and offer the matching action", async (t) => {
-  for (const [brief, words, action] of [
-    ["Prepare changes [pr]", "delivered · pull request", "Open pull request"],
-    ["Prepare changes", "local branch", "Review changes"],
+  for (const [brief, action] of [
+    ["Prepare changes [pr]", "Open pull request"],
+    ["Prepare changes", "Review changes"],
   ]) {
     const { profile, project } = gitFixture(t);
     const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -2324,17 +2469,36 @@ test("desktop: result cards read the delivery and offer the matching action", as
     await reply(page).fill("Keep the dates");
     await page.getByRole("button", { name: "Answer", exact: true }).click();
     await page.getByRole("button", { name: "Approve plan" }).click();
-    await page.getByRole("button", { name: "Allow", exact: true }).click();
-    const result = page.getByRole("article").filter({ hasText: words });
-    await result.waitFor();
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    await allow.waitFor();
+    // More files than the card lists: its totals still count every one of them.
+    const [checkout] = readdirSync(join(profile, "worktrees"));
+    assert.ok(checkout);
+    for (const name of ["a", "b", "c", "d"])
+      writeFileSync(join(profile, "worktrees", checkout, `${name}.txt`), "1\n2\n");
+    await allow.click();
+    const result = page.getByRole("article", { name: / result$/ });
+    // The head only: the report body names the branch too.
+    const head = result.locator(".hm-card-head", { hasText: /branch notes-/ });
+    await head.waitFor();
     await auditControls(page);
     await result.getByRole("button", { name: action }).waitFor();
+    await result.getByText("+9", { exact: true }).waitFor();
+    // A narrow card hides the count badge, so read the tab's text.
+    assert.equal(await result.getByRole("tab", { name: "Changes" }).textContent(), "Changes5");
+    // A long branch name ends in an ellipsis inside the card head.
+    const clipped = await head.locator(".hm-card-label").evaluate((label) => {
+      label.textContent = `branch ${"long-name-".repeat(30)}`;
+      const box = label.closest(".hm-card-head");
+      return !!box && box.scrollWidth <= box.clientWidth && label.scrollWidth > label.clientWidth;
+    });
+    assert.ok(clipped);
     assert.equal(await page.getByRole("button", { name: /merge/i }).count(), 0);
     await app.close();
   }
 });
 
-async function deliverNotes(t: TestContext, brief: string) {
+async function deliverNotes(t: TestContext, brief: string, note = "") {
   const { profile, project } = gitFixture(t);
   const launched = await launchWorkflow(t, project, profile);
   const { page, button } = launched;
@@ -2342,21 +2506,24 @@ async function deliverNotes(t: TestContext, brief: string) {
   await startFrom(page, button, brief, "claude", "forge");
   await reply(page).fill("Keep the dates");
   await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan" }).waitFor();
+  if (note) await reply(page).fill(note);
   await page.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("button", { name: "Allow", exact: true }).click();
-  const result = page.getByRole("article").filter({ hasText: "delivered" });
-  await result.waitFor();
+  const result = page.getByRole("article", { name: / result$/ });
+  await result.locator(".hm-card-head", { hasText: /branch notes-/ }).waitFor();
   return { ...launched, result };
 }
 
 test("desktop: the PR result card walks its tabs and opens the pull request", async (t) => {
-  const { app, page, result } = await deliverNotes(t, "Prepare changes [pr]");
+  const { app, page, result } = await deliverNotes(t, "Prepare changes [pr]", "keep the old API");
   await app.evaluate(({ shell }) => {
     const opened: string[] = [];
     Object.assign(globalThis, { opened });
     shell.openExternal = async (url: string) => void opened.push(url);
   });
   await result.getByText("Notes keep their dates.").waitFor();
+  await result.getByText(/added: keep the old API/).waitFor();
   const alert = result.locator(".hm-alert");
   const [a, b] = [await alert.boundingBox(), await result.locator(".hm-result-body").boundingBox()];
   assert.ok(a && b);
@@ -2394,6 +2561,7 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await record.locator(".rec-bar i").first().waitFor();
   await record.locator(".rec-steps .rec-mark").first().waitFor();
   await record.getByText("Aetheris never merges").waitFor();
+  await record.getByText("reported by the worker").waitFor();
   await record.getByRole("button", { name: "Graph", exact: true }).click();
   await record.getByText("Ship Plan", { exact: true }).waitFor();
   assert.ok((await record.locator("ul li ul li").count()) > 0, "helpers nest under the worker");
@@ -2424,8 +2592,9 @@ test("desktop: a running task's Session shows the live strip and First Mate answ
   await record.getByRole("button", { name: "Steer now" }).waitFor();
   await record.getByRole("button", { name: "Queue follow-up" }).waitFor();
   await record.getByRole("button", { name: "First Mate", exact: true }).click();
-  await record.getByRole("button", { name: "What changed?" }).click();
-  await record.locator(".rec-ask", { hasText: "What changed?" }).waitFor();
+  await record.getByRole("button", { name: "What needs my attention?" }).click();
+  await record.locator(".rec-ask", { hasText: "What needs my attention?" }).waitFor();
+  assert.equal(await record.locator(".rec-suggest").count(), 1);
   await record.locator(".rec-reply .rec-xe").first().waitFor();
   await record.getByRole("heading", { name: /^Evidence when you asked/ }).waitFor();
   assert.ok((await record.locator(".rec-answer > p .rec-cite").count()) > 0);
@@ -2433,6 +2602,25 @@ test("desktop: a running task's Session shows the live strip and First Mate answ
     await record.locator(".rec-answer > p .rec-cite").count(),
     await record.locator(".rec-evidence li").count(),
   );
+  // Quitting with a running worker asks first and defaults to keeping it.
+  await app.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = async (...args: unknown[]) => {
+      Object.assign(globalThis, { quit: args.at(-1) });
+      return { response: 0, checkboxChecked: false };
+    };
+    app.quit();
+  });
+  type Quit = { buttons: string[]; defaultId: number; cancelId: number };
+  const asked = () => app.evaluate(() => (globalThis as { quit?: Quit }).quit);
+  for (let i = 0; i < 50 && !(await asked()); i++) await page.waitForTimeout(100);
+  const quit = await asked();
+  // The app is still up. Let the next quit through, so a failure below cannot block app.close().
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks()))[0]?.state, "active");
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  assert.ok(quit);
+  assert.deepEqual([quit.buttons, quit.defaultId, quit.cancelId], [["Keep Running", "Quit"], 0, 0]);
   await app.close();
 });
 
@@ -2463,15 +2651,19 @@ test("desktop: opening a link that is not in the report is refused", async (t) =
   await app.close();
 });
 
-test("desktop: the window never gets narrower than the Tasks rail needs", async (t) => {
+test("desktop: the window never gets smaller than 960x640", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await startFrom(page, button, "Narrow window", "pi");
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 700));
-  const width = await app.evaluate(
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()[0],
-  );
-  assert.ok(width >= 900, `window width ${width}`);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 450));
+  const sizes = await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    return [window.getMinimumSize(), window.getSize()];
+  });
+  assert.deepEqual(sizes, [
+    [960, 640],
+    [960, 640],
+  ]);
   await page.getByRole("region", { name: "Tasks" }).getByText("Narrow window").waitFor();
   await app.close();
 });
@@ -2520,7 +2712,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
   const views = article.getByRole("group", { name: "Card and Chat views" });
   const finish = article.locator(".hm-frame-head").getByRole("button", { name: "Finish task" });
   for (const [width, height] of [
-    [900, 450],
+    [960, 640],
     [1100, 760],
     [1800, 1000],
   ] as const) {
@@ -2537,7 +2729,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     await replyField.press("Tab");
     assert.ok(await send.evaluate((el) => el.matches(":focus-visible")));
     await captureCardFooter(page, "answer");
-    if (width === 900 && process.env.AETHERIS_CARD_FOOTER_CAPTURES) {
+    if (width === 960 && process.env.AETHERIS_CARD_FOOTER_CAPTURES) {
       const footer = article.locator(".hm-frame-foot");
       await footer.evaluate((el: HTMLElement) => {
         el.style.filter = "grayscale(1)";
@@ -2549,7 +2741,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     }
     await chat.click();
     await captureCardFooter(page, "chat");
-    if (width === 900) {
+    if (width === 960) {
       assert.equal(await views.isVisible(), true);
       assert.equal(await reader.isVisible(), false);
     }
@@ -2570,7 +2762,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     const start = await reachable(form, "Start task");
     assert.equal(await start.isDisabled(), true);
     assert.equal(await form.evaluate((el: HTMLFormElement) => el.checkValidity()), false);
-    if (width === 900)
+    if (width === 960)
       assert.ok(
         await form.locator(".hm-frame-body").evaluate((el) => el.scrollHeight > el.clientHeight),
       );
@@ -2582,7 +2774,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     await form.getByRole("button", { name: "Discard" }).click();
     await article.waitFor();
   }
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await reader.focus();
   await page.keyboard.press("PageDown");
   await page.waitForFunction(() => (document.querySelector(".hm-frame-body")?.scrollTop ?? 0) > 0);
@@ -2617,7 +2809,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
 test("desktop: Stack pager keeps icons centered and controls steady from one to two digits", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await button("New task").waitFor();
   await page.evaluate(async () => {
     const repository = await window.aetheris.registerRepository();
@@ -3073,7 +3265,7 @@ test("desktop: workerModel persists exact account for Ordinary, Forge and confir
     await assertStatusReadable(status);
     assert.ok(await models.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await models.getByRole("button", { name: "Back to Home" }).click();
-    const mode = size.height === 450 ? "Forge" : "Ordinary";
+    const mode = size === homeSizes[2] ? "Forge" : "Ordinary";
     const form = await workerDraft(page, repository.id, `Default ${mode}`);
     await form.getByRole("radio", { name: mode }).check();
     const start = form.getByRole("button", { name: "Start task" });
@@ -3419,18 +3611,21 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   };
   for (const [width, height] of [
     [1100, 760],
-    [900, 450],
+    [960, 640],
   ] as const) {
     await page.setViewportSize({ width, height });
     const body = answer.locator(".hm-frame-body");
     const finish = answer.getByRole("button", { name: "Finish task", exact: true });
+    // The gallery fits the card at the smallest window, so shrink the card to make it scroll.
+    const grip = page.getByRole("button", { name: "Resize cards" });
+    if (width === 960) for (let i = 0; i < 10; i++) await grip.press("ArrowUp");
     const before = await finish.boundingBox();
     assert.ok(before);
     assert.ok(await hitsInside(page, await centre(finish), ".hm-answer-heading button"));
     const send = answer.locator(".hm-frame-foot").getByRole("button", { name: "Send" });
     assert.ok(await hitsInside(page, await centre(send), ".hm-frame-foot button"));
     const thumb = gallery.getByRole("button", { name: "Enlarge Secondary PNG" });
-    if (width === 900) {
+    if (width === 960) {
       await body.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
       });
@@ -3458,6 +3653,7 @@ test("desktop: explicit attachments show in image-only answers, results and pers
     assert.equal(await answer.isVisible(), true);
     assert.ok(await thumb.evaluate((el) => el === document.activeElement));
   }
+  await page.getByRole("button", { name: "Resize cards" }).dblclick();
 
   await page.getByRole("button", { name: "Expand cards" }).click();
   const expandedThumb = gallery.getByRole("button", { name: "Enlarge Detail JPEG" });
@@ -3481,12 +3677,14 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   await page.getByRole("dialog", { name: "Overview PNG" }).waitFor();
   await page.keyboard.press("Escape");
   assert.ok(await saved.evaluate((el) => el === document.activeElement));
-  await capture("record-900x450");
+  await capture("record-960x640");
 
   const edit = await start("Captioned work [attachment fixture]", false);
   const result = page.getByRole("article", { name: `${edit.key} result` });
   const resultThumb = result.getByRole("button", { name: "Enlarge Updated overview" });
   await resultThumb.waitFor();
+  // Images and no work: there is nothing to review.
+  await result.getByRole("button", { name: /^Open task/ }).waitFor();
   assert.ok(await hitsInside(page, await centre(resultThumb), ".attachment-gallery button"));
   await result.getByText(/Screenshot: overview.png. Remote Markdown/).waitFor();
   assert.equal(await result.locator(".answer-markdown img").count(), 0);
@@ -3511,7 +3709,7 @@ test("desktop: explicit attachments show in image-only answers, results and pers
     /Invalid attachment/,
   );
   assert.deepEqual(remote, []);
-  await capture("result-900x450");
+  await capture("result-960x640");
 
   await app.close();
   for (const name of ["overview.png", "detail.jpg", "layout.webp", "secondary.png"])

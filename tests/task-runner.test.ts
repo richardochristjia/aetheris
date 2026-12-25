@@ -304,7 +304,6 @@ test("a failed open after promotion marks the same task failed", async (t) => {
   const { runner, adapter, question, start } = await answered(t, async (spec, context) => {
     if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
   });
-  t.after(() => runner.shutdown());
   const open = adapter.open;
   adapter.open = async (spec, context, ref) => {
     if (!spec.readOnly) throw new Error("no worker");
@@ -316,6 +315,8 @@ test("a failed open after promotion marks the same task failed", async (t) => {
     [question.id, "failed", 2, 1],
   );
   assert.ok(failed.issue);
+  // Before the fixture is removed: a diff read may still be writing into it.
+  await runner.shutdown();
 });
 
 test("read-only prevents incompatible checkouts and survives restart, resume and replies", async (t) => {
@@ -751,13 +752,16 @@ test("a change summary appears once a turn ends and is absent before", async (t)
   assert.deepEqual(runner.list()[0].diff, {
     files: [{ path: "added.txt", added: 2, removed: 0 }],
     more: 0,
+    added: 2,
+    removed: 0,
+    git: { ahead: false, dirty: true, pushed: false },
   });
   await runner.shutdown();
 });
 
 test("a turn that ends while a refresh is in flight is still counted", async (t) => {
   const { project, profile } = gitFixture(t);
-  // A git shim holds the first refresh's untracked-file listing after reading it.
+  // A git shim holds the first refresh's numstat diff after reading it.
   const bin = join(profile, "bin");
   const hold = join(profile, "hold");
   const seen = join(profile, "seen");
@@ -766,7 +770,7 @@ test("a turn that ends while a refresh is in flight is still counted", async (t)
   writeFileSync(
     join(bin, "git"),
     `#!/bin/sh
-case " $* " in *" ls-files "*) if [ -e '${hold}' ]; then
+case " $* " in *" --numstat "*) if [ -e '${hold}' ]; then
   '${real}' "$@" > '${profile}/out'; code=$?; touch '${seen}'
   while [ -e '${hold}' ]; do sleep 0.02; done
   cat '${profile}/out'; exit $code
@@ -1154,4 +1158,53 @@ test("openLink returns only an https link found in the task's reply or saved ans
   const restarted = new TaskRunner(profile, []);
   assert.equal(restarted.openLink({ taskId: question.id, url: link }), link);
   await restarted.shutdown();
+});
+
+test("a permission asked after an attached image keeps the last message", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const image = await sharp({ create: { width: 10, height: 10, channels: 3, background: "blue" } })
+    .png()
+    .toBuffer();
+  writeFileSync(join(project, "preview.png"), image);
+  git(project, "add", "preview.png");
+  git(project, "commit", "-qm", "Add fixture image", "--", "preview.png");
+  let context: SessionContext | undefined;
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("pi", async (_spec, ctx) => {
+      context = ctx;
+      assert.ok((await ctx.attachImage?.({ path: "preview.png" }))?.ok);
+      ctx.emit({ type: "text", text: "See the screenshot." });
+    }),
+  ]);
+  await runner.discover();
+  await runner.start({ ...selection, project, base: "main", brief: "Show it" });
+  const view = () => runner.list()[0].conversation;
+  for (let i = 0; i < 200 && !view()?.reply; i++) await sleep(10);
+  assert.ok(view()?.attachments);
+  // A background helper asks after the turn has ended.
+  void context?.request({ kind: "permission", id: "p", revision: 1, tool: "Edit", detail: "a" });
+  await nextTurn();
+  assert.equal(view()?.offers[0]?.kind, "permission");
+  assert.equal(view()?.text, "See the screenshot.");
+  await runner.shutdown();
+});
+
+test("shutdown starts no diff read for the sessions it closes", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const log = join(profile, "filtered");
+  let worktree: string | undefined;
+  const adapter = offlineAdapter("pi", async (spec, context) => {
+    worktree = spec.worktree;
+    await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve()));
+  });
+  const runner = new TaskRunner(profile, [adapter]);
+  await runner.discover();
+  await runner.start({ ...selection, project, base: "main", brief: "Edit" });
+  // A clean filter runs when a diff read looks at the edited file, so its log records a read.
+  git(project, "config", "filter.seen.clean", `echo x >> "${log}"; cat`);
+  writeFileSync(join(project, ".git/info/attributes"), "notes.txt filter=seen\n");
+  assert.ok(worktree);
+  writeFileSync(join(worktree, "notes.txt"), "edited");
+  await runner.shutdown();
+  assert.equal(existsSync(log), false);
 });

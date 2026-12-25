@@ -30,7 +30,7 @@ test("Forge records worktree evidence before one discovered command, independent
   mkdirSync(join(project, "reviews/nested"), { recursive: true });
   writeFileSync(join(project, plan), "old plan");
   writeFileSync(join(project, review), "old review");
-  git(project, "add", plan, review);
+  git(project, "add", "-f", plan, review);
   git(project, "commit", "-qm", "Previous reviews", "--", plan, review);
   writeFileSync(join(project, review), "dirty review");
 

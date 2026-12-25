@@ -1,4 +1,4 @@
-import type { TaskOverlap, TaskState, TaskSummary } from "../shared/contracts";
+import { isRunning, type TaskOverlap, type TaskState, type TaskSummary } from "../shared/contracts";
 
 export const stateLabel: Record<TaskState, string> = {
   starting: "Starting",
@@ -22,6 +22,8 @@ export const hasSavedAnswer = (task: TaskSummary) =>
 export function attention(task: TaskSummary) {
   const view = task.conversation;
   if (hasSavedAnswer(task)) return "Read answer";
+  // Only while the cause is known: older failures must not flood "Waiting on you".
+  if (task.state === "failed" && task.issue) return "See what failed";
   if (task.state === "interrupted") return "Inspect session";
   if (view?.review) return "Review in Lavish";
   switch (view?.offers[0]?.kind) {
@@ -35,6 +37,14 @@ export function attention(task: TaskSummary) {
   if (view?.checkSession || task.state === "awaiting-input" || task.workflow?.issue)
     return "Check session";
 }
+
+/** A working Ship Plan sets `workflow.issue` until its step ends, so that alone is not waiting. */
+export const waitsOnUser = (task: TaskSummary) =>
+  isRunning(task.state) && Boolean(attention({ ...task, workflow: undefined }));
+
+/** The status word shown for a task: a running one that waits on the user says so. */
+export const stateWord = (task: TaskSummary) =>
+  stateLabel[waitsOnUser(task) ? "awaiting-input" : task.state];
 
 /** Electron prefixes IPC errors with "Error invoking remote method"; keep only the cause. */
 export const errorText = (reason: unknown, fallback: string) =>

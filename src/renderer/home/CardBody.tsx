@@ -10,6 +10,7 @@ import {
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
+import { EndTask } from "../Session";
 import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
@@ -22,11 +23,11 @@ import {
   type TaskCard,
   type ThreadEntry,
 } from "./model";
-import { type PlanTabId, planSections } from "./plan-tabs";
 import { PlanView } from "./PlanView";
+import { type PlanTabId, planSections } from "./plan-tabs";
 import { QuestionFlow } from "./QuestionFlow";
-import { parseReport } from "./result-report";
 import { ResultView } from "./ResultView";
+import { parseReport } from "./result-report";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
 export interface CardApi {
@@ -46,6 +47,8 @@ export interface CardApi {
 }
 
 const PR_MODES = ["pr", "draft-pr"];
+/** Sent by Continue on an empty field, and shown as its placeholder. */
+const CONTINUE = "Continue from where you stopped.";
 
 export function CardBody({
   card,
@@ -93,6 +96,8 @@ export function CardBody({
     setError(undefined);
     try {
       await request();
+      // A revised plan keeps this card mounted: sent words must not travel with its Approve.
+      if (sentText) setText("");
       if (notify) api.answered(sentText);
     } catch (reason) {
       setError(errorText(reason, "Check the task and try again."));
@@ -104,7 +109,7 @@ export function CardBody({
     if (!conversation) return Promise.resolve();
     return run(() => window.aetheris.respond({ session: conversation.session, answer }), sentText);
   };
-  const offer = "offer" in card ? card.offer : card.reply;
+  const offer = "offer" in card ? card.offer : card.kind === "failure" ? undefined : card.reply;
   const answerText = () =>
     offer && typed ? respond({ ...key(offer), kind: "question", text: typed }, typed) : undefined;
   const sendReply = (event: FormEvent) => {
@@ -142,9 +147,10 @@ export function CardBody({
       }}
     />
   );
-  const send = (primary = true) => (
+  const send = (primary = true, form?: string) => (
     <button
       type="submit"
+      form={form}
       className={primary ? "hm-cbtn hm-cbtn-primary" : "hm-cbtn"}
       disabled={busy || !typed}
     >
@@ -181,6 +187,18 @@ export function CardBody({
       />
     );
   };
+  // The worker's last words, unless the card already shows them as the request itself.
+  const last = conversation?.text.trim();
+  const lastMessage = (request: string) =>
+    last &&
+    last !== request.trim() && (
+      <>
+        <h3 className="rec-k">Last message</h3>
+        <div className="hm-card-md">
+          <AnswerMarkdown text={last} />
+        </div>
+      </>
+    );
   const flowNext = <span className="hm-flow-foot" ref={setFlowFoot} />;
   const step = card.kind === "question" ? card.offer.step : undefined;
   let body: ReactNode;
@@ -198,42 +216,34 @@ export function CardBody({
             tab={picked.stamp === card.stamp ? picked.id : "overview"}
             onTab={(id) => setPicked({ stamp: card.stamp, id })}
           />
-          <form className="hm-card-reply" onSubmit={sendReply}>
-            {field("Request changes…")}
+          <form id={formId} className="hm-card-reply" onSubmit={sendReply}>
+            {field("Reply, or add a note to your decision…")}
           </form>
         </>
       );
+      const decide = (approve: boolean) =>
+        void respond(
+          { ...key(card.offer), kind: "plan", approve, ...(typed && { message: typed }) },
+          typed || undefined,
+        );
       leading = (
         <button
           type="button"
           className="hm-cbtn hm-cbtn-danger"
           disabled={busy}
-          onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: false })}
+          onClick={() => decide(false)}
         >
           Decline
         </button>
       );
       next = (
         <>
-          <button
-            type="button"
-            className="hm-cbtn"
-            disabled={busy}
-            onClick={() => {
-              if (typed) void answerText();
-              else {
-                setChatView("Card");
-                requestAnimationFrame(() => replyRef.current?.focus());
-              }
-            }}
-          >
-            Request changes
-          </button>
+          {send(false, formId)}
           <button
             type="button"
             className="hm-cbtn hm-cbtn-primary"
             disabled={busy}
-            onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: true })}
+            onClick={() => decide(true)}
           >
             Approve plan
           </button>
@@ -261,7 +271,12 @@ export function CardBody({
       const more = question.trim().split("\n").slice(1).join("\n").trim();
       const asked = options?.length ? undefined : flow(question);
       if (asked) {
-        body = asked;
+        body = (
+          <>
+            {asked}
+            {lastMessage(question)}
+          </>
+        );
         next = flowNext;
         break;
       }
@@ -313,6 +328,7 @@ export function CardBody({
           <form id={formId} className="hm-card-reply" onSubmit={submit}>
             {field(options?.length ? "Something else…" : undefined)}
           </form>
+          {lastMessage(question)}
         </>
       );
       next = (
@@ -341,6 +357,7 @@ export function CardBody({
           <p>Allow {card.offer.tool}?</p>
           <pre className="hm-card-text">{card.offer.detail}</pre>
           {card.messageable && field("Why not? (optional)", deny)}
+          {lastMessage("")}
         </>
       );
       leading = (
@@ -380,7 +397,7 @@ export function CardBody({
       body = (
         <>
           {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
-          {readOnlyAnswer && shownAnswer && (
+          {shownAnswer && (
             <div ref={answerBody}>
               <AnswerMarkdown text={shownAnswer} />
             </div>
@@ -391,6 +408,32 @@ export function CardBody({
         <form className="hm-card-reply" onSubmit={sendReply}>
           {field(readOnlyAnswer ? "Write a follow-up…" : undefined)}
           {send()}
+        </form>
+      );
+      break;
+    }
+    case "failure": {
+      const resumable = card.task.recovery === "try-resume";
+      const carryOn = (event: FormEvent) => {
+        event.preventDefault();
+        const words = typed || CONTINUE;
+        const { id: taskId, generation } = card.task;
+        void run(() => window.aetheris.resume({ taskId, generation, text: words }), words);
+      };
+      body = (
+        <>
+          <p>{card.cause}</p>
+          <p>Its worktree and changes are kept.</p>
+          {!resumable && <p>No session was saved, so this task cannot continue.</p>}
+        </>
+      );
+      leading = <EndTask task={card.task} disabled={busy} dropOnly />;
+      next = resumable && (
+        <form className="hm-card-reply" onSubmit={carryOn}>
+          {field(CONTINUE)}
+          <button type="submit" className="hm-cbtn hm-cbtn-primary" disabled={busy}>
+            Continue
+          </button>
         </form>
       );
       break;
@@ -467,7 +510,7 @@ export function CardBody({
                   : api.open()
               }
             >
-              {card.delivery === "result" ? "Open task" : "Review changes"}
+              {card.imagesOnly ? "Open task" : "Review changes"}
             </button>
           )}
         </>
@@ -502,7 +545,14 @@ export function CardBody({
                 >
                   <b>{card.key}</b>
                 </button>{" "}
-                · {name} · <span className="hm-amber">{head}</span>
+                · {name} ·{" "}
+                {card.kind === "result" ? (
+                  <span className="hm-amber hm-card-label" title={card.delivery}>
+                    {head}
+                  </span>
+                ) : (
+                  <span className="hm-amber">{head}</span>
+                )}
                 {api.revised && " · revised"}
                 {step && step.total > 1 && (
                   <>

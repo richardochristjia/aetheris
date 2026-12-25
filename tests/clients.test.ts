@@ -69,7 +69,7 @@ function mockClaude(profile = "/fixture") {
               prompts.push(text);
               if (text === "disconnect") throw new Error("private error");
               if (text === "hold") continue;
-              if (text === "events" || text.startsWith("You are Xenon")) {
+              if (text === "events" || text === "fail" || text.startsWith("You are Xenon")) {
                 for (const frame of frames)
                   yield {
                     session_id,
@@ -873,6 +873,68 @@ test("Xenon reports Claude errors even for success results marked is_error, with
         return true;
       },
     );
+  }
+});
+
+test("Claude workers report the real cause without provider prose", async () => {
+  for (const [error, expected] of [
+    ["rate_limit", /usage limit was reached/],
+    ["overloaded", /temporarily unavailable/],
+    ["invalid_request", /shorter request/],
+    ["max_output_tokens", /narrower request/],
+    ["unknown", /couldn’t finish/],
+  ] as const) {
+    const f = mockClaude();
+    const { manager, spec, events } = await setup(f.adapter);
+    const key = await manager.open(spec);
+    f.frames.push({
+      type: "assistant",
+      error,
+      message: { content: [{ type: "text", text: "private-credential" }] },
+    });
+    await assert.rejects(manager.prompt(key, "fail"), expected);
+    assert.doesNotMatch(JSON.stringify(events), /private-credential/);
+    await manager.close(key);
+  }
+});
+
+test("a Claude worker reads a rejected rate_limit_event as a usage limit", async () => {
+  const f = mockClaude();
+  const { manager, spec } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  f.frames.push({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
+  });
+  await assert.rejects(manager.prompt(key, "fail"), /usage limit was reached/);
+  await manager.close(key);
+});
+
+test("an old Claude error never explains a later failure", async () => {
+  const limited = [
+    {
+      type: "rate_limit_event",
+      rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
+    },
+    { type: "assistant", error: "rate_limit", message: { content: [] } },
+  ];
+  const clean = { type: "assistant", message: { content: [{ type: "text", text: "recovered" }] } };
+  // Within one turn a clean frame clears the cause; across turns the next prompt does.
+  for (const [first, second] of [
+    [undefined, [...limited, clean]],
+    [limited, []],
+  ] as const) {
+    const f = mockClaude();
+    const { manager, spec } = await setup(f.adapter);
+    const key = await manager.open(spec);
+    if (first) {
+      f.frames.push(...first);
+      await manager.prompt(key, "events");
+      f.frames.length = 0;
+    }
+    f.frames.push(...second);
+    await assert.rejects(manager.prompt(key, "fail"), /couldn’t finish/);
+    await manager.close(key);
   }
 });
 

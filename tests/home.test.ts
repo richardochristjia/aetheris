@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { AGENTS } from "../src/renderer/home/Avatar";
+import { CardBody } from "../src/renderer/home/CardBody";
 import { helperTree } from "../src/renderer/task-labels";
 import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
@@ -20,7 +23,7 @@ import {
   crewName,
   crewState,
   DONE_LIMIT,
-  deliveryWords,
+  deliveryLabel,
   departures,
   depth,
   draftedLine,
@@ -73,7 +76,7 @@ import {
   setHidden,
 } from "../src/renderer/home/panels";
 import { planSections } from "../src/renderer/home/plan-tabs";
-import { attention, overlapFiles } from "../src/renderer/task-labels";
+import { attention, overlapFiles, stateWord, waitsOnUser } from "../src/renderer/task-labels";
 import {
   settingKey,
   settingWrite,
@@ -307,6 +310,58 @@ test("accessible names expose the key and crewmate, and the row adds title and s
     offer("q", "question"),
   );
   assert.equal(rowName(asks), "Answer · ALP-4 · Krypton · Waiting on you · Answer question");
+});
+
+test("a running task that waits reads Waiting on you; a working Ship Plan does not", () => {
+  const asking = { ...withOffers(summary(), offer("p", "permission")), state: "active" as const };
+  assert.equal(stateWord(asking), "Waiting on you");
+  assert.match(rowName(asking), /Waiting on you · Review permission$/);
+  const workflow = { issue: "Step unfinished" } as TaskSummary["workflow"];
+  const shipping = summary({ workflow });
+  assert.equal(attention(shipping), "Check session");
+  assert.equal(waitsOnUser(shipping), false);
+  assert.equal(stateWord(shipping), "Active");
+  assert.equal(stateWord(summary({ state: "failed", issue: "Broke" })), "Failed");
+  assert.equal(stateWord(summary({ state: "interrupted" })), "Interrupted");
+});
+
+test("a waiting card shows the last message below the request, and never the request twice", () => {
+  const render = (task: TaskSummary) => {
+    const [card] = cardsFrom([task], [], new Set(), new Map()) as TaskCard[];
+    assert.ok(card);
+    const api = { sent: false, revised: false, thread: [], answered() {}, dismiss() {}, open() {} };
+    return renderToStaticMarkup(
+      createElement(CardBody, {
+        card,
+        api: { ...api, draftFromFindings() {} },
+        chat: false,
+      }),
+    );
+  };
+  const saying = (text: string, kind: "permission" | "question") => {
+    const task = withOffers(summary(), offer("o", kind));
+    assert.ok(task.conversation);
+    return { ...task, conversation: { ...task.conversation, text } };
+  };
+  const permission = render(saying("I looked first.", "permission"));
+  // indexOf is -1 for a missing request, which would pass the order check.
+  assert.match(permission, /npm test/);
+  const asked = saying("I looked first.", "question");
+  assert.ok(asked.conversation);
+  const [question] = asked.conversation.offers;
+  asked.conversation.offers = [
+    { ...question, options: [{ label: "Keep both" }] } as typeof question,
+  ];
+  const choices = render(asked);
+  assert.match(choices, /Keep both/);
+  assert.ok(choices.indexOf("Keep both") < choices.indexOf("Last message"));
+  assert.ok(permission.indexOf("npm test") < permission.indexOf("Why not?"));
+  assert.ok(permission.indexOf("Why not?") < permission.indexOf("Last message"));
+  assert.match(permission, /I looked first\./);
+  assert.match(render(saying("I looked first.", "question")), /Last message/);
+  // A derived question's offer is the message itself, untrimmed on one side.
+  assert.doesNotMatch(render(saying("  secret worker prose\n", "question")), /Last message/);
+  assert.doesNotMatch(render(saying("", "permission")), /Last message/);
 });
 
 test("crew names match the Avatar's agents", () => {
@@ -647,9 +702,88 @@ test("questionLine follows the task with status words and never the answer", () 
     failed: false,
   });
   const failed = questionLine({ ...running, state: "failed", issue: "Sign in again." });
-  assert.deepEqual([failed.text, failed.failed], ["Sign in again.", true]);
+  assert.deepEqual([failed.text, failed.failed, failed.showCard], ["Sign in again.", true, true]);
   for (const task of [running, answered, saved])
     assert.doesNotMatch(questionLine(task).text, /secret/);
+});
+
+test("a failure with a known cause waits on the user with a card", () => {
+  const known = summary({ state: "failed", issue: "The usage limit was reached." });
+  const old = summary({ state: "failed" });
+  assert.deepEqual(
+    groupTasks([known, old]).map((g) => [g.id, g.tasks.map((t) => t.id)]),
+    [
+      ["waiting", [known.id]],
+      ["done", [old.id]],
+    ],
+  );
+  const cards = cardsFrom([known, old], [], new Set(), new Map());
+  assert.deepEqual(
+    cards.map((c) => [c.kind, c.word, c.kind === "failure" && c.cause]),
+    [["failure", "failed", "The usage limit was reached."]],
+  );
+  assert.equal(snapshotText(cards[0] as TaskCard), "The usage limit was reached.");
+  // A refused resume has a cause too, and a failed reader keeps its saved answer.
+  const refused = summary({ state: "interrupted", issue: "Original worktree unavailable." });
+  const reader = summary({ readOnly: true, state: "failed", issue: "x", answer: "Kept" });
+  assert.deepEqual(
+    cardsFrom([refused, reader], [], new Set(), new Map()).map((c) => c.kind),
+    ["check-in"],
+  );
+});
+
+test("a failure card offers Continue only when a session was saved", () => {
+  const api = {
+    sent: false,
+    revised: false,
+    thread: [],
+    answered() {},
+    dismiss() {},
+    open() {},
+    draftFromFindings() {},
+  };
+  for (const recovery of ["try-resume", "missing-reference"] as const) {
+    const task = summary({ state: "failed", issue: "The usage limit was reached.", recovery });
+    const card = cardsFrom([task], [], new Set(), new Map())[0] as TaskCard;
+    const html = renderToStaticMarkup(createElement(CardBody, { card, api, chat: false }));
+    const saved = recovery === "try-resume";
+    assert.equal(/>Continue<\/button>/.test(html), saved);
+    assert.equal(html.includes("this task cannot continue"), !saved);
+    assert.match(html, />Drop task<\/button>/);
+    // Drop only: a failed task is not offered Close.
+    assert.doesNotMatch(html, />Close as done<\/button>/);
+  }
+});
+
+test("activity announces a result once and marks a failure as waiting", () => {
+  const running = summary({ crew: "ne" });
+  const diff = (added: number) => ({
+    files: [{ path: "a", added, removed: 0 }],
+    more: 0,
+    added,
+    removed: 0,
+    git: { ahead: false, dirty: true, pushed: false },
+  });
+  const turn = (id: string) => ({
+    ...running,
+    conversation: { ...withOffers(running).conversation, offers: [], reply: { id, revision: 1 } },
+  });
+  const said = (before: TaskSummary, after: TaskSummary) =>
+    activityFrom([before], [after], 1).filter((l) => l.text === "Neon has work ready" && l.waiting)
+      .length;
+  const early = turn("r1") as TaskSummary;
+  const ready = { ...early, diff: diff(1) };
+  assert.equal(said(running, early), 0);
+  assert.equal(said(early, ready), 1);
+  assert.equal(said(ready, { ...ready, diff: diff(2) }), 0);
+  assert.equal(said(ready, { ...turn("r2"), diff: diff(2) } as TaskSummary), 1);
+  // Closing the task turns the stamp to "end": the same result.
+  assert.equal(said(ready, { ...running, state: "completed", diff: diff(1) }), 0);
+  const failed = activityFrom([running], [{ ...running, state: "failed" }], 1);
+  assert.deepEqual(
+    failed.map((l) => [l.text, l.waiting]),
+    [["Neon failed", true]],
+  );
 });
 
 test("activityFrom adds one answered line per reply", () => {
@@ -841,7 +975,13 @@ const withReply = (task: TaskSummary, patch: Partial<TaskSummary> = {}): TaskSum
     checkSession: false,
   },
 });
-const diff = { files: [{ path: "a.ts", added: 2, removed: 1 }], more: 0 };
+const diff = {
+  files: [{ path: "a.ts", added: 2, removed: 1 }],
+  more: 0,
+  added: 2,
+  removed: 1,
+  git: { ahead: false, dirty: true, pushed: false },
+};
 const none = new Set<string>();
 function must<T>(value: T | undefined): T {
   assert.ok(value !== undefined);
@@ -916,7 +1056,7 @@ test("a finished task needs a diff for a result, and then has no reply field", (
   const [card] = cardsFrom([summary({ state: "completed", diff })], [], none, new Map());
   assert.equal(card?.kind, "result");
   assert.equal(card?.kind === "result" && card.reply, undefined);
-  assert.equal(card?.kind === "result" && card.delivery, "local branch");
+  assert.equal(card?.kind === "result" && card.delivery, "uncommitted");
 });
 
 test("offers beat replies, and a plain running task has no card", () => {
@@ -1001,25 +1141,88 @@ test("a result for a new turn is a new card", () => {
   assert.notEqual(one?.id, two?.id);
 });
 
-test("delivery words claim delivery only for reported or verified evidence", () => {
-  const flow = (
-    mode: "local" | "push" | "pr" | "draft-pr",
-    status: "planned" | "reported" | "verified",
-  ) =>
-    summary({
-      workflow: { phase: "ship-plan", helpers: [], steps: [], delivery: { mode, status } },
-    });
-  assert.equal(deliveryWords(summary()), "local branch");
-  assert.equal(deliveryWords(flow("local", "verified")), "local branch");
-  assert.equal(deliveryWords(flow("pr", "planned")), "pull request planned");
-  assert.equal(deliveryWords(flow("pr", "reported")), "delivered · pull request");
-  assert.equal(deliveryWords(flow("draft-pr", "verified")), "delivered · draft PR");
-  assert.equal(deliveryWords(flow("push", "reported")), "delivered · pushed branch");
-  for (const mode of ["local", "push", "pr", "draft-pr"] as const) {
-    for (const status of ["planned", "reported", "verified"] as const) {
-      assert.doesNotMatch(deliveryWords(flow(mode, status)), /verified|skipped/);
-    }
-  }
+test("the delivery label says what Git holds", () => {
+  const label = (git: (typeof diff)["git"] & { branch?: string }) =>
+    deliveryLabel({ ...diff, git });
+  const at = { ahead: false, dirty: false, pushed: false };
+  assert.equal(deliveryLabel(undefined), "result");
+  assert.equal(label(at), "result");
+  assert.equal(label({ ...at, branch: "notes" }), "result");
+  assert.equal(label({ ...at, dirty: true }), "uncommitted");
+  assert.equal(label({ ...at, ahead: true }), "commits on no branch");
+  assert.equal(label({ ...at, ahead: true, branch: "notes" }), "branch notes");
+  assert.equal(label({ ...at, ahead: true, branch: "notes", pushed: true }), "pushed · notes");
+  assert.equal(
+    label({ ahead: true, dirty: true, branch: "notes", pushed: true }),
+    "pushed · notes · uncommitted changes",
+  );
+  assert.equal(
+    label({ ...at, ahead: true, dirty: true, branch: "notes" }),
+    "branch notes · uncommitted changes",
+  );
+  assert.equal(
+    label({ ...at, ahead: true, dirty: true }),
+    "commits on no branch · uncommitted changes",
+  );
+});
+
+test("a result card totals every file and marks only images-only results", () => {
+  const card = (patch: Partial<TaskSummary>) => {
+    const [first] = cardsFrom([withReply(summary(patch))], [], none, new Map());
+    assert.ok(first?.kind === "result");
+    return first;
+  };
+  // Delivered, with no diff yet: Git has not said anything.
+  const early = card({
+    workflow: {
+      phase: "ship-plan",
+      helpers: [],
+      steps: [],
+      delivery: { mode: "local", status: "verified" },
+    },
+  });
+  assert.equal(early.imagesOnly, false);
+  assert.equal(early.delivery, "result");
+  const api = { sent: false, revised: false, thread: [], answered() {}, dismiss() {}, open() {} };
+  assert.match(
+    renderToStaticMarkup(
+      createElement(CardBody, {
+        card: early,
+        api: { ...api, draftFromFindings() {} },
+        chat: false,
+      }),
+    ),
+    />Review changes</,
+  );
+  const many = card({ diff: { ...diff, more: 6, added: 153, removed: 4 } });
+  assert.deepEqual([many.diff?.added, many.diff?.removed, many.imagesOnly], [153, 4, false]);
+  const replied = withReply(summary());
+  const [images] = cardsFrom(
+    [
+      {
+        ...replied,
+        conversation: {
+          ...must(replied.conversation),
+          attachments: [
+            {
+              kind: "image",
+              id: "a".repeat(64),
+              format: "png",
+              name: "o.png",
+              width: 1,
+              height: 1,
+            },
+          ],
+        },
+      },
+    ],
+    [],
+    none,
+    new Map(),
+  );
+  assert.ok(images?.kind === "result");
+  assert.equal(images.imagesOnly, true);
+  assert.equal(images.delivery, "result");
 });
 
 test("result cards list finished steps and snapshots never include a brief", () => {

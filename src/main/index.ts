@@ -26,9 +26,10 @@ function openWindow() {
   const window = new BrowserWindow({
     width: 1100,
     height: 760,
-    // Narrower windows would have to hide the Tasks rail, the only way back to finished tasks.
-    minWidth: 900,
-    minHeight: 450,
+    // Narrower windows would have to hide the Tasks rail, the only way back to finished tasks,
+    // and shorter ones hide a card's result.
+    minWidth: 960,
+    minHeight: 640,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
