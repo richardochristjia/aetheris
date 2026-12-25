@@ -179,6 +179,10 @@ export interface Repository {
 export interface TaskDiff {
   files: { path: string; added: number; removed: number }[];
   more: number;
+  /** Totals over every changed file, not only the listed ones. */
+  added: number;
+  removed: number;
+  git: { branch?: string; ahead: boolean; dirty: boolean; pushed: boolean };
 }
 
 export interface TaskOverlap {

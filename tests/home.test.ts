@@ -20,7 +20,7 @@ import {
   crewName,
   crewState,
   DONE_LIMIT,
-  deliveryWords,
+  deliveryLabel,
   departures,
   depth,
   draftedLine,
@@ -841,7 +841,13 @@ const withReply = (task: TaskSummary, patch: Partial<TaskSummary> = {}): TaskSum
     checkSession: false,
   },
 });
-const diff = { files: [{ path: "a.ts", added: 2, removed: 1 }], more: 0 };
+const diff = {
+  files: [{ path: "a.ts", added: 2, removed: 1 }],
+  more: 0,
+  added: 2,
+  removed: 1,
+  git: { ahead: false, dirty: true, pushed: false },
+};
 const none = new Set<string>();
 function must<T>(value: T | undefined): T {
   assert.ok(value !== undefined);
@@ -916,7 +922,7 @@ test("a finished task needs a diff for a result, and then has no reply field", (
   const [card] = cardsFrom([summary({ state: "completed", diff })], [], none, new Map());
   assert.equal(card?.kind, "result");
   assert.equal(card?.kind === "result" && card.reply, undefined);
-  assert.equal(card?.kind === "result" && card.delivery, "local branch");
+  assert.equal(card?.kind === "result" && card.delivery, "uncommitted");
 });
 
 test("offers beat replies, and a plain running task has no card", () => {
@@ -1001,25 +1007,77 @@ test("a result for a new turn is a new card", () => {
   assert.notEqual(one?.id, two?.id);
 });
 
-test("delivery words claim delivery only for reported or verified evidence", () => {
-  const flow = (
-    mode: "local" | "push" | "pr" | "draft-pr",
-    status: "planned" | "reported" | "verified",
-  ) =>
-    summary({
-      workflow: { phase: "ship-plan", helpers: [], steps: [], delivery: { mode, status } },
-    });
-  assert.equal(deliveryWords(summary()), "local branch");
-  assert.equal(deliveryWords(flow("local", "verified")), "local branch");
-  assert.equal(deliveryWords(flow("pr", "planned")), "pull request planned");
-  assert.equal(deliveryWords(flow("pr", "reported")), "delivered · pull request");
-  assert.equal(deliveryWords(flow("draft-pr", "verified")), "delivered · draft PR");
-  assert.equal(deliveryWords(flow("push", "reported")), "delivered · pushed branch");
-  for (const mode of ["local", "push", "pr", "draft-pr"] as const) {
-    for (const status of ["planned", "reported", "verified"] as const) {
-      assert.doesNotMatch(deliveryWords(flow(mode, status)), /verified|skipped/);
-    }
-  }
+test("the delivery label says what Git holds", () => {
+  const label = (git: (typeof diff)["git"] & { branch?: string }) =>
+    deliveryLabel({ ...diff, git });
+  const at = { ahead: false, dirty: false, pushed: false };
+  assert.equal(deliveryLabel(undefined), "result");
+  assert.equal(label(at), "result");
+  assert.equal(label({ ...at, branch: "notes" }), "result");
+  assert.equal(label({ ...at, dirty: true }), "uncommitted");
+  assert.equal(label({ ...at, ahead: true }), "commits on no branch");
+  assert.equal(label({ ...at, ahead: true, branch: "notes" }), "branch notes");
+  assert.equal(label({ ...at, ahead: true, branch: "notes", pushed: true }), "pushed · notes");
+  assert.equal(
+    label({ ahead: true, dirty: true, branch: "notes", pushed: true }),
+    "pushed · notes · uncommitted changes",
+  );
+  assert.equal(
+    label({ ...at, ahead: true, dirty: true, branch: "notes" }),
+    "branch notes · uncommitted changes",
+  );
+  assert.equal(
+    label({ ...at, ahead: true, dirty: true }),
+    "commits on no branch · uncommitted changes",
+  );
+});
+
+test("a result card totals every file and marks only images-only results", () => {
+  const card = (patch: Partial<TaskSummary>) => {
+    const [first] = cardsFrom([withReply(summary(patch))], [], none, new Map());
+    assert.ok(first?.kind === "result");
+    return first;
+  };
+  // Delivered, with no diff yet: Git has not said anything.
+  const early = card({
+    workflow: {
+      phase: "ship-plan",
+      helpers: [],
+      steps: [],
+      delivery: { mode: "local", status: "verified" },
+    },
+  });
+  assert.equal(early.imagesOnly, false);
+  assert.equal(early.delivery, "result");
+  const many = card({ diff: { ...diff, more: 6, added: 153, removed: 4 } });
+  assert.deepEqual([many.diff?.added, many.diff?.removed, many.imagesOnly], [153, 4, false]);
+  const replied = withReply(summary());
+  const [images] = cardsFrom(
+    [
+      {
+        ...replied,
+        conversation: {
+          ...must(replied.conversation),
+          attachments: [
+            {
+              kind: "image",
+              id: "a".repeat(64),
+              format: "png",
+              name: "o.png",
+              width: 1,
+              height: 1,
+            },
+          ],
+        },
+      },
+    ],
+    [],
+    none,
+    new Map(),
+  );
+  assert.ok(images?.kind === "result");
+  assert.equal(images.imagesOnly, true);
+  assert.equal(images.delivery, "result");
 });
 
 test("result cards list finished steps and snapshots never include a brief", () => {

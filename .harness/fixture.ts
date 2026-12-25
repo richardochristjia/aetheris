@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -27,6 +27,9 @@ export function gitFixture(t: TestContext) {
   git(project, "init", "-q", "-b", "main");
   git(project, "config", "user.name", "Fixture");
   git(project, "config", "user.email", "fixture@example.invalid");
+  // Real repositories ignore .plans/, so plan files never read as uncommitted work.
+  mkdirSync(join(project, ".git/info"), { recursive: true });
+  appendFileSync(join(project, ".git/info/exclude"), ".plans/\n");
   const file = join(project, "notes.txt");
   writeFileSync(file, "initial");
   git(project, "add", "notes.txt");

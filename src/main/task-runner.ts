@@ -100,6 +100,7 @@ export class TaskRunner {
   private readonly diffs = new Map<string, TaskDiff>();
   private readonly paths = new Map<string, readonly string[]>();
   private readonly refreshing = new Set<string>();
+  private readonly reads = new Set<Promise<unknown>>();
   // A refresh asked for mid-flight may miss the latest edits, so it reruns once after.
   private readonly dirty = new Set<string>();
   private tick: NodeJS.Timeout | undefined;
@@ -202,13 +203,16 @@ export class TaskRunner {
       return;
     }
     this.refreshing.add(taskId);
+    const read = diffSummary(task.worktree, task.base);
+    this.reads.add(read);
     try {
-      const { paths, ...diff } = await diffSummary(task.worktree, task.base);
+      const { paths, ...diff } = await read;
       this.diffs.set(taskId, diff);
       this.paths.set(taskId, paths);
     } catch {
       return;
     } finally {
+      this.reads.delete(read);
       this.refreshing.delete(taskId);
       // Shutdown closes the store, so a rerun then would throw.
       if (this.dirty.delete(taskId) && !this.closing) void this.refreshDiff(taskId);
@@ -671,6 +675,8 @@ export class TaskRunner {
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
     await Promise.allSettled(this.retiring.values());
+    // A diff read writes into the repository: don't leave one running behind the app.
+    await Promise.allSettled(this.reads);
     this.store.interruptRunning();
     this.store.close();
   }

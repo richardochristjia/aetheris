@@ -467,7 +467,7 @@ export function CardBody({
                   : api.open()
               }
             >
-              {card.delivery === "result" ? "Open task" : "Review changes"}
+              {card.imagesOnly ? "Open task" : "Review changes"}
             </button>
           )}
         </>
@@ -502,7 +502,14 @@ export function CardBody({
                 >
                   <b>{card.key}</b>
                 </button>{" "}
-                · {name} · <span className="hm-amber">{head}</span>
+                · {name} ·{" "}
+                {card.kind === "result" ? (
+                  <span className="hm-amber hm-card-label" title={card.delivery}>
+                    {head}
+                  </span>
+                ) : (
+                  <span className="hm-amber">{head}</span>
+                )}
                 {api.revised && " · revised"}
                 {step && step.total > 1 && (
                   <>
