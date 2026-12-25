@@ -324,9 +324,9 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Invalid session control/,
   );
-  // The worker field stays in the body. Task endings and confirmation share the leading footer group.
+  // The worker field is in the footer. Task endings and confirmation share the leading footer group.
   assert.equal(
-    await recordOf(page).locator(".hm-frame-body").getByLabel("Message the worker").count(),
+    await recordOf(page).locator(".hm-frame-foot").getByLabel("Message the worker").count(),
     1,
   );
   const ending = recordOf(page)
