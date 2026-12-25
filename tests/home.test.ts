@@ -1170,6 +1170,17 @@ test("a result card totals every file and marks only images-only results", () =>
   });
   assert.equal(early.imagesOnly, false);
   assert.equal(early.delivery, "result");
+  const api = { sent: false, revised: false, thread: [], answered() {}, dismiss() {}, open() {} };
+  assert.match(
+    renderToStaticMarkup(
+      createElement(CardBody, {
+        card: early,
+        api: { ...api, draftFromFindings() {} },
+        chat: false,
+      }),
+    ),
+    />Review changes</,
+  );
   const many = card({ diff: { ...diff, more: 6, added: 153, removed: 4 } });
   assert.deepEqual([many.diff?.added, many.diff?.removed, many.imagesOnly], [153, 4, false]);
   const replied = withReply(summary());
