@@ -191,7 +191,11 @@ export class TaskRunner {
       if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
-    if (data.type === "turn-end" || (data.type === "state" && !isRunning(data.state)))
+    // Closing sessions at shutdown ends tasks, and those reads would only delay the quit.
+    if (
+      !this.closing &&
+      (data.type === "turn-end" || (data.type === "state" && !isRunning(data.state)))
+    )
       void this.refreshDiff(taskId);
   }
 

@@ -1187,3 +1187,23 @@ test("a permission asked after an attached image keeps the last message", async 
   assert.equal(view()?.text, "See the screenshot.");
   await runner.shutdown();
 });
+
+test("shutdown starts no diff read for the sessions it closes", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const log = join(profile, "filtered");
+  let worktree: string | undefined;
+  const adapter = offlineAdapter("pi", async (spec, context) => {
+    worktree = spec.worktree;
+    await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve()));
+  });
+  const runner = new TaskRunner(profile, [adapter]);
+  await runner.discover();
+  await runner.start({ ...selection, project, base: "main", brief: "Edit" });
+  // A clean filter runs when a diff read looks at the edited file, so its log records a read.
+  git(project, "config", "filter.seen.clean", `echo x >> "${log}"; cat`);
+  writeFileSync(join(project, ".git/info/attributes"), "notes.txt filter=seen\n");
+  assert.ok(worktree);
+  writeFileSync(join(worktree, "notes.txt"), "edited");
+  await runner.shutdown();
+  assert.equal(existsSync(log), false);
+});
