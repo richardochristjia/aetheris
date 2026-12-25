@@ -1158,3 +1158,32 @@ test("openLink returns only an https link found in the task's reply or saved ans
   assert.equal(restarted.openLink({ taskId: question.id, url: link }), link);
   await restarted.shutdown();
 });
+
+test("a permission asked after an attached image keeps the last message", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const image = await sharp({ create: { width: 10, height: 10, channels: 3, background: "blue" } })
+    .png()
+    .toBuffer();
+  writeFileSync(join(project, "preview.png"), image);
+  git(project, "add", "preview.png");
+  git(project, "commit", "-qm", "Add fixture image", "--", "preview.png");
+  let context: SessionContext | undefined;
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("pi", async (_spec, ctx) => {
+      context = ctx;
+      assert.ok((await ctx.attachImage?.({ path: "preview.png" }))?.ok);
+      ctx.emit({ type: "text", text: "See the screenshot." });
+    }),
+  ]);
+  await runner.discover();
+  await runner.start({ ...selection, project, base: "main", brief: "Show it" });
+  const view = () => runner.list()[0].conversation;
+  for (let i = 0; i < 200 && !view()?.reply; i++) await sleep(10);
+  assert.ok(view()?.attachments);
+  // A background helper asks after the turn has ended.
+  void context?.request({ kind: "permission", id: "p", revision: 1, tool: "Edit", detail: "a" });
+  await nextTurn();
+  assert.equal(view()?.offers[0]?.kind, "permission");
+  assert.equal(view()?.text, "See the screenshot.");
+  await runner.shutdown();
+});

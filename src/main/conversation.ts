@@ -163,7 +163,8 @@ export class Conversation {
     return {
       session: this.session,
       offers,
-      text: this.attachments ? this.answer() : text,
+      // A pending request shows the worker's last words; the final answer is empty after an offer.
+      text: this.attachments && !this.native.size ? this.answer() : text,
       ...(this.attachments && { attachments: this.attachments }),
       review: this.review?.ref,
       reply: chat?.kind === "session" ? { id: chat.id, revision: chat.revision } : undefined,
