@@ -880,6 +880,8 @@ test("Claude workers report the real cause without provider prose", async () => 
   for (const [error, expected] of [
     ["rate_limit", /usage limit was reached/],
     ["overloaded", /temporarily unavailable/],
+    ["invalid_request", /shorter request/],
+    ["max_output_tokens", /narrower request/],
     ["unknown", /couldn’t finish/],
   ] as const) {
     const f = mockClaude();

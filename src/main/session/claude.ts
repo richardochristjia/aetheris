@@ -369,9 +369,9 @@ function claudeFailure(
     case "model_not_found":
       return "This Claude model is unavailable. Refresh connections and choose another model.";
     case "invalid_request":
-      return "Claude rejected the request. Try a shorter question or another model.";
+      return "Claude rejected the request. Try a shorter request or another model.";
     case "max_output_tokens":
-      return "Claude’s reply was cut short. Try a narrower question.";
+      return "Claude’s reply was cut short. Try a narrower request.";
     default:
       return limit
         ? limitMessage(limit, "")
