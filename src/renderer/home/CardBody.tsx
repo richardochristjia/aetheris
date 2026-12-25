@@ -93,11 +93,9 @@ export function CardBody({
     setError(undefined);
     try {
       await request();
-      if (notify) {
-        // A revised plan keeps this card mounted: old words must not travel with its Approve.
-        setText("");
-        api.answered(sentText);
-      }
+      // A revised plan keeps this card mounted: sent words must not travel with its Approve.
+      if (sentText) setText("");
+      if (notify) api.answered(sentText);
     } catch (reason) {
       setError(errorText(reason, "Check the task and try again."));
     } finally {
