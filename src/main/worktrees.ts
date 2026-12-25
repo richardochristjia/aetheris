@@ -58,7 +58,7 @@ async function numstat(worktree: string, base: string) {
     const run = (...args: string[]) =>
       gitWith({ GIT_INDEX_FILE: copy }, worktree, "-c", "core.bigFileThreshold=50m", ...args);
     // Exit 1: a nested repository without a commit was skipped, everything else was added.
-    await run("add", "-A", "-N", "--ignore-errors", "--", ".").catch(allowExit1);
+    await run("add", "-A", "-N", "--sparse", "--ignore-errors", "--", ".").catch(allowExit1);
     return await run("diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--");
   } finally {
     await rm(folder, { recursive: true, force: true });

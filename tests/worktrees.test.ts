@@ -370,6 +370,23 @@ test("a new file Git can't read keeps the summary", async (t) => {
   assert.deepEqual([summary.added, summary.removed], [2, 1]);
 });
 
+test("the diff summary counts a new file outside a sparse checkout", async (t) => {
+  const { worktree } = await editingTask(t);
+  const old = join(worktree, "out", "old");
+  mkdirSync(join(worktree, "out"));
+  writeFileSync(old, "a\n");
+  git(worktree, "add", "out");
+  git(worktree, "commit", "-qm", "Add");
+  const base = git(worktree, "rev-parse", "HEAD");
+  git(worktree, "sparse-checkout", "set", "in");
+  assert.equal(existsSync(old), false);
+  mkdirSync(join(worktree, "out"), { recursive: true });
+  writeFileSync(join(worktree, "out", "new"), "1\n2\n");
+  assert.deepEqual((await diffSummary(worktree, base)).files, [
+    { path: "out/new", added: 2, removed: 0 },
+  ]);
+});
+
 test("the diff summary reads uncommitted, branch and pushed state from Git", async (t) => {
   const { worktree, base, project, profile } = await editingTask(t);
   const state = async () => (await diffSummary(worktree, base)).git;
