@@ -728,7 +728,7 @@ export type Card =
       kind: "result";
       /** Absent when the task has no open conversation: no reply field. */
       reply?: OfferKey;
-      /** "local branch", "pull request planned" or "delivered · pull request". */
+      /** deliveryLabel() text, or "result" for images only. Display only. */
       delivery: string;
       imagesOnly: boolean;
       diff?: TaskDiff;
