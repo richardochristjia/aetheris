@@ -4389,14 +4389,14 @@ h3.rec-k {
   display: inline-flex;
   flex: none;
   padding: 2px;
-  border-radius: 13px;
+  border-radius: 15px;
   background: rgba(255, 255, 255, 0.06);
 }
 .record.fx .rec-switch button {
-  height: 22px;
+  height: 26px;
   padding: 0 9px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 13px;
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
