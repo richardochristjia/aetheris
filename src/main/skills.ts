@@ -28,23 +28,24 @@ export const workflowResources = {
 } as const;
 
 export async function resolveSkillRoots(directory: string) {
-  return Promise.all(
-    Object.entries(workflowResources).map(async ([name, files]) => {
-      const root = join(directory, name);
-      for (const resource of ["SKILL.md", ...files]) {
-        let path = root;
-        for (const segment of resource.split("/")) {
-          if (!(await lstat(path).catch(() => undefined))?.isDirectory())
-            throw new SessionError(`Check the ${name} skill directory and refresh connections.`);
-          path = join(path, segment);
-        }
-        const file = await lstat(path).catch(() => undefined);
-        if (!file?.isFile() || !file.size)
-          throw new SessionError(`Restore ${name}/${resource} and refresh connections.`);
+  const roots: string[] = [];
+  // One at a time, so the error always names the first broken skill in this order.
+  for (const [name, files] of Object.entries(workflowResources)) {
+    const root = join(directory, name);
+    for (const resource of ["SKILL.md", ...files]) {
+      let path = root;
+      for (const segment of resource.split("/")) {
+        if (!(await lstat(path).catch(() => undefined))?.isDirectory())
+          throw new SessionError(`Check the ${name} skill directory and refresh connections.`);
+        path = join(path, segment);
       }
-      return root;
-    }),
-  );
+      const file = await lstat(path).catch(() => undefined);
+      if (!file?.isFile() || !file.size)
+        throw new SessionError(`Restore ${name}/${resource} and refresh connections.`);
+    }
+    roots.push(root);
+  }
+  return roots;
 }
 
 export function resolveCommands(names: readonly string[]) {
