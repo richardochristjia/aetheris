@@ -43,6 +43,7 @@ export function ResultView({
   });
   const task = card.task;
   const files = card.diff?.files ?? [];
+  const fileCount = files.length + (card.diff?.more ?? 0);
   const steps = task.workflow?.steps ?? [];
   const tiles = [
     ...report.tests,
@@ -58,16 +59,15 @@ export function ResultView({
       ? [{ id: "checks" as const, label: "Checks", count: steps.length || undefined }]
       : []),
     ...(files.length || task.overlaps
-      ? [{ id: "changes" as const, label: "Changes", count: files.length || undefined }]
+      ? [{ id: "changes" as const, label: "Changes", count: fileCount || undefined }]
       : []),
   ];
   const want = picked.stamp === card.stamp ? picked.id : "summary";
   const tab = tabs.some((t) => t.id === want) ? want : "summary";
   const choose = (next: TabId) => setPicked({ stamp: card.stamp, id: next });
 
-  const added = files.reduce((n, f) => n + f.added, 0);
-  const removed = files.reduce((n, f) => n + f.removed, 0);
-  const fileCount = files.length + (card.diff?.more ?? 0);
+  const added = card.diff?.added ?? 0;
+  const removed = card.diff?.removed ?? 0;
   const chips = report.pr ? (
     <span className="hm-pill-ok">
       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">

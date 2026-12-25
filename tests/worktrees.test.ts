@@ -6,13 +6,14 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { git, gitFixture } from "../.harness/fixture";
 import {
   diffSummary,
@@ -177,7 +178,15 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
     backend: "pi",
     brief: "Diff",
   });
-  assert.deepEqual(await diffSummary(worktree, base), { files: [], more: 0, paths: [] });
+  const clean = { ahead: false, dirty: false, pushed: false };
+  assert.deepEqual(await diffSummary(worktree, base), {
+    files: [],
+    more: 0,
+    added: 0,
+    removed: 0,
+    git: clean,
+    paths: [],
+  });
   writeFileSync(join(worktree, "committed.txt"), "a\nb\n");
   git(worktree, "add", "committed.txt");
   git(worktree, "commit", "-qm", "Add");
@@ -191,6 +200,9 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
       { path: "notes.txt", added: 3, removed: 1 },
     ],
     more: 0,
+    added: 5,
+    removed: 1,
+    git: { ahead: true, dirty: true, pushed: false },
     paths: ["committed.txt", "image.bin", "notes.txt"],
   });
   writeFileSync(join(worktree, "fresh.txt"), "x\ny\n");
@@ -198,12 +210,13 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
   const summary = await diffSummary(worktree, base);
   assert.equal(summary.files.length, 3);
   assert.equal(summary.more, 2);
+  assert.deepEqual([summary.added, summary.removed], [8, 1]);
   assert.deepEqual(summary.paths, [
     "committed.txt",
-    "image.bin",
-    "notes.txt",
     "fresh.txt",
     "fresh2.txt",
+    "image.bin",
+    "notes.txt",
   ]);
   const other = await prepareTask(profile, {
     ...model,
@@ -216,11 +229,14 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
   assert.deepEqual(await diffSummary(other.worktree, other.base), {
     files: [{ path: "fresh.txt", added: 2, removed: 0 }],
     more: 0,
+    added: 2,
+    removed: 0,
+    git: { ahead: false, dirty: true, pushed: false },
     paths: ["fresh.txt"],
   });
 });
 
-test("the diff summary never follows untracked symlinks or reads special and oversized files", async (t) => {
+test("the diff summary never follows untracked symlinks", async (t) => {
   const { project, profile } = gitFixture(t);
   const { worktree, base } = await prepareTask(profile, {
     ...model,
@@ -241,10 +257,13 @@ test("the diff summary never follows untracked symlinks or reads special and ove
     ]);
     assert.deepEqual(summary, {
       files: [
-        { path: "large.txt", added: 0, removed: 0 },
-        { path: "pipe", added: 0, removed: 0 },
+        { path: "large.txt", added: 300_000, removed: 0 },
+        { path: "pipe", added: 1, removed: 0 },
       ],
       more: 0,
+      added: 300_001,
+      removed: 0,
+      git: { ahead: false, dirty: true, pushed: false },
       paths: ["large.txt", "pipe"],
     });
   } finally {
@@ -272,4 +291,116 @@ test("the diff summary ignores a core.fsmonitor hook from the repository config"
   writeFileSync(join(worktree, "notes.txt"), "changed");
   await diffSummary(worktree, base);
   assert.equal(existsSync(marker), false);
+});
+
+async function editingTask(t: TestContext) {
+  const { project, profile } = gitFixture(t);
+  const task = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi",
+    brief: "Diff",
+  });
+  return { ...task, profile };
+}
+
+const lines = (count: number) => "line\n".repeat(count);
+
+test("the diff summary totals every committed, staged, unstaged and new file and changes nothing", async (t) => {
+  const { worktree, base, profile } = await editingTask(t);
+  for (const n of [1, 2, 3]) writeFileSync(join(worktree, `committed${n}.txt`), lines(17));
+  git(worktree, "add", ".");
+  git(worktree, "commit", "-qm", "Add");
+  for (const n of [1, 2]) writeFileSync(join(worktree, `staged${n}.txt`), lines(17));
+  git(worktree, "add", ".");
+  writeFileSync(join(worktree, "notes.txt"), lines(17));
+  for (const n of [1, 2, 3]) writeFileSync(join(worktree, `new${n}.txt`), lines(17));
+
+  const scratch = join(profile, "tmp");
+  mkdirSync(scratch);
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = scratch;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  });
+  const index = join(git(worktree, "rev-parse", "--absolute-git-dir"), "index");
+  const status = git(worktree, "status", "--porcelain");
+  const bytes = readFileSync(index);
+  const summary = await diffSummary(worktree, base);
+  assert.deepEqual(readFileSync(index), bytes);
+  assert.equal(git(worktree, "status", "--porcelain"), status);
+  assert.deepEqual(readdirSync(scratch), []);
+  assert.equal(summary.files.length, 3);
+  assert.equal(summary.more, 6);
+  assert.equal(summary.paths.length, 9);
+  assert.deepEqual([summary.added, summary.removed], [153, 1]);
+});
+
+test("the diff summary counts a same-size rewrite made right after a commit", async (t) => {
+  const { worktree } = await editingTask(t);
+  const file = join(worktree, "notes.txt");
+  // Git can only miss the rewrite when it shares a second with the commit and the call comes later.
+  const nextSecond = () => new Promise((done) => setTimeout(done, 1000 - (Date.now() % 1000) + 20));
+  await nextSecond();
+  writeFileSync(file, "first");
+  git(worktree, "commit", "-qam", "Round");
+  writeFileSync(file, "other");
+  await nextSecond();
+  const { paths } = await diffSummary(worktree, git(worktree, "rev-parse", "HEAD"));
+  assert.deepEqual(paths, ["notes.txt"]);
+});
+
+test("the diff summary skips a nested repository without a commit and counts the rest", async (t) => {
+  const { worktree, base } = await editingTask(t);
+  mkdirSync(join(worktree, "nested"));
+  git(join(worktree, "nested"), "init", "-q");
+  writeFileSync(join(worktree, "nested", "inner.txt"), "inner\n");
+  writeFileSync(join(worktree, "new.txt"), "new\n");
+  assert.deepEqual((await diffSummary(worktree, base)).paths, ["new.txt"]);
+});
+
+test("the diff summary reads uncommitted, branch and pushed state from Git", async (t) => {
+  const { worktree, base, project, profile } = await editingTask(t);
+  const state = async () => (await diffSummary(worktree, base)).git;
+  const file = join(worktree, "notes.txt");
+  writeFileSync(file, "edited");
+  assert.deepEqual(await state(), { ahead: false, dirty: true, pushed: false });
+  // A user's own setting must not hide new files.
+  git(worktree, "checkout", "-q", "--", "notes.txt");
+  git(project, "config", "status.showUntrackedFiles", "no");
+  writeFileSync(join(worktree, "new.txt"), "new");
+  assert.equal((await state()).dirty, true);
+  git(worktree, "add", "new.txt");
+  git(worktree, "commit", "-qm", "Detached");
+  assert.deepEqual(await state(), { ahead: true, dirty: false, pushed: false });
+  // A tag with the branch's name must not change the name.
+  git(worktree, "switch", "-qc", "notes");
+  git(worktree, "tag", "notes");
+  assert.deepEqual(await state(), { branch: "notes", ahead: true, dirty: false, pushed: false });
+  const remote = join(profile, "remote.git");
+  git(profile, "init", "-q", "--bare", remote);
+  git(worktree, "remote", "add", "origin", remote);
+  git(worktree, "push", "-q", "origin", "refs/heads/notes");
+  assert.deepEqual(await state(), { branch: "notes", ahead: true, dirty: false, pushed: true });
+  writeFileSync(file, "edited");
+  assert.deepEqual(await state(), { branch: "notes", ahead: true, dirty: true, pushed: true });
+});
+
+test("a branch from a newer remote main with only edits does not read as pushed", async (t) => {
+  const { worktree, base, profile } = await editingTask(t);
+  const remote = join(profile, "remote.git");
+  git(profile, "init", "-q", "--bare", remote);
+  git(worktree, "remote", "add", "origin", remote);
+  git(worktree, "commit", "-qm", "Someone else's", "--allow-empty");
+  git(worktree, "push", "-q", "origin", "HEAD:refs/heads/main");
+  git(worktree, "switch", "-qc", "mine", "origin/main");
+  writeFileSync(join(worktree, "notes.txt"), "edited");
+  assert.deepEqual((await diffSummary(worktree, base)).git, {
+    branch: "mine",
+    ahead: true,
+    dirty: true,
+    pushed: false,
+  });
 });

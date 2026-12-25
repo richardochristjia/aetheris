@@ -718,6 +718,7 @@ export type Card =
       reply?: OfferKey;
       /** "local branch", "pull request planned" or "delivered · pull request". */
       delivery: string;
+      imagesOnly: boolean;
       diff?: TaskDiff;
     });
 export type TaskCard = Exclude<Card, { kind: "proposal" }>;
@@ -836,19 +837,13 @@ export function stackItems(
   return items.length > 0 ? [...items, ...parked] : [];
 }
 
-const DELIVERY_WORDS = {
-  local: "local branch",
-  push: "pushed branch",
-  pr: "pull request",
-  "draft-pr": "draft PR",
-} as const;
-
-/** "Delivered" is claimed only for reported or verified evidence; a plan never reads as done. */
-export function deliveryWords(task: TaskSummary) {
-  const delivery = task.workflow?.delivery;
-  if (!delivery || delivery.mode === "local") return DELIVERY_WORDS.local;
-  const word = DELIVERY_WORDS[delivery.mode];
-  return delivery.status === "planned" ? `${word} planned` : `delivered · ${word}`;
+/** Display text from Git alone, never from the worker's report. Nothing may compare it. */
+export function deliveryLabel(diff?: TaskDiff) {
+  if (!diff) return "result";
+  const { branch, ahead, dirty, pushed } = diff.git;
+  if (!ahead) return dirty ? "uncommitted" : "result";
+  const word = pushed ? `pushed · ${branch}` : branch ? `branch ${branch}` : "commits on no branch";
+  return dirty ? `${word} · uncommitted changes` : word;
 }
 
 /** `<task id or "xe">:<kind>[:<part>...]`; a part changes when the card is a new one, not a revision. */
@@ -936,6 +931,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const delivered = status === "reported" || status === "verified";
   const finished = task.state === "completed" || task.state === "stopped";
   const images = !!view?.attachments?.length;
+  const imagesOnly = images && !work && !delivered;
   if (reply && (task.readOnly || (!work && !delivered && !images))) {
     return [
       {
@@ -961,12 +957,12 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         stamp: reply ? `${reply.id}:${reply.revision}` : "end",
         kind: "result",
         word: "result",
-        title:
-          images && !work && !delivered
-            ? `${name} attached images`
-            : firstLine(task.brief, `${name} has work ready`),
+        title: imagesOnly
+          ? `${name} attached images`
+          : firstLine(task.brief, `${name} has work ready`),
         reply,
-        delivery: images && !work && !delivered ? "result" : deliveryWords(task),
+        delivery: imagesOnly ? "result" : deliveryLabel(task.diff),
+        imagesOnly,
         diff: task.diff,
       },
     ];

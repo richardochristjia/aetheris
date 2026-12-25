@@ -751,13 +751,16 @@ test("a change summary appears once a turn ends and is absent before", async (t)
   assert.deepEqual(runner.list()[0].diff, {
     files: [{ path: "added.txt", added: 2, removed: 0 }],
     more: 0,
+    added: 2,
+    removed: 0,
+    git: { ahead: false, dirty: true, pushed: false },
   });
   await runner.shutdown();
 });
 
 test("a turn that ends while a refresh is in flight is still counted", async (t) => {
   const { project, profile } = gitFixture(t);
-  // A git shim holds the first refresh's untracked-file listing after reading it.
+  // A git shim holds the first refresh's numstat diff after reading it.
   const bin = join(profile, "bin");
   const hold = join(profile, "hold");
   const seen = join(profile, "seen");
@@ -766,7 +769,7 @@ test("a turn that ends while a refresh is in flight is still counted", async (t)
   writeFileSync(
     join(bin, "git"),
     `#!/bin/sh
-case " $* " in *" ls-files "*) if [ -e '${hold}' ]; then
+case " $* " in *" --numstat "*) if [ -e '${hold}' ]; then
   '${real}' "$@" > '${profile}/out'; code=$?; touch '${seen}'
   while [ -e '${hold}' ]; do sleep 0.02; done
   cat '${profile}/out'; exit $code

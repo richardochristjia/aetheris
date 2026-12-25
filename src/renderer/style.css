@@ -1655,6 +1655,18 @@ main.hm-home {
 .hm-card-head > svg {
   flex: none;
 }
+.hm-card-head > span {
+  min-width: 0;
+}
+/* A branch name can be long: it takes its own line at most, then an ellipsis. */
+.hm-card-label {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
 .hm-card-head b {
   font-weight: 500;
   color: var(--text);

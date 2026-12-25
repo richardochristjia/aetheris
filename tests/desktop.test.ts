@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,9 +9,18 @@ import test, { type TestContext } from "node:test";
 import { gitFixture, git, threeRepositories } from "../.harness/fixture";
 import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
 import { modelKey } from "../src/renderer/home/panels";
-import { crewNames } from "../src/shared/contracts";
+import { crewNames, type TaskSummary } from "../src/shared/contracts";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
+
+// `waitForFunction` does not wait on an async predicate, so poll the task list from here.
+async function until(page: Page, ready: (tasks: TaskSummary[]) => boolean) {
+  for (let i = 0; i < 100; i++) {
+    if (ready(await page.evaluate(() => window.aetheris.listTasks()))) return;
+    await page.waitForTimeout(50);
+  }
+  assert.fail("The task list never reached the expected state.");
+}
 
 test("desktop: the isolated renderer starts without Node privileges", async (t) => {
   const profile = await mkdtemp(join(tmpdir(), "aetheris-test-"));
@@ -167,9 +176,7 @@ test("desktop: choose a repository, confirm two tasks and reopen both after clos
   }
   // The waiting worker publishes its Git diff asynchronously. Capture the full
   // snapshot before checking that First Mate leaves both tasks unchanged.
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).some((task) => task.brief === "Update notes" && task.diff),
-  );
+  await until(page, (all) => all.some((task) => task.brief === "Update notes" && !!task.diff));
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
   for (const task of tasks) assert.match(task.key, /^[A-Z][A-Z0-9]{2}-\d+$/);
   assert.match(await page.locator("main").innerText(), new RegExp(tasks[0].key));
@@ -563,9 +570,7 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   const detail = page.getByRole("region", { name: "Task details" });
   await detail.getByLabel("Your answer").fill("Keep the dates");
   await detail.getByRole("button", { name: "Send answer" }).click();
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).every((task) => task.overlaps?.length),
-  );
+  await until(page, (all) => all.every((task) => !!task.overlaps?.length));
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
   assert.deepEqual(
     tasks.map((task) => task.overlaps),
@@ -1469,7 +1474,7 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
   assert.equal(completed.workflow?.helpers.filter(({ name }) => name === "Ship Plan").length, 1);
   const questionWorktree = join(profile, "worktrees", original.id);
   // The task's one worktree now holds the delivered edit; only the fixture's plan files remain.
-  assert.equal(git(questionWorktree, "status", "--porcelain"), "?? .plans/");
+  assert.equal(git(questionWorktree, "status", "--porcelain", "--ignored"), "!! .plans/");
   assert.equal(git(questionWorktree, "show", "HEAD:notes.txt"), "Updated notes");
   assert.equal(git(project, "status", "--porcelain"), before);
   await captureCardFooter(page, "pi-delivery");
@@ -2313,9 +2318,9 @@ test("desktop: an antigravity check-in reply is echoed and a card put aside leav
 });
 
 test("desktop: result cards read the delivery and offer the matching action", async (t) => {
-  for (const [brief, words, action] of [
-    ["Prepare changes [pr]", "delivered · pull request", "Open pull request"],
-    ["Prepare changes", "local branch", "Review changes"],
+  for (const [brief, action] of [
+    ["Prepare changes [pr]", "Open pull request"],
+    ["Prepare changes", "Review changes"],
   ]) {
     const { profile, project } = gitFixture(t);
     const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -2324,11 +2329,30 @@ test("desktop: result cards read the delivery and offer the matching action", as
     await reply(page).fill("Keep the dates");
     await page.getByRole("button", { name: "Answer", exact: true }).click();
     await page.getByRole("button", { name: "Approve plan" }).click();
-    await page.getByRole("button", { name: "Allow", exact: true }).click();
-    const result = page.getByRole("article").filter({ hasText: words });
-    await result.waitFor();
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    await allow.waitFor();
+    // More files than the card lists: its totals still count every one of them.
+    const [checkout] = readdirSync(join(profile, "worktrees"));
+    assert.ok(checkout);
+    for (const name of ["a", "b", "c", "d"])
+      writeFileSync(join(profile, "worktrees", checkout, `${name}.txt`), "1\n2\n");
+    await allow.click();
+    const result = page.getByRole("article", { name: / result$/ });
+    // The head only: the report body names the branch too.
+    const head = result.locator(".hm-card-head", { hasText: /branch notes-/ });
+    await head.waitFor();
     await auditControls(page);
     await result.getByRole("button", { name: action }).waitFor();
+    await result.getByText("+9", { exact: true }).waitFor();
+    // A narrow card hides the count badge, so read the tab's text.
+    assert.equal(await result.getByRole("tab", { name: "Changes" }).textContent(), "Changes5");
+    // A long branch name ends in an ellipsis inside the card head.
+    const clipped = await head.locator(".hm-card-label").evaluate((label) => {
+      label.textContent = `branch ${"long-name-".repeat(30)}`;
+      const box = label.closest(".hm-card-head");
+      return !!box && box.scrollWidth <= box.clientWidth && label.scrollWidth > label.clientWidth;
+    });
+    assert.ok(clipped);
     assert.equal(await page.getByRole("button", { name: /merge/i }).count(), 0);
     await app.close();
   }
@@ -2344,8 +2368,8 @@ async function deliverNotes(t: TestContext, brief: string) {
   await page.getByRole("button", { name: "Answer", exact: true }).click();
   await page.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("button", { name: "Allow", exact: true }).click();
-  const result = page.getByRole("article").filter({ hasText: "delivered" });
-  await result.waitFor();
+  const result = page.getByRole("article", { name: / result$/ });
+  await result.locator(".hm-card-head", { hasText: /branch notes-/ }).waitFor();
   return { ...launched, result };
 }
 
@@ -3487,6 +3511,8 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   const result = page.getByRole("article", { name: `${edit.key} result` });
   const resultThumb = result.getByRole("button", { name: "Enlarge Updated overview" });
   await resultThumb.waitFor();
+  // Images and no work: there is nothing to review.
+  await result.getByRole("button", { name: /^Open task/ }).waitFor();
   assert.ok(await hitsInside(page, await centre(resultThumb), ".attachment-gallery button"));
   await result.getByText(/Screenshot: overview.png. Remote Markdown/).waitFor();
   assert.equal(await result.locator(".answer-markdown img").count(), 0);
