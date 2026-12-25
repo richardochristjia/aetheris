@@ -274,9 +274,17 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
   }
   await button(/Check session/).waitFor();
-  assert.doesNotMatch(await page.locator("main").innerText(), /paused here|Reviewing the fixture/);
+  await page
+    .getByRole("article")
+    .getByText(/I have paused here/)
+    .waitFor();
+  assert.doesNotMatch(await page.locator("main").innerText(), /Reviewing the fixture/);
   await button(/Check session/).press("Enter");
-  await page.getByText("I have paused here.").waitFor();
+  await recordOf(page)
+    .getByText(/I have paused here/)
+    .waitFor();
+  await recordOf(page).locator(".record-meta").getByText("Waiting on you").waitFor();
+  assert.equal(await recordOf(page).locator(".rec-live").count(), 0);
   await page.getByLabel("Reply to worker").waitFor();
   assert.equal(await button("Steer now").count(), 0);
   await page.keyboard.press("Escape");
@@ -766,7 +774,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   assert.equal(await page.getByRole("button", { name: new RegExp(key) }).count(), 0);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   const start = card.locator(".hm-frame-foot").getByRole("button", { name: "Start", exact: true });
   assert.ok(await hitsInside(page, await centre(start), ".hm-frame-foot button"));
   await proposed.fill("");
@@ -898,7 +906,7 @@ test("desktop: Any ERF recovery requires keyboard target selection before a sepa
   await page.locator(".hm-input:enabled").waitFor();
   const viewportSizes = [
     { width: 1440, height: 900 },
-    { width: 900, height: 450 },
+    { width: 960, height: 640 },
   ];
   const pill = page.locator(".hm-pill");
   const composerPositions = [];
@@ -1185,7 +1193,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await checkAnswer(viewer);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setContentSize(900, 450),
+    BrowserWindow.getAllWindows()[0].setContentSize(960, 640),
   );
   for (const selector of ["pre", ".answer-table"]) {
     assert.ok(
@@ -1224,7 +1232,7 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   await page.keyboard.press("Meta+k");
   await page.keyboard.press("Meta+.");
   assert.ok(await stack.evaluate((el) => el.contains(document.activeElement)));
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 900);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 960);
   await page.keyboard.press("Escape");
   assert.equal(await waitMotion(), 1);
   assert.equal(await reader.evaluate((el) => el.scrollTop), 125);
@@ -1366,7 +1374,7 @@ test("desktop: a Forge proposal waits for Start and keeps workflow mode", async 
 const homeSizes = [
   { width: 1440, height: 900 },
   { width: 1100, height: 760 },
-  { width: 900, height: 450 },
+  { width: 960, height: 640 },
 ];
 
 async function checkComposer(page: Page) {
@@ -1497,7 +1505,7 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
 test("desktop: unavailable Forge stays selected through More options until switched to Ordinary", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page } = await launchWorkflow(t, project, profile, { AETHERIS_FIXTURE_NO_WORKFLOW: "1" });
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await page.locator(".hm-input:enabled").waitFor();
   await page.evaluate(() => window.aetheris.registerRepository());
   const input = page.getByLabel("Message Xenon");
@@ -2120,11 +2128,9 @@ test("desktop: a new card reopens a closed stack without taking focus, and waits
 test("desktop: record Session submits only the selected decision and keeps separate drafts", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await startFrom(page, button, "Prepare changes [decisions]", "claude", "forge");
-  await page.waitForFunction(
-    async () => (await window.aetheris.listTasks())[0]?.conversation?.offers.length === 3,
-  );
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
   await showRecord(page);
   const record = recordOf(page);
   const decisions = record.getByRole("group", { name: "Current decision" });
@@ -2159,10 +2165,10 @@ test("desktop: record Session submits only the selected decision and keeps separ
   assert.equal(await answer.inputValue(), "Archive notes");
   await footer.getByRole("button", { name: "Send answer" }).click();
   await footer.getByRole("button", { name: "Allow once" }).click();
-  await page.waitForFunction(async () => {
-    const [task] = await window.aetheris.listTasks();
-    return task.conversation?.text.includes("Every date / Archive notes / true");
-  });
+  await until(
+    page,
+    (all) => !!all[0]?.conversation?.text.includes("Every date / Archive notes / true"),
+  );
 });
 
 test("desktop: an arrival comes to the front of a record", async (t) => {
@@ -2393,6 +2399,37 @@ test("desktop: a usage limit is a card that continues with a default or typed wo
   await app.close();
 });
 
+test("desktop: a permission after a long message keeps the request in view at 960x640", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await page.setViewportSize({ width: 960, height: 640 });
+  await startFrom(page, button, "Prepare changes [long]", "claude");
+  const card = page.getByRole("article").filter({ hasText: "Allow Edit?" });
+  const heading = card.getByRole("heading", { name: "Last message" });
+  await heading.waitFor();
+  const body = card.locator(".hm-frame-body");
+  assert.ok(await body.evaluate((el) => el.scrollTop === 0 && el.scrollHeight > el.clientHeight));
+  const view = await body.boundingBox();
+  const tool = await card.getByText("Allow Edit?", { exact: true }).boundingBox();
+  const detail = await card.locator("pre.hm-card-text").boundingBox();
+  const below = await heading.boundingBox();
+  assert.ok(view && tool && detail && below);
+  assert.ok(tool.y >= view.y && detail.height > 20);
+  assert.ok(detail.y + detail.height <= view.y + view.height, "the detail is in view");
+  assert.ok(below.y > detail.y + detail.height, "the message is below the request");
+  await captureCardFooter(page, "permission-long-message");
+  // The task waits, so its record says so and shows no Working strip.
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Prepare changes.*Waiting on you/ })
+    .click();
+  const record = recordOf(page);
+  await record.locator(".record-meta").getByText("Waiting on you").waitFor();
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  assert.equal(await record.locator(".rec-live").count(), 0);
+  await app.close();
+});
+
 test("desktop: an antigravity check-in reply is echoed and a card put aside leaves the crewmate opening its record", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -2401,13 +2438,13 @@ test("desktop: an antigravity check-in reply is echoed and a card put aside leav
   await card.waitFor();
   await reply(page).fill("Keep it short");
   await card.getByRole("button", { name: "Send" }).click();
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).some((task) =>
-      task.conversation?.text.includes("Prompt: Keep it short"),
-    ),
+  await until(page, (all) =>
+    all.some((task) => !!task.conversation?.text.includes("Prompt: Keep it short")),
   );
   const waiting = page.getByRole("article").filter({ hasText: "is waiting for you" });
   await waiting.waitFor();
+  // An editing worker that changed no file says why on its card.
+  await waiting.getByText(/Prompt: Keep it short/).waitFor();
   await page.getByText(/^Sent ·/).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Put aside", exact: true }).click();
   await waiting.waitFor({ state: "hidden" });
@@ -2552,8 +2589,9 @@ test("desktop: a running task's Session shows the live strip and First Mate answ
   await record.getByRole("button", { name: "Steer now" }).waitFor();
   await record.getByRole("button", { name: "Queue follow-up" }).waitFor();
   await record.getByRole("button", { name: "First Mate", exact: true }).click();
-  await record.getByRole("button", { name: "What changed?" }).click();
-  await record.locator(".rec-ask", { hasText: "What changed?" }).waitFor();
+  await record.getByRole("button", { name: "What needs my attention?" }).click();
+  await record.locator(".rec-ask", { hasText: "What needs my attention?" }).waitFor();
+  assert.equal(await record.locator(".rec-suggest").count(), 1);
   await record.locator(".rec-reply .rec-xe").first().waitFor();
   await record.getByRole("heading", { name: /^Evidence when you asked/ }).waitFor();
   assert.ok((await record.locator(".rec-answer > p .rec-cite").count()) > 0);
@@ -2591,15 +2629,19 @@ test("desktop: opening a link that is not in the report is refused", async (t) =
   await app.close();
 });
 
-test("desktop: the window never gets narrower than the Tasks rail needs", async (t) => {
+test("desktop: the window never gets smaller than 960x640", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await startFrom(page, button, "Narrow window", "pi");
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 700));
-  const width = await app.evaluate(
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()[0],
-  );
-  assert.ok(width >= 900, `window width ${width}`);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 450));
+  const sizes = await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    return [window.getMinimumSize(), window.getSize()];
+  });
+  assert.deepEqual(sizes, [
+    [960, 640],
+    [960, 640],
+  ]);
   await page.getByRole("region", { name: "Tasks" }).getByText("Narrow window").waitFor();
   await app.close();
 });
@@ -2648,7 +2690,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
   const views = article.getByRole("group", { name: "Card and Chat views" });
   const finish = article.locator(".hm-frame-head").getByRole("button", { name: "Finish task" });
   for (const [width, height] of [
-    [900, 450],
+    [960, 640],
     [1100, 760],
     [1800, 1000],
   ] as const) {
@@ -2665,7 +2707,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     await replyField.press("Tab");
     assert.ok(await send.evaluate((el) => el.matches(":focus-visible")));
     await captureCardFooter(page, "answer");
-    if (width === 900 && process.env.AETHERIS_CARD_FOOTER_CAPTURES) {
+    if (width === 960 && process.env.AETHERIS_CARD_FOOTER_CAPTURES) {
       const footer = article.locator(".hm-frame-foot");
       await footer.evaluate((el: HTMLElement) => {
         el.style.filter = "grayscale(1)";
@@ -2677,7 +2719,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     }
     await chat.click();
     await captureCardFooter(page, "chat");
-    if (width === 900) {
+    if (width === 960) {
       assert.equal(await views.isVisible(), true);
       assert.equal(await reader.isVisible(), false);
     }
@@ -2698,7 +2740,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     const start = await reachable(form, "Start task");
     assert.equal(await start.isDisabled(), true);
     assert.equal(await form.evaluate((el: HTMLFormElement) => el.checkValidity()), false);
-    if (width === 900)
+    if (width === 960)
       assert.ok(
         await form.locator(".hm-frame-body").evaluate((el) => el.scrollHeight > el.clientHeight),
       );
@@ -2710,7 +2752,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     await form.getByRole("button", { name: "Discard" }).click();
     await article.waitFor();
   }
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await reader.focus();
   await page.keyboard.press("PageDown");
   await page.waitForFunction(() => (document.querySelector(".hm-frame-body")?.scrollTop ?? 0) > 0);
@@ -2745,7 +2787,7 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
 test("desktop: Stack pager keeps icons centered and controls steady from one to two digits", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
-  await page.setViewportSize({ width: 900, height: 450 });
+  await page.setViewportSize({ width: 960, height: 640 });
   await button("New task").waitFor();
   await page.evaluate(async () => {
     const repository = await window.aetheris.registerRepository();
@@ -3201,7 +3243,7 @@ test("desktop: workerModel persists exact account for Ordinary, Forge and confir
     await assertStatusReadable(status);
     assert.ok(await models.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await models.getByRole("button", { name: "Back to Home" }).click();
-    const mode = size.height === 450 ? "Forge" : "Ordinary";
+    const mode = size === homeSizes[2] ? "Forge" : "Ordinary";
     const form = await workerDraft(page, repository.id, `Default ${mode}`);
     await form.getByRole("radio", { name: mode }).check();
     const start = form.getByRole("button", { name: "Start task" });
@@ -3547,18 +3589,21 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   };
   for (const [width, height] of [
     [1100, 760],
-    [900, 450],
+    [960, 640],
   ] as const) {
     await page.setViewportSize({ width, height });
     const body = answer.locator(".hm-frame-body");
     const finish = answer.getByRole("button", { name: "Finish task", exact: true });
+    // The gallery fits the card at the smallest window, so shrink the card to make it scroll.
+    const grip = page.getByRole("button", { name: "Resize cards" });
+    if (width === 960) for (let i = 0; i < 10; i++) await grip.press("ArrowUp");
     const before = await finish.boundingBox();
     assert.ok(before);
     assert.ok(await hitsInside(page, await centre(finish), ".hm-answer-heading button"));
     const send = answer.locator(".hm-frame-foot").getByRole("button", { name: "Send" });
     assert.ok(await hitsInside(page, await centre(send), ".hm-frame-foot button"));
     const thumb = gallery.getByRole("button", { name: "Enlarge Secondary PNG" });
-    if (width === 900) {
+    if (width === 960) {
       await body.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
       });
@@ -3586,6 +3631,7 @@ test("desktop: explicit attachments show in image-only answers, results and pers
     assert.equal(await answer.isVisible(), true);
     assert.ok(await thumb.evaluate((el) => el === document.activeElement));
   }
+  await page.getByRole("button", { name: "Resize cards" }).dblclick();
 
   await page.getByRole("button", { name: "Expand cards" }).click();
   const expandedThumb = gallery.getByRole("button", { name: "Enlarge Detail JPEG" });
@@ -3609,7 +3655,7 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   await page.getByRole("dialog", { name: "Overview PNG" }).waitFor();
   await page.keyboard.press("Escape");
   assert.ok(await saved.evaluate((el) => el === document.activeElement));
-  await capture("record-900x450");
+  await capture("record-960x640");
 
   const edit = await start("Captioned work [attachment fixture]", false);
   const result = page.getByRole("article", { name: `${edit.key} result` });
@@ -3641,7 +3687,7 @@ test("desktop: explicit attachments show in image-only answers, results and pers
     /Invalid attachment/,
   );
   assert.deepEqual(remote, []);
-  await capture("result-900x450");
+  await capture("result-960x640");
 
   await app.close();
   for (const name of ["overview.png", "detail.jpg", "layout.webp", "secondary.png"])

@@ -76,7 +76,7 @@ import {
   setHidden,
 } from "../src/renderer/home/panels";
 import { planSections } from "../src/renderer/home/plan-tabs";
-import { attention, overlapFiles } from "../src/renderer/task-labels";
+import { attention, overlapFiles, stateWord, waitsOnUser } from "../src/renderer/task-labels";
 import {
   settingKey,
   settingWrite,
@@ -310,6 +310,47 @@ test("accessible names expose the key and crewmate, and the row adds title and s
     offer("q", "question"),
   );
   assert.equal(rowName(asks), "Answer · ALP-4 · Krypton · Waiting on you · Answer question");
+});
+
+test("a running task that waits reads Waiting on you; a working Ship Plan does not", () => {
+  const asking = { ...withOffers(summary(), offer("p", "permission")), state: "active" as const };
+  assert.equal(stateWord(asking), "Waiting on you");
+  assert.match(rowName(asking), /Waiting on you · Review permission$/);
+  const workflow = { issue: "Step unfinished" } as TaskSummary["workflow"];
+  const shipping = summary({ workflow });
+  assert.equal(attention(shipping), "Check session");
+  assert.equal(waitsOnUser(shipping), false);
+  assert.equal(stateWord(shipping), "Active");
+  assert.equal(stateWord(summary({ state: "failed", issue: "Broke" })), "Failed");
+  assert.equal(stateWord(summary({ state: "interrupted" })), "Interrupted");
+});
+
+test("a waiting card shows the last message below the request, and never the request twice", () => {
+  const render = (task: TaskSummary) => {
+    const [card] = cardsFrom([task], [], new Set(), new Map()) as TaskCard[];
+    assert.ok(card);
+    const api = { sent: false, revised: false, thread: [], answered() {}, dismiss() {}, open() {} };
+    return renderToStaticMarkup(
+      createElement(CardBody, {
+        card,
+        api: { ...api, draftFromFindings() {} },
+        chat: false,
+      }),
+    );
+  };
+  const saying = (text: string, kind: "permission" | "question") => {
+    const task = withOffers(summary(), offer("o", kind));
+    assert.ok(task.conversation);
+    return { ...task, conversation: { ...task.conversation, text } };
+  };
+  const permission = render(saying("I looked first.", "permission"));
+  assert.ok(permission.indexOf("npm test") < permission.indexOf("Why not?"));
+  assert.ok(permission.indexOf("Why not?") < permission.indexOf("Last message"));
+  assert.match(permission, /I looked first\./);
+  assert.match(render(saying("I looked first.", "question")), /Last message/);
+  // A derived question's offer is the message itself, untrimmed on one side.
+  assert.doesNotMatch(render(saying("  secret worker prose\n", "question")), /Last message/);
+  assert.doesNotMatch(render(saying("", "permission")), /Last message/);
 });
 
 test("crew names match the Avatar's agents", () => {
