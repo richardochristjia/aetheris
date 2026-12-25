@@ -97,6 +97,19 @@ const forge: Scenario = async (spec, context, text) => {
     context.emit({ type: "text", text: `New reply received: ${text}` });
     return;
   }
+  // A [long] brief says a lot, then asks to edit: the permission card must keep the request on top.
+  if (spec.role === "worker" && text.includes("[long]")) {
+    const message = Array.from({ length: 40 }, (_, i) => `Note ${i + 1} keeps its date.`);
+    context.emit({ type: "text", text: message.join("\n\n") });
+    await context.request({
+      kind: "permission",
+      id: "long",
+      revision: 1,
+      tool: "Edit",
+      detail: "Update notes.txt",
+    });
+    return;
+  }
   if (spec.role !== "worker" || !commands) return working(spec, context, text);
   // A promoted question task starts a fresh Forge run at generation 2, so only plain text is a follow-up.
   if (lettered.has(spec.taskId) && !text.startsWith("/")) {

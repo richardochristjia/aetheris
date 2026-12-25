@@ -187,6 +187,18 @@ export function CardBody({
       />
     );
   };
+  // The worker's last words, unless the card already shows them as the request itself.
+  const last = conversation?.text.trim();
+  const lastMessage = (request: string) =>
+    last &&
+    last !== request.trim() && (
+      <>
+        <h3 className="rec-k">Last message</h3>
+        <div className="hm-card-md">
+          <AnswerMarkdown text={last} />
+        </div>
+      </>
+    );
   const flowNext = <span className="hm-flow-foot" ref={setFlowFoot} />;
   const step = card.kind === "question" ? card.offer.step : undefined;
   let body: ReactNode;
@@ -259,7 +271,12 @@ export function CardBody({
       const more = question.trim().split("\n").slice(1).join("\n").trim();
       const asked = options?.length ? undefined : flow(question);
       if (asked) {
-        body = asked;
+        body = (
+          <>
+            {asked}
+            {lastMessage(question)}
+          </>
+        );
         next = flowNext;
         break;
       }
@@ -311,6 +328,7 @@ export function CardBody({
           <form id={formId} className="hm-card-reply" onSubmit={submit}>
             {field(options?.length ? "Something else…" : undefined)}
           </form>
+          {lastMessage(question)}
         </>
       );
       next = (
@@ -339,6 +357,7 @@ export function CardBody({
           <p>Allow {card.offer.tool}?</p>
           <pre className="hm-card-text">{card.offer.detail}</pre>
           {card.messageable && field("Why not? (optional)", deny)}
+          {lastMessage("")}
         </>
       );
       leading = (
@@ -378,7 +397,7 @@ export function CardBody({
       body = (
         <>
           {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
-          {readOnlyAnswer && shownAnswer && (
+          {shownAnswer && (
             <div ref={answerBody}>
               <AnswerMarkdown text={shownAnswer} />
             </div>

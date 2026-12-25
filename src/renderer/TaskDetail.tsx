@@ -5,7 +5,7 @@ import { Avatar } from "./home/Avatar";
 import { CardFrame } from "./home/CardFrame";
 import { Session } from "./Session";
 import { CREW_NAMES } from "./home/model";
-import { attention, type HelperNode, helperTree, overlapFiles, stateLabel } from "./task-labels";
+import { attention, type HelperNode, helperTree, overlapFiles, stateWord } from "./task-labels";
 
 export const workerName = {
   pi: "Pi",
@@ -65,7 +65,7 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
       <div className="record-head">
         <span className="metadata record-meta">
           <span className={attention(task) ? "pill pill-attn" : `pill pill-${tone[task.state]}`}>
-            {stateLabel[task.state]}
+            {stateWord(task)}
           </span>
           <span>
             <b>{task.key}</b> · {task.projectName} · {workerName[task.backend]}
@@ -325,7 +325,7 @@ function Graph({ task }: { task: TaskSummary }) {
                   </small>
                 </span>
                 <span className="rec-w" data-state={task.state}>
-                  {stateLabel[task.state].toLowerCase()}
+                  {stateWord(task).toLowerCase()}
                 </span>
               </span>
               <Branch nodes={tree} />

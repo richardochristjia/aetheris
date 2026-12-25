@@ -6,7 +6,7 @@ import { AttachmentGallery } from "./AttachmentGallery";
 import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
 import { CREW_NAMES, clockTime } from "./home/model";
-import { errorText } from "./task-labels";
+import { errorText, waitsOnUser } from "./task-labels";
 
 function useRequest(activeDecision?: string) {
   const [busy, setBusy] = useState(false);
@@ -332,7 +332,7 @@ export function Session({
             </div>
           </form>
         )}
-        {conversation && isRunning(task.state) && <LiveStrip task={task} />}
+        {conversation && isRunning(task.state) && !waitsOnUser(task) && <LiveStrip task={task} />}
         {decisions.length > 1 && (
           <fieldset aria-label="Current decision" className="rec-chips">
             {decisions.map((offer) => (

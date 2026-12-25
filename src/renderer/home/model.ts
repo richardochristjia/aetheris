@@ -16,7 +16,7 @@ import {
 } from "../../shared/contracts";
 import type { Connection, ModelOption, Offer, Selection } from "../../shared/session";
 import { modelKey } from "./panels";
-import { attention, hasSavedAnswer, overlapFiles, stateLabel } from "../task-labels";
+import { attention, hasSavedAnswer, overlapFiles, stateWord } from "../task-labels";
 
 export const DEG = Math.PI / 180;
 
@@ -341,7 +341,7 @@ export function rowName(task: TaskSummary) {
     briefTitle(task.brief),
     task.key,
     CREW_NAMES[task.crew],
-    stateLabel[task.state],
+    stateWord(task),
     ...(action ? [action] : []),
   ].join(" · ");
 }
