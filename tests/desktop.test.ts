@@ -361,6 +361,7 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     .locator(".hm-frame-foot .hm-foot-actions > .hm-foot-group")
     .first();
   await confirmation.getByRole("button", { name: "Confirm drop" }).waitFor();
+  await recordOf(page).getByText("Its worktree and changes will be kept.").waitFor();
   assert.equal(await button("Drop task").count(), 0);
   await confirmation.getByRole("button", { name: "Keep it" }).click();
   await page.waitForFunction(() => document.activeElement?.textContent === "Drop task");
@@ -759,6 +760,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await card.waitFor();
   await card.getByRole("heading", { name: `Start ${key}: ${ask}?` }).waitFor();
   await card.getByText(`${crewNames.ne} takes it`).waitFor();
+  await card.getByText(`You asked: “${ask}”`).waitFor();
   const proposed = card.getByLabel("Proposed work");
   assert.equal(await proposed.inputValue(), ask);
   await checkTextarea(proposed);
@@ -2559,6 +2561,7 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await record.locator(".rec-bar i").first().waitFor();
   await record.locator(".rec-steps .rec-mark").first().waitFor();
   await record.getByText("Aetheris never merges").waitFor();
+  await record.getByText("reported by the worker").waitFor();
   await record.getByRole("button", { name: "Graph", exact: true }).click();
   await record.getByText("Ship Plan", { exact: true }).waitFor();
   assert.ok((await record.locator("ul li ul li").count()) > 0, "helpers nest under the worker");
@@ -2599,6 +2602,25 @@ test("desktop: a running task's Session shows the live strip and First Mate answ
     await record.locator(".rec-answer > p .rec-cite").count(),
     await record.locator(".rec-evidence li").count(),
   );
+  // Quitting with a running worker asks first and defaults to keeping it.
+  await app.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = async (...args: unknown[]) => {
+      Object.assign(globalThis, { quit: args.at(-1) });
+      return { response: 0, checkboxChecked: false };
+    };
+    app.quit();
+  });
+  type Quit = { buttons: string[]; defaultId: number; cancelId: number };
+  const asked = () => app.evaluate(() => (globalThis as { quit?: Quit }).quit);
+  for (let i = 0; i < 50 && !(await asked()); i++) await page.waitForTimeout(100);
+  const quit = await asked();
+  // The app is still up. Let the next quit through, so a failure below cannot block app.close().
+  assert.equal((await page.evaluate(() => window.aetheris.listTasks()))[0]?.state, "active");
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  assert.ok(quit);
+  assert.deepEqual([quit.buttons, quit.defaultId, quit.cancelId], [["Keep Running", "Quit"], 0, 0]);
   await app.close();
 });
 
