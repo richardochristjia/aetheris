@@ -4,13 +4,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { setImmediate, setTimeout } from "node:timers/promises";
-import { gitFixture, git } from "../.harness/fixture";
+import { git, gitFixture } from "../.harness/fixture";
 import { offlineAdapter } from "../.harness/providers";
 import { lavishResult } from "../src/main/lavish";
 import type { SessionContext } from "../src/main/session/manager";
 import { TaskRunner } from "../src/main/task-runner";
 import { response, reviewRequest } from "../src/shared/contracts";
-import { answer as answerSchema, type Answer } from "../src/shared/session";
+import { type Answer, answer as answerSchema } from "../src/shared/session";
 
 const details = {
   provider: "offline",
@@ -107,6 +107,43 @@ test("chat-only questions and plan changes stay in the originating conversation 
   ]);
   assert.deepEqual(view().offers, []);
   assert.ok(view().checkSession && view().reply);
+  await runner.shutdown();
+});
+
+test("plan answers pass the typed words to the worker", async (t) => {
+  const key = { kind: "plan", id: "p", revision: 1, approve: true } as const;
+  const parsed = answerSchema.parse({ ...key, message: "  keep  " });
+  assert.equal(parsed.kind === "plan" && parsed.message, "keep");
+  assert.equal("message" in answerSchema.parse(key), false);
+  assert.throws(() => answerSchema.parse({ ...key, message: " " }));
+  assert.throws(() => answerSchema.parse({ ...key, message: "x".repeat(8001) }));
+
+  const { project, profile } = gitFixture(t);
+  const prompts: string[] = [];
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("claude", async (_spec, context, text) => {
+      prompts.push(text);
+      context.emit({ type: "text", text: plan });
+    }),
+  ]);
+  await runner.discover();
+  await runner.start({ ...details, project });
+  const answerPlan = async (approve: boolean, message?: string) => {
+    const view = runner.list()[0].conversation;
+    assert.ok(view);
+    const [{ id, revision }] = view.offers;
+    runner.respond({
+      session: view.session,
+      answer: { kind: "plan", id, revision, approve, ...(message && { message }) },
+    });
+    await setImmediate();
+  };
+  await answerPlan(false, "keep the old API");
+  await answerPlan(true, "keep the old API");
+  assert.deepEqual(prompts.slice(1), [
+    "I do not approve this plan yet. Revise it and show it again: keep the old API",
+    "/fixture:approve-plan The user approved the plan and added: keep the old API",
+  ]);
   await runner.shutdown();
 });
 

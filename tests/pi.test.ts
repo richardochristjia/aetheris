@@ -22,10 +22,10 @@ import {
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import sharp from "sharp";
 import {
+  PI_WORKER_CARD_RULE,
   SessionManager,
   type SessionResume,
   type SessionSpec,
-  PI_WORKER_CARD_RULE,
   WORKER_DELIVERY_RULE,
 } from "../src/main/session/manager";
 import { PiAdapter } from "../src/main/session/pi";
@@ -493,6 +493,10 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
       seen.push(JSON.stringify(messages));
       return assistant("plan");
     },
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      return assistant("approved");
+    },
   ]);
   await session.prompt("/skill:forge literal");
   await session.invokeWorkflow?.({ kind: "forge", brief: "Confirmed brief" });
@@ -502,6 +506,8 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
   assert.doesNotMatch(seen.slice(0, 2).join(""), /TRUSTED/);
   assert.match(seen[2], /TRUSTED forge.*Confirmed brief/);
   assert.doesNotMatch(seen[2], /TRUSTED approve-plan|TRUSTED ship-plan/);
+  await session.invokeWorkflow?.({ kind: "approvePlan", note: "keep the old API" });
+  assert.match(seen[3], /The user approved the plan and added: keep the old API/);
   await writeFile(join(skillDirectory, "forge", "SKILL.md"), "Missing frontmatter");
   await assert.rejects(adapter.preflightWorkflow(), /installed Pi workflow skills/);
 });

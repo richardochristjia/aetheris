@@ -1,8 +1,8 @@
 import { appendFile, lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "./fixture";
 import { runWorker } from "../src/main/worker";
-import { offlineAdapter, working, type Scenario } from "./providers";
+import { git } from "./fixture";
+import { offlineAdapter, type Scenario, working } from "./providers";
 
 // The simulated harness owns approval and handoff, just as the real plugin does.
 const pull = new Set<string>();
@@ -66,12 +66,13 @@ const PR_LINK = "https://git.example.invalid/notes/repo/pull/19";
 const shipReport = (
   branch: string,
   pr: boolean,
+  note: string,
 ) => `I ran every step and ${pr ? "opened the pull request" : "kept the branch local"}.
 
 **What ships**
 - Branch \`${branch}\` has 1 commit.
 - Notes keep their dates.
-
+${note && `- ${note}\n`}
 **Checks**
 - \`npm test\` (3 pass) and \`npm run test:desktop\` (2 pass) all pass.
 
@@ -158,7 +159,9 @@ const forge: Scenario = async (spec, context, text) => {
             : "Should the notes retain their dates?",
       });
     }
-  } else if (text === `/${commands.approvePlan}`) {
+  } else if (text === `/${commands.approvePlan}` || text.startsWith(`/${commands.approvePlan} `)) {
+    // Words typed beside Approve arrive after the command; the ship report repeats them.
+    const note = text.slice(`/${commands.approvePlan} `.length);
     const root = join(spec.worktree, ".plans", "notes");
     await mkdir(join(spec.worktree, ".plans"));
     await mkdir(root);
@@ -210,7 +213,7 @@ const forge: Scenario = async (spec, context, text) => {
       name: "Ship Plan",
       state: "completed",
     });
-    context.emit({ type: "text", text: shipReport(branch, pull.has(spec.taskId)) });
+    context.emit({ type: "text", text: shipReport(branch, pull.has(spec.taskId), note) });
     // A pull request run stays idle like a real worker, so the report remains the card's reply;
     // the conversation is dropped when a session ends.
     if (!pull.has(spec.taskId)) context.emit({ type: "end", state: "completed" });

@@ -8,7 +8,12 @@ import {
 import { Type } from "typebox";
 import type { EvidenceBaseline } from "../evidence";
 import { verifyShipPlanFolder } from "../workflow";
-import { type SessionContext, SessionError, type WorkflowInvocation } from "./manager";
+import {
+  approvalNote,
+  type SessionContext,
+  SessionError,
+  type WorkflowInvocation,
+} from "./manager";
 
 export const piWorkflowCommands = {
   forge: "forge",
@@ -73,7 +78,7 @@ export class PiWorkflow {
       await this.promptSkill(
         session,
         piWorkflowCommands.approvePlan,
-        `For the authorized Ship Plan handoff, call launch_ship_plan with the explicit worktree-relative .plans/<task> folder. This tool is the only handoff. ${inheritedModel}`,
+        `For the authorized Ship Plan handoff, call launch_ship_plan with the explicit worktree-relative .plans/<task> folder. This tool is the only handoff. ${inheritedModel}${invocation.note ? ` ${approvalNote(invocation.note)}` : ""}`,
       );
     } finally {
       this.approving = false;

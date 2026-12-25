@@ -79,7 +79,10 @@ export const WORKER_CARD_RULE =
 export const PI_WORKER_CARD_RULE =
   "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user in chat, ending with a question mark, and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";
 
-export type WorkflowInvocation = { kind: "forge"; brief: string } | { kind: "approvePlan" };
+export type WorkflowInvocation =
+  { kind: "forge"; brief: string } | { kind: "approvePlan"; note?: string };
+/** The words typed beside Approve plan, as both workers receive them. */
+export const approvalNote = (note: string) => `The user approved the plan and added: ${note}`;
 
 export interface ModelSession {
   prompt(text: string): Promise<void>;
@@ -483,12 +486,11 @@ export class SessionManager {
       run.workflowInvoked = true;
       run.approvingWorkflow = input.kind === "approvePlan";
       run.workflowApproved ||= run.approvingWorkflow;
+      const args = input.kind === "forge" ? input.brief : input.note && approvalNote(input.note);
       prompt = () =>
         session.invokeWorkflow
           ? session.invokeWorkflow(input)
-          : session.prompt(
-              `/${commands[input.kind]}${input.kind === "forge" ? ` ${input.brief}` : ""}`,
-            );
+          : session.prompt(`/${commands[input.kind]}${args ? ` ${args}` : ""}`);
     }
     run.awaitingFreshPrompt = false;
     run.busy = true;

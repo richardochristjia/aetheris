@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { gitFixture, git, threeRepositories } from "../.harness/fixture";
+import { promisify } from "node:util";
+import { _electron as electron, type Locator, type Page } from "playwright";
+import sharp from "sharp";
+import { git, gitFixture, threeRepositories } from "../.harness/fixture";
 import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
 import { modelKey } from "../src/renderer/home/panels";
 import { crewNames, type TaskSummary } from "../src/shared/contracts";
-import { _electron as electron, type Locator, type Page } from "playwright";
-import sharp from "sharp";
 
 // `waitForFunction` does not wait on an async predicate, so poll the task list from here.
 async function until(page: Page, ready: (tasks: TaskSummary[]) => boolean) {
@@ -296,11 +296,27 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     ),
     /Reply in plain text/,
   );
-  await page.getByLabel("Message the worker").fill("Keep the notes");
+  const box = page.getByLabel("Message the worker");
+  await box.fill("   ");
+  assert.ok(await button(/^Send to /).isDisabled());
+  await box.fill("Keep the notes");
   await button("Steer now").click();
-  await button(/^Send to /).click();
+  await box.press("Enter");
   await page.getByText(/steer received: Keep the notes/).waitFor();
-  await page.getByLabel("Message the worker").fill("Check spelling");
+  assert.equal(await box.inputValue(), "");
+  assert.ok(await button(/^Send to /).isDisabled());
+  await box.press("Enter");
+  await page.waitForTimeout(300);
+  const sends = await page.evaluate(async () =>
+    (await window.aetheris.listTasks()).map(
+      (task) => task.conversation?.text.match(/received:/g)?.length ?? 0,
+    ),
+  );
+  assert.equal(
+    sends.reduce((sum, n) => sum + n),
+    1,
+  );
+  await box.fill("Check spelling");
   await button("Queue follow-up").click();
   await button(/^Send to /).click();
   await page.getByText(/follow-up received: Check spelling/).waitFor();
@@ -1833,7 +1849,8 @@ const reply = (page: Page) => page.getByRole("article").getByLabel(/^Reply to /)
 test("desktop: a card reply reaches the worker as its next prompt and revises the plan card", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
-  await startFrom(page, button, "Prepare changes", "claude", "forge");
+  page.setDefaultTimeout(15000);
+  await startFrom(page, button, "Prepare changes [pr]", "claude", "forge");
   const question = page.getByRole("article").filter({ hasText: "Should the notes retain" });
   await question.waitFor();
   await reply(page).fill("Keep the dates");
@@ -1841,15 +1858,60 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   const plan = page.getByRole("article").filter({ hasText: "Prompt: Keep the dates" });
   await plan.waitFor();
   assert.doesNotMatch(await plan.innerText(), /revised/);
+  assert.equal(await page.getByRole("button", { name: "Request changes" }).count(), 0);
+  assert.ok(await plan.getByRole("button", { name: "Send", exact: true }).isDisabled());
   await reply(page).fill("Use ISO dates");
-  await plan.getByRole("button", { name: "Request changes" }).click();
+  await plan.getByRole("button", { name: "Send", exact: true }).click();
   const revised = page.getByRole("article").filter({ hasText: "Prompt: Use ISO dates" });
   await revised.getByText(/revised/).waitFor();
+  assert.equal(await reply(page).inputValue(), "");
+  await reply(page).fill("Shorter");
+  await revised.getByRole("button", { name: "Decline" }).click();
+  const declined = page.getByRole("article").filter({ hasText: "show it again: Shorter" });
+  await declined.waitFor();
+  assert.equal(await reply(page).inputValue(), "");
+  await declined.getByRole("button", { name: "Approve plan" }).click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await until(page, (all) => !!all[0]?.conversation?.text.includes("What ships"));
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.doesNotMatch(task?.conversation?.text ?? "", /added:/);
   await page.getByRole("button", { name: "Chat" }).click();
+  const thread = page.getByRole("complementary", { name: /^Thread with / });
+  await thread.getByText("Use ISO dates", { exact: true }).waitFor();
+  await thread.getByText("Shorter", { exact: true }).waitFor();
+  await app.close();
+});
+
+test("desktop: the record sends, declines and approves a plan with words", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  page.setDefaultTimeout(15000);
+  await startFrom(page, button, "Prepare changes [pr]", "claude", "forge");
+  await reply(page).fill("Keep the dates");
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan" }).waitFor();
   await page
-    .getByRole("complementary", { name: /^Thread with / })
-    .getByText("Use ISO dates", { exact: true })
-    .waitFor();
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Prepare changes/ })
+    .click();
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  const words = record.getByLabel("Reply to worker");
+  const send = record.getByRole("button", { name: "Send", exact: true });
+  assert.equal(await record.getByRole("button", { name: "Request changes" }).count(), 0);
+  assert.ok(await send.isDisabled());
+  await words.fill("Use ISO dates");
+  await send.click();
+  await record.locator(".decision").getByText("Prompt: Use ISO dates").waitFor();
+  assert.equal(await words.inputValue(), "");
+  await words.fill("Smaller");
+  await record.getByRole("button", { name: "Decline" }).click();
+  await record.locator(".decision").getByText("show it again: Smaller").waitFor();
+  await words.fill("keep the old API");
+  await record.getByRole("button", { name: "Approve plan" }).click();
+  // The permission card that arrives comes in front of the record.
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await until(page, (all) => !!all[0]?.conversation?.text.includes("added: keep the old API"));
   await app.close();
 });
 
@@ -2356,7 +2418,7 @@ test("desktop: result cards read the delivery and offer the matching action", as
   }
 });
 
-async function deliverNotes(t: TestContext, brief: string) {
+async function deliverNotes(t: TestContext, brief: string, note = "") {
   const { profile, project } = gitFixture(t);
   const launched = await launchWorkflow(t, project, profile);
   const { page, button } = launched;
@@ -2364,6 +2426,8 @@ async function deliverNotes(t: TestContext, brief: string) {
   await startFrom(page, button, brief, "claude", "forge");
   await reply(page).fill("Keep the dates");
   await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("button", { name: "Approve plan" }).waitFor();
+  if (note) await reply(page).fill(note);
   await page.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   const result = page.getByRole("article", { name: / result$/ });
@@ -2372,13 +2436,14 @@ async function deliverNotes(t: TestContext, brief: string) {
 }
 
 test("desktop: the PR result card walks its tabs and opens the pull request", async (t) => {
-  const { app, page, result } = await deliverNotes(t, "Prepare changes [pr]");
+  const { app, page, result } = await deliverNotes(t, "Prepare changes [pr]", "keep the old API");
   await app.evaluate(({ shell }) => {
     const opened: string[] = [];
     Object.assign(globalThis, { opened });
     shell.openExternal = async (url: string) => void opened.push(url);
   });
   await result.getByText("Notes keep their dates.").waitFor();
+  await result.getByText(/added: keep the old API/).waitFor();
   const alert = result.locator(".hm-alert");
   const [a, b] = [await alert.boundingBox(), await result.locator(".hm-result-body").boundingBox()];
   assert.ok(a && b);

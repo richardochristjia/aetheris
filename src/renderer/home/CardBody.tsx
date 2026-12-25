@@ -22,11 +22,11 @@ import {
   type TaskCard,
   type ThreadEntry,
 } from "./model";
-import { type PlanTabId, planSections } from "./plan-tabs";
 import { PlanView } from "./PlanView";
+import { type PlanTabId, planSections } from "./plan-tabs";
 import { QuestionFlow } from "./QuestionFlow";
-import { parseReport } from "./result-report";
 import { ResultView } from "./ResultView";
+import { parseReport } from "./result-report";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
 export interface CardApi {
@@ -93,7 +93,11 @@ export function CardBody({
     setError(undefined);
     try {
       await request();
-      if (notify) api.answered(sentText);
+      if (notify) {
+        // A revised plan keeps this card mounted: old words must not travel with its Approve.
+        setText("");
+        api.answered(sentText);
+      }
     } catch (reason) {
       setError(errorText(reason, "Check the task and try again."));
     } finally {
@@ -142,9 +146,10 @@ export function CardBody({
       }}
     />
   );
-  const send = (primary = true) => (
+  const send = (primary = true, form?: string) => (
     <button
       type="submit"
+      form={form}
       className={primary ? "hm-cbtn hm-cbtn-primary" : "hm-cbtn"}
       disabled={busy || !typed}
     >
@@ -198,42 +203,34 @@ export function CardBody({
             tab={picked.stamp === card.stamp ? picked.id : "overview"}
             onTab={(id) => setPicked({ stamp: card.stamp, id })}
           />
-          <form className="hm-card-reply" onSubmit={sendReply}>
-            {field("Request changes…")}
+          <form id={formId} className="hm-card-reply" onSubmit={sendReply}>
+            {field("Reply, or add a note to your decision…")}
           </form>
         </>
       );
+      const decide = (approve: boolean) =>
+        void respond(
+          { ...key(card.offer), kind: "plan", approve, ...(typed && { message: typed }) },
+          typed || undefined,
+        );
       leading = (
         <button
           type="button"
           className="hm-cbtn hm-cbtn-danger"
           disabled={busy}
-          onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: false })}
+          onClick={() => decide(false)}
         >
           Decline
         </button>
       );
       next = (
         <>
-          <button
-            type="button"
-            className="hm-cbtn"
-            disabled={busy}
-            onClick={() => {
-              if (typed) void answerText();
-              else {
-                setChatView("Card");
-                requestAnimationFrame(() => replyRef.current?.focus());
-              }
-            }}
-          >
-            Request changes
-          </button>
+          {send(false, formId)}
           <button
             type="button"
             className="hm-cbtn hm-cbtn-primary"
             disabled={busy}
-            onClick={() => void respond({ ...key(card.offer), kind: "plan", approve: true })}
+            onClick={() => decide(true)}
           >
             Approve plan
           </button>
