@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { AGENTS } from "../src/renderer/home/Avatar";
+import { CardBody } from "../src/renderer/home/CardBody";
 import { helperTree } from "../src/renderer/task-labels";
 import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
@@ -647,9 +650,86 @@ test("questionLine follows the task with status words and never the answer", () 
     failed: false,
   });
   const failed = questionLine({ ...running, state: "failed", issue: "Sign in again." });
-  assert.deepEqual([failed.text, failed.failed], ["Sign in again.", true]);
+  assert.deepEqual([failed.text, failed.failed, failed.showCard], ["Sign in again.", true, true]);
   for (const task of [running, answered, saved])
     assert.doesNotMatch(questionLine(task).text, /secret/);
+});
+
+test("a failure with a known cause waits on the user with a card", () => {
+  const known = summary({ state: "failed", issue: "The usage limit was reached." });
+  const old = summary({ state: "failed" });
+  assert.deepEqual(
+    groupTasks([known, old]).map((g) => [g.id, g.tasks.map((t) => t.id)]),
+    [
+      ["waiting", [known.id]],
+      ["done", [old.id]],
+    ],
+  );
+  const cards = cardsFrom([known, old], [], new Set(), new Map());
+  assert.deepEqual(
+    cards.map((c) => [c.kind, c.word, c.kind === "failure" && c.cause]),
+    [["failure", "failed", "The usage limit was reached."]],
+  );
+  assert.equal(snapshotText(cards[0] as TaskCard), "The usage limit was reached.");
+  // A refused resume has a cause too, and a failed reader keeps its saved answer.
+  const refused = summary({ state: "interrupted", issue: "Original worktree unavailable." });
+  const reader = summary({ readOnly: true, state: "failed", issue: "x", answer: "Kept" });
+  assert.deepEqual(
+    cardsFrom([refused, reader], [], new Set(), new Map()).map((c) => c.kind),
+    ["check-in"],
+  );
+});
+
+test("a failure card offers Continue only when a session was saved", () => {
+  const api = {
+    sent: false,
+    revised: false,
+    thread: [],
+    answered() {},
+    dismiss() {},
+    open() {},
+    draftFromFindings() {},
+  };
+  for (const recovery of ["try-resume", "missing-reference"] as const) {
+    const task = summary({ state: "failed", issue: "The usage limit was reached.", recovery });
+    const card = cardsFrom([task], [], new Set(), new Map())[0] as TaskCard;
+    const html = renderToStaticMarkup(createElement(CardBody, { card, api, chat: false }));
+    const saved = recovery === "try-resume";
+    assert.equal(/>Continue<\/button>/.test(html), saved);
+    assert.equal(html.includes("this task cannot continue"), !saved);
+    assert.match(html, />Drop task<\/button>/);
+  }
+});
+
+test("activity announces a result once and marks a failure as waiting", () => {
+  const running = summary({ crew: "ne" });
+  const diff = (added: number) => ({
+    files: [{ path: "a", added, removed: 0 }],
+    more: 0,
+    added,
+    removed: 0,
+    git: { ahead: false, dirty: true, pushed: false },
+  });
+  const turn = (id: string) => ({
+    ...running,
+    conversation: { ...withOffers(running).conversation, offers: [], reply: { id, revision: 1 } },
+  });
+  const said = (before: TaskSummary, after: TaskSummary) =>
+    activityFrom([before], [after], 1).filter((l) => l.text === "Neon has work ready" && l.waiting)
+      .length;
+  const early = turn("r1") as TaskSummary;
+  const ready = { ...early, diff: diff(1) };
+  assert.equal(said(running, early), 0);
+  assert.equal(said(early, ready), 1);
+  assert.equal(said(ready, { ...ready, diff: diff(2) }), 0);
+  assert.equal(said(ready, { ...turn("r2"), diff: diff(2) } as TaskSummary), 1);
+  // Closing the task turns the stamp to "end": the same result.
+  assert.equal(said(ready, { ...running, state: "completed", diff: diff(1) }), 0);
+  const failed = activityFrom([running], [{ ...running, state: "failed" }], 1);
+  assert.deepEqual(
+    failed.map((l) => [l.text, l.waiting]),
+    [["Neon failed", true]],
+  );
 });
 
 test("activityFrom adds one answered line per reply", () => {

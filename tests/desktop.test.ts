@@ -2344,11 +2344,52 @@ test("desktop: denying a permission card with text puts the text in the failure"
   await permission.waitFor();
   await reply(page).fill("Not in this repo");
   await reply(page).press("Enter");
-  await page.waitForFunction(async () =>
-    (await window.aetheris.listTasks()).some((task) =>
-      JSON.stringify(task).includes("could not edit the notes. Not in this repo"),
-    ),
+  await until(page, (all) =>
+    all.some((task) => !!task.issue?.includes("could not edit the notes. Not in this repo")),
   );
+  await page
+    .getByRole("article")
+    .filter({ hasText: "could not edit the notes. Not in this repo" })
+    .waitFor();
+  await app.close();
+});
+
+test("desktop: a usage limit is a card that continues with a default or typed words, or drops", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  const failure = page.getByRole("article").filter({ hasText: "usage limit was reached" });
+  const heard = (words: string, backend: string) =>
+    until(page, (all) =>
+      all.some(
+        (task) =>
+          task.backend === backend &&
+          task.generation === 2 &&
+          task.conversation?.text === `New reply received: ${words}`,
+      ),
+    );
+
+  await startFrom(page, button, "Prepare changes [limit]", "claude");
+  await failure.getByText("Its worktree and changes are kept.").waitFor();
+  await page
+    .getByRole("region", { name: "Waiting on you" })
+    .getByRole("button", { name: /Prepare changes.*See what failed/ })
+    .waitFor();
+  await failure.getByRole("button", { name: "Continue" }).click();
+  await heard("Continue from where you stopped.", "claude");
+
+  await startFrom(page, button, "Prepare changes [limit]", "pi");
+  // Scoped to the failure card: the first task's check-in has a reply field too.
+  const field = failure.getByLabel(/^Reply to /);
+  await field.fill("Only the dates");
+  await field.press("Enter");
+  await heard("Only the dates", "pi");
+
+  await startFrom(page, button, "Prepare changes [limit]", "claude");
+  await failure.getByRole("button", { name: "Drop task" }).click();
+  await failure.getByRole("button", { name: "Confirm drop" }).click();
+  await failure.waitFor({ state: "hidden" });
+  await until(page, (all) => all.some((task) => task.state === "stopped"));
+  assert.equal(git(project, "worktree", "list").split("\n").length, 4);
   await app.close();
 });
 

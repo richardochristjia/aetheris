@@ -347,6 +347,13 @@ test("Pi stop denies a pending tool, and transport errors fail without leaking d
   assert.deepEqual(events.at(-1)?.data, { type: "state", state: "failed" });
   assert.doesNotMatch(JSON.stringify(events), /fixture-credential/);
   await manager.close(other);
+  const limited = await manager.open({ ...spec, generation: 3 });
+  client.setResponses([
+    assistant("", { stopReason: "error", errorMessage: "429 fixture-credential" }),
+  ]);
+  await assert.rejects(manager.prompt(limited, "try"), /usage limit was reached/);
+  assert.doesNotMatch(JSON.stringify(events), /fixture-credential/);
+  await manager.close(limited);
 });
 
 test("Pi discovery without a login does not create a credential store", async (t) => {

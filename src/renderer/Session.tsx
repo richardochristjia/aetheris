@@ -571,7 +571,15 @@ const ENDINGS = {
   drop: { label: "Drop task", ask: "Drop this task?", confirm: "Confirm drop" },
 } as const;
 
-function EndTask({ task, disabled }: { task: TaskSummary; disabled: boolean }) {
+export function EndTask({
+  task,
+  disabled,
+  dropOnly,
+}: {
+  task: TaskSummary;
+  disabled: boolean;
+  dropOnly?: boolean;
+}) {
   const { busy, send, error } = useRequest();
   const [asked, setAsked] = useState<keyof typeof ENDINGS>();
   const close = useRef<HTMLButtonElement>(null);
@@ -580,7 +588,7 @@ function EndTask({ task, disabled }: { task: TaskSummary; disabled: boolean }) {
   if (!asked)
     return (
       <>
-        {(["done", "drop"] as const).map((outcome) => (
+        {(dropOnly ? (["drop"] as const) : (["done", "drop"] as const)).map((outcome) => (
           <button
             key={outcome}
             ref={outcome === "done" ? close : drop}
