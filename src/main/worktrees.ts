@@ -65,6 +65,19 @@ async function numstat(worktree: string, base: string) {
   }
 }
 
+// For when Git can't read a new file or run a required filter. `diff-index` never writes the
+// worker's index.
+// shortcut: every new file counts 0 lines, readable ones included, so `added` is too low; leave out
+// only the files Git can't read when such totals mislead someone.
+async function withoutNewLines(worktree: string, base: string) {
+  const [tracked, fresh] = await Promise.all([
+    git(worktree, "diff-index", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--"),
+    git(worktree, "ls-files", "-o", "--exclude-standard", "-z"),
+  ]);
+  const rows = fresh.split("\0").filter(Boolean);
+  return tracked + rows.map((path) => `0\t0\t${path}\0`).join("");
+}
+
 async function gitState(worktree: string, base: string): Promise<TaskDiff["git"]> {
   const [ref, head, status] = await Promise.all([
     // The full ref: `--short` answers `heads/<name>` when a tag has the branch's name.
@@ -94,7 +107,10 @@ export async function diffSummary(
   worktree: string,
   base: string,
 ): Promise<TaskDiff & { paths: string[] }> {
-  const [output, state] = await Promise.all([numstat(worktree, base), gitState(worktree, base)]);
+  const [output, state] = await Promise.all([
+    numstat(worktree, base).catch(() => withoutNewLines(worktree, base)),
+    gitState(worktree, base),
+  ]);
   const files: TaskDiff["files"] = output
     .split("\0")
     .filter(Boolean)

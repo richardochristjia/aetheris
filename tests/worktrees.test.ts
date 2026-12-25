@@ -361,6 +361,15 @@ test("the diff summary skips a nested repository without a commit and counts the
   assert.deepEqual((await diffSummary(worktree, base)).paths, ["new.txt"]);
 });
 
+test("a new file Git can't read keeps the summary", async (t) => {
+  const { worktree, base } = await editingTask(t);
+  writeFileSync(join(worktree, "notes.txt"), "one\ntwo");
+  writeFileSync(join(worktree, "secret"), "x\n", { mode: 0o000 });
+  const summary = await diffSummary(worktree, base);
+  assert.deepEqual(summary.paths, ["notes.txt", "secret"]);
+  assert.deepEqual([summary.added, summary.removed], [2, 1]);
+});
+
 test("the diff summary reads uncommitted, branch and pushed state from Git", async (t) => {
   const { worktree, base, project, profile } = await editingTask(t);
   const state = async () => (await diffSummary(worktree, base)).git;
