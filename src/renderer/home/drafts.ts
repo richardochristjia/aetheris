@@ -1,7 +1,7 @@
 // What the user typed and picked but has not sent. Home keeps it, the store holds it between windows.
 import { z } from "zod";
 import { type DraftWrite, findingsSource, homeAsk, type TaskSummary } from "../../shared/contracts";
-import { cardRef, selection } from "../../shared/session";
+import { cardRef, type QuestionOption, selection } from "../../shared/session";
 import type { Proposal, StackEntry, Turn } from "./model";
 
 /** The unsent words and picks of one card. `answers` is keyed by question: JSON has no holes. */
@@ -22,6 +22,14 @@ export interface DraftHandle {
 }
 
 export const cardKey = (taskId: string, ref: string) => `card:${taskId}:${ref}`;
+
+/** The words picked options send, in the worker's order. */
+export const pickedWords = (picked: readonly number[] = [], options?: readonly QuestionOption[]) =>
+  [...picked]
+    .sort((a, b) => a - b)
+    .map((i) => options?.[i]?.label)
+    .filter(Boolean)
+    .join(", ");
 
 // A worker option carries more than a selection: keep the identity, drop the rest.
 const worker = z.object(selection.shape);

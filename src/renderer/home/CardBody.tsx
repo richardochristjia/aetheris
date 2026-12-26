@@ -15,7 +15,7 @@ import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
-import type { DraftHandle } from "./drafts";
+import { type DraftHandle, pickedWords } from "./drafts";
 import { parseForgeQuestions } from "./forge-questions";
 import {
   CREW_NAMES,
@@ -298,8 +298,7 @@ export function CardBody({
     }
     case "question": {
       const { options, multiSelect, text: question } = card.offer;
-      const labels = [...selected].sort((x, y) => x - y).map((i) => options?.[i]?.label ?? "");
-      const chosen = typed || labels.filter(Boolean).join(", ");
+      const chosen = typed || pickedWords(selected, options);
       const choose = (index: number) =>
         api.edit({
           picked: multiSelect

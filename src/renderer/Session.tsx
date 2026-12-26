@@ -5,7 +5,7 @@ import { AnswerMarkdown } from "./AnswerMarkdown";
 import { AttachmentGallery } from "./AttachmentGallery";
 import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
-import type { DraftHandle } from "./home/drafts";
+import { type DraftHandle, pickedWords } from "./home/drafts";
 import { CREW_NAMES, clockTime } from "./home/model";
 import { endCard, errorText, openFor } from "./task-labels";
 
@@ -88,12 +88,8 @@ export function Session({
   const { send, busy, error } = useRequest(decisionKey);
   const held = decision && draftOf(cardRef(decision));
   // Options picked on the card read here as the words they would send.
-  const pickedLabels = [...(held?.draft.picked ?? [])]
-    .sort((x, y) => x - y)
-    .map((i) => (decision?.kind === "question" ? decision.options?.[i]?.label : undefined))
-    .filter(Boolean)
-    .join(", ");
-  const draft = held?.draft.text || pickedLabels;
+  const options = decision?.kind === "question" ? decision.options : undefined;
+  const draft = held?.draft.text || pickedWords(held?.draft.picked, options);
   // The same card draft as Home's failure card, when there is one.
   const end = endCard(task);
   const ending = end && draftOf(end.ref);

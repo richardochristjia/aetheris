@@ -5,6 +5,7 @@ import {
   createSaver,
   draftValues,
   openDrafts,
+  pickedWords,
   restore,
 } from "../src/renderer/home/drafts";
 import { type DraftWrite, draftWrite, type TaskSummary } from "../src/shared/contracts";
@@ -108,4 +109,10 @@ test("a card draft is dropped only when its card is no longer open", () => {
     "card:unknown:x:1",
   ]);
   assert.equal(openDrafts(other, [task]), other);
+});
+
+test("picked options send their labels in the worker's order", () => {
+  const options = [{ label: "A" }, { label: "B" }, { label: "C" }];
+  assert.equal(pickedWords([2, 0, 9], options), "A, C");
+  assert.equal(pickedWords(undefined, options), "");
 });
