@@ -448,6 +448,7 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   const before = git(project, "status", "--porcelain");
   const { page, button } = await approveNotes(t, project, profile);
   await button("Allow once").click();
+  await page.getByRole("region", { name: "Task details" }).waitFor({ state: "hidden" });
   await showRecord(page);
   await button(/^Workflow$/).click();
   await page.getByText("Local branch · verified").waitFor();
@@ -581,6 +582,7 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   const { profile, project } = gitFixture(t);
   const { page, button } = await approveNotes(t, project, profile);
   await button("Allow once").click();
+  await page.getByRole("region", { name: "Task details" }).waitFor({ state: "hidden" });
   await showRecord(page);
   await button(/^Workflow$/).click();
   await page.getByText("Local branch · verified").waitFor();
