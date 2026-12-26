@@ -242,7 +242,7 @@ export class SessionManager {
     if (pending?.offer.revision !== revision) return;
     run.pending.delete(id);
     pending.resolve(reply);
-    this.send(run, { type: "expired", id, revision });
+    this.send(run, { type: "expired", id, revision, ...(run.ended && { ended: true }) });
     if (!run.ended && !run.pending.size) this.send(run, { type: "state", state: "active" });
   }
 
