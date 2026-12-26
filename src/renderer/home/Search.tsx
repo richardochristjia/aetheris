@@ -29,7 +29,7 @@ export function Search({
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string>();
-  const [cards, setCards] = useState<{ query: string; matches: CardMatch[] }>();
+  const [cards, setCards] = useState<{ query: string; matches: CardMatch[]; failed?: true }>();
   const needle = query.trim();
 
   useLayoutEffect(() => {
@@ -63,7 +63,9 @@ export function Search({
         (matches) => {
           if (!disposed) setCards({ query: needle, matches });
         },
-        () => {},
+        () => {
+          if (!disposed) setCards({ query: needle, matches: [], failed: true });
+        },
       );
     }, 120);
     return () => {
@@ -72,6 +74,8 @@ export function Search({
     };
   }, [needle]);
 
+  // Matches of an older query must not be shown.
+  const current = needle && cards?.query === needle ? cards : undefined;
   const found = searchTasks(tasks, needle);
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const groups: { name: string; heading: string; options: Option[] }[] = [
@@ -88,8 +92,7 @@ export function Search({
     {
       name: "cards",
       heading: "Cards",
-      // Matches of an older query must not be opened.
-      options: (needle && cards?.query === needle ? cards.matches : []).flatMap((match, i) => {
+      options: (current?.matches ?? []).flatMap((match, i) => {
         const task = byId.get(match.taskId);
         if (!task) return [];
         return {
@@ -119,6 +122,11 @@ export function Search({
   const active = options[at];
   const domId = (option: Option) => `${id}-${option.id}`;
   const activeId = active && domId(active);
+  const status = current?.failed
+    ? "Could not search the cards."
+    : needle && !current
+      ? "Searching…"
+      : !active && "No matches";
 
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
@@ -152,7 +160,7 @@ export function Search({
           }
         }}
       />
-      {active ? (
+      {active && (
         <div id={`${id}-list`} role="listbox" aria-label="Results" className="hm-search-list">
           {groups.map((group) => (
             // biome-ignore lint/a11y/useSemanticElements: a group of options, not of form fields
@@ -178,9 +186,10 @@ export function Search({
             </div>
           ))}
         </div>
-      ) : (
+      )}
+      {status && (
         <p role="status" className="hm-search-head">
-          No matches
+          {status}
         </p>
       )}
     </dialog>
