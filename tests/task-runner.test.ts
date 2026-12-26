@@ -1634,3 +1634,34 @@ test("closing a live request records Closed as done", async (t) => {
   await runner.close({ taskId: id, generation: 1, outcome: "done" });
   assert.deepEqual(history(runner, id), [["q:1", "question", "Closed as done"]]);
 });
+
+test("a quit stops a diff read in flight and leaves no copied index", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context, _text, spec) => {
+    assert.ok(spec.role === "worker");
+    writeFileSync(join(spec.worktree, "notes.txt"), "edited\n");
+    context.emit({ type: "text", text: "Report" });
+  });
+  const first = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(first, id).diff);
+  await first.shutdown();
+  // Git runs a clean filter on the edited file, so a slow one makes the startup read slow.
+  const started = join(fx.profile, "started");
+  git(fx.project, "config", "filter.slow.clean", `echo >> "${started}"; exec sleep 4`);
+  writeFileSync(join(fx.project, ".git/info/attributes"), "notes.txt filter=slow\n");
+  const temp = join(fx.profile, "tmp");
+  mkdirSync(temp);
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = temp;
+  t.after(() => {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+  });
+  const second = await fx.launch();
+  await until(() => existsSync(started) && readdirSync(temp).length > 0);
+  const from = Date.now();
+  await second.shutdown();
+  assert.ok(Date.now() - from < 2000, `the quit took ${Date.now() - from} ms`);
+  assert.deepEqual(readdirSync(temp), []);
+});

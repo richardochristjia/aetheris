@@ -158,6 +158,7 @@ export class TaskRunner {
   private readonly diffs = new Map<string, TaskDiff>();
   private readonly paths = new Map<string, readonly string[]>();
   private readonly reads = new Map<string, Promise<unknown>>();
+  private readonly cancelReads = new AbortController();
   // A refresh asked for mid-flight may miss the latest edits, so it reruns once after.
   private readonly dirty = new Set<string>();
   private tick: NodeJS.Timeout | undefined;
@@ -309,7 +310,7 @@ export class TaskRunner {
       this.dirty.add(taskId);
       return;
     }
-    const read = diffSummary(task.worktree, task.base);
+    const read = diffSummary(task.worktree, task.base, this.cancelReads.signal);
     this.reads.set(taskId, read);
     try {
       const { paths, ...diff } = await read;
@@ -834,10 +835,12 @@ export class TaskRunner {
     this.closing = true;
     this.syncTick();
     this.cancelQuestions.abort();
+    // Quitting must not wait for Git: on a large worktree one read takes tens of seconds.
+    this.cancelReads.abort();
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
     await Promise.allSettled(this.retiring.values());
-    // A diff read writes into the repository: don't leave one running behind the app.
+    // A stopped read still has its copied index to remove.
     await Promise.allSettled(this.reads.values());
     this.store.interruptRunning();
     this.store.close();
