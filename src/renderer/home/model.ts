@@ -806,11 +806,18 @@ export type StackEntry =
       taskId: string;
       /** The card whose key opened this record: Hide returns to it. */
       from?: string;
+      /** When a search result asked for the Cards tab. */
+      asked?: number;
     };
 export type StackItem = Card | (StackEntry & { task?: TaskSummary });
 
 /** One record per task: an open one is replaced and moves to the front; `from` names the card that opened it. */
-export function openRecord(entries: StackEntry[], task: TaskSummary, from?: string): StackEntry[] {
+export function openRecord(
+  entries: StackEntry[],
+  task: TaskSummary,
+  from?: string,
+  asked?: number,
+): StackEntry[] {
   const id = `record:${task.id}`;
   const entry: StackEntry = {
     kind: "record",
@@ -820,6 +827,7 @@ export function openRecord(entries: StackEntry[], task: TaskSummary, from?: stri
     title: firstLine(task.brief, task.key),
     taskId: task.id,
     ...(from ? { from } : {}),
+    ...(asked ? { asked } : {}),
   };
   return [entry, ...entries.filter((e) => e.id !== id)];
 }
