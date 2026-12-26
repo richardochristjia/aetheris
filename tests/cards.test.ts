@@ -243,6 +243,15 @@ test("find treats % and _ as words and returns the matching line", (t) => {
   assert.deepEqual(cards.find("%Intro"), []);
 });
 
+test("find ignores case for accented letters too", (t) => {
+  const { cards, task } = store(t);
+  const id = task();
+  cards.sync(id, 1, view({ reply, text: "Über careful" }));
+  cards.answer(id, 1, "chat:1", "Keep the Ölder dates");
+  assert.equal(cards.find("über")[0]?.line, "Über careful");
+  assert.equal(cards.find("ÖLDER")[0]?.line, "Keep the Ölder dates");
+});
+
 test("a broken row is skipped, and the newest reply is read open or closed", (t) => {
   const { cards, task, raw } = store(t);
   const id = task();
