@@ -22,6 +22,10 @@ const offerLabel = {
 export const endCard = (task: TaskSummary) =>
   task.conversation ? undefined : task.cards?.find((card) => card.kind === "end");
 
+/** A reader's answer in the store: its card and its label must agree on it. */
+export const hasStoredAnswer = (task: TaskSummary) =>
+  Boolean(task.readOnly && (task.answer || task.answerHasAttachments));
+
 /** What a task has open for the user. Decisions count as waiting even when their card is hidden. */
 export function openFor(
   task: TaskSummary,
@@ -41,8 +45,7 @@ export function openFor(
   if (offer) return found(offerLabel[offer.kind], true, cardRef(offer));
   const end = endCard(task);
   if (end) {
-    if (task.readOnly && (task.answer || task.answerHasAttachments))
-      return found("Read answer", false, end.ref);
+    if (hasStoredAnswer(task)) return found("Read answer", false, end.ref);
     if (task.state === "failed") return found("See what failed", false, end.ref);
     if (task.state === "interrupted") return found("Continue or drop", false, end.ref);
   }

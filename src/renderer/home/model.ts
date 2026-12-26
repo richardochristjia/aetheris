@@ -22,7 +22,15 @@ import {
   type Selection,
 } from "../../shared/session";
 import { modelKey } from "./panels";
-import { attention, endCard, openFor, overlapFiles, stateWord, waitsOnUser } from "../task-labels";
+import {
+  attention,
+  endCard,
+  hasStoredAnswer,
+  openFor,
+  overlapFiles,
+  stateWord,
+  waitsOnUser,
+} from "../task-labels";
 
 export const DEG = Math.PI / 180;
 
@@ -995,7 +1003,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const end = endCard(task);
   if (end) {
     // The id comes from the stored ref: a refused Continue must not make a new card.
-    if (task.readOnly && (task.answer || task.answerHasAttachments))
+    if (hasStoredAnswer(task))
       return [
         {
           ...cardBase(task, end.ref),
