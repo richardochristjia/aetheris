@@ -4,6 +4,7 @@ import {
   type CardKind,
   cardKind,
   type CardMatch,
+  cardMatchLimit,
   type CardRecord,
   type SavedView,
   type TaskDiff,
@@ -257,7 +258,7 @@ export class CardStore {
     return this.db
       .prepare(`SELECT taskId, ref, text, answer FROM cards
         WHERE holds(text, ?1) OR holds(answer, ?1)
-        ORDER BY at DESC, rowid DESC LIMIT 20`)
+        ORDER BY at DESC, rowid DESC LIMIT ${cardMatchLimit}`)
       .all(needle)
       .map((row) => {
         const { taskId, ref, text, answer } = cardRow

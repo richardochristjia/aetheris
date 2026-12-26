@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { CardMatch, TaskSummary } from "../../shared/contracts";
+import { type CardMatch, cardMatchLimit, type TaskSummary } from "../../shared/contracts";
 import { SECTIONS, type SettingsSection } from "../Settings";
 import { stateWord } from "../task-labels";
 import { briefTitle, searchSections, searchTasks } from "./model";
@@ -91,7 +91,8 @@ export function Search({
     },
     {
       name: "cards",
-      heading: "Cards",
+      heading:
+        current?.matches.length === cardMatchLimit ? `Cards · newest ${cardMatchLimit}` : "Cards",
       options: (current?.matches ?? []).flatMap((match, i) => {
         const task = byId.get(match.taskId);
         if (!task) return [];

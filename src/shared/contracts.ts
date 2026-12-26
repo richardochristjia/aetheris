@@ -221,6 +221,8 @@ export interface CardRecord {
   diff?: TaskDiff;
   answer?: string;
 }
+/** Card search returns this many matches at most, the newest. */
+export const cardMatchLimit = 20;
 export interface CardMatch {
   taskId: string;
   ref: string;

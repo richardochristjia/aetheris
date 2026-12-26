@@ -4238,6 +4238,14 @@ test("desktop: search finds tasks that Done and the rail no longer list", async 
   const old = insert("Rotate the signing key", "completed");
   for (let i = 0; i < 9; i++) insert(`Finished ${i}`, "completed");
   insert("Migrate the archive", "failed");
+  const noisy = insert("Finished 9", "completed");
+  for (let i = 1; i <= 21; i++)
+    store.cards.sync(noisy, i, {
+      offers: [],
+      reply: { id: `r${i}`, revision: 1 },
+      text: `Common words ${i}`,
+    });
+  store.cards.close(noisy);
   store.close();
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
@@ -4264,6 +4272,12 @@ test("desktop: search finds tasks that Done and the rail no longer list", async 
   await page.getByRole("option", { name: /Migrate the archive/ }).waitFor();
   await again.press("Enter");
   await recordOf(page).getByRole("heading", { name: "Migrate the archive" }).waitFor();
+
+  await search(page, "common words");
+  const found = page.getByRole("group", { name: "Cards · newest 20" });
+  await found.getByRole("option", { name: /Common words 21/ }).waitFor();
+  assert.equal(await found.getByRole("option").count(), 20);
+  await page.keyboard.press("Escape");
 
   await search(page, "nothing has these words");
   await page.getByRole("dialog", { name: "Search" }).getByText("No matches").waitFor();
