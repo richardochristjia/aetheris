@@ -1496,16 +1496,20 @@ test("a turn cut off by a quit leaves one card that waits", async (t) => {
 
 test("a failure keeps its cause, and a refused Continue keeps the card", async (t) => {
   const fx = cardFixture(t);
+  const key = `sk-${"a1".repeat(10)}`;
   fx.scenario(async () => {
-    throw new SessionError("The usage limit was reached.");
+    throw new SessionError(`The usage limit was reached for ${key}.`);
   });
   const first = await fx.launch();
   const id = await fx.start();
   await until(() => taskOf(first, id).state === "failed");
+  const cause = "The usage limit was reached for [credential].";
+  assert.equal(taskOf(first, id).issue, cause);
 
   const second = await fx.relaunch();
   assert.equal(taskOf(second, id).state, "failed");
-  assert.equal(taskOf(second, id).issue, "The usage limit was reached.");
+  assert.equal(taskOf(second, id).issue, cause);
+  assert.ok(!JSON.stringify(second.listCards(id)).includes(key));
   assert.deepEqual(history(second, id), [["end:1", "end", null]]);
   const discover = fx.adapter.discover;
   fx.adapter.discover = async () => ({ backend: "pi", options: [] });
