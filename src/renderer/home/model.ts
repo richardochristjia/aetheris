@@ -949,7 +949,7 @@ function cardBase(task: TaskSummary, ref: string) {
 
 function offerCard(task: TaskSummary, offer: Offer): TaskCard {
   const base = cardBase(task, cardRef(offer));
-  const stamp = `${offer.id}:${offer.revision}`;
+  const stamp = base.ref;
   const id = cardId(task.id, offer.kind, offer.id, offer.revision);
   const name = CREW_NAMES[task.crew];
   switch (offer.kind) {
@@ -1023,7 +1023,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   if (!view?.reply) return [];
   const base = cardBase(task, cardRef(view.reply));
   const reply = canReply(task) ? view.reply : undefined;
-  const stamp = `${view.reply.id}:${view.reply.revision}`;
+  const stamp = base.ref;
   const work = (task.diff?.files.length ?? 0) > 0;
   const status = task.workflow?.delivery?.status;
   const delivered = status === "reported" || status === "verified";
