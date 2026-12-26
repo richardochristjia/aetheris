@@ -4247,3 +4247,18 @@ test("desktop: search finds tasks that Done and the rail no longer list", async 
   await page.getByRole("dialog", { name: "Search" }).getByText("No matches").waitFor();
   await app.close();
 });
+
+test("desktop: a saved step question resumes with its question quoted", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  await startFrom(first.page, first.button, "Prepare changes [ask]", "claude", "forge");
+  await first.page.getByRole("radio", { name: /Drop/ }).waitFor();
+  await first.app.close();
+  const { app, page } = await launchWorkflow(t, project, profile);
+  await page.getByRole("radio", { name: /Drop/ }).click();
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await until(page, (all) => !!all[0]?.conversation?.text.includes("Drop"));
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.match(task.conversation?.text ?? "", /You asked "Keep the dates\?"\. My answer: Drop/);
+  await app.close();
+});
