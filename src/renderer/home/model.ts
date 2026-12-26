@@ -360,6 +360,33 @@ export function crewName(task: TaskSummary) {
   return `${task.key}, ${CREW_NAMES[task.crew]}`;
 }
 
+// ---- Search ----------------------------------------------------------------------------------
+
+export const SEARCH_TASKS = 8;
+const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+const hasAll = (text: string, words: readonly string[]) =>
+  words.every((word) => text.toLowerCase().includes(word));
+
+/** Tasks whose key or title hold every word: an exact key first, then the newest. */
+export function searchTasks(tasks: readonly TaskSummary[], query: string) {
+  const words = wordsOf(query);
+  const key = query.trim().toLowerCase();
+  const exact = (task: TaskSummary) => Number(task.key.toLowerCase() === key);
+  const found = tasks
+    .filter((task) => hasAll(`${task.key}\n${briefTitle(task.brief)}`, words))
+    .sort((a, b) => exact(b) - exact(a) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  return { tasks: found.slice(0, SEARCH_TASKS), more: Math.max(0, found.length - SEARCH_TASKS) };
+}
+
+/** Settings sections whose name holds every word; an empty query names none. */
+export function searchSections<T extends { label: string }>(
+  sections: readonly T[],
+  query: string,
+): T[] {
+  const words = wordsOf(query);
+  return words.length ? sections.filter((section) => hasAll(section.label, words)) : [];
+}
+
 // ---- Activity --------------------------------------------------------------------------------
 
 export const MAX_ACTIVITY = 20;

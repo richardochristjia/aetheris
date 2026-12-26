@@ -1,6 +1,5 @@
 import {
   type Dispatch,
-  type RefObject,
   type SetStateAction,
   type SubmitEvent,
   useEffect,
@@ -46,7 +45,6 @@ export function ChatBar({
   question,
   onQuestion,
   onShowCard,
-  inputRef,
   onThinking,
   onUnavailable,
   onProposal,
@@ -66,7 +64,6 @@ export function ChatBar({
   onQuestion: (question: string) => void;
   /** Brings a task's card to the front of the stack. */
   onShowCard: (taskId: string) => void;
-  inputRef: RefObject<HTMLInputElement | null>;
   onThinking: (thinking: boolean) => void;
   /** No First Mate model is signed in, so Xenon cannot answer. */
   onUnavailable: (unavailable: boolean) => void;
@@ -378,7 +375,6 @@ export function ChatBar({
           ))}
         </select>
         <input
-          ref={inputRef}
           className="hm-input"
           type="text"
           aria-label="Message Xenon"

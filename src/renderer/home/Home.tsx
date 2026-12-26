@@ -52,6 +52,7 @@ import {
 } from "./model";
 import { type PanelId, type PanelsSetting, parseFocus, railPanels } from "./panels";
 import { ProposalCard } from "./ProposalCard";
+import { Search } from "./Search";
 import { TasksPanel } from "./TasksPanel";
 import { TopBar } from "./TopBar";
 import type { StackDisplay } from "./useStackMotion";
@@ -85,7 +86,7 @@ export function Home({
   /** Stores every draft that changed. */
   save: (values: Record<string, unknown>) => void;
 }) {
-  const chatInput = useRef<HTMLInputElement>(null);
+  const [searching, setSearching] = useState(false);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [registryLoaded, setRegistryLoaded] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -189,22 +190,24 @@ export function Home({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (expanded || document.querySelector(".under-settings")) return;
+      if (document.querySelector(".under-settings") || searching) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() === "o" && firstRun) {
+      if (event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearching(true);
+      } else if (expanded) {
+        return;
+      } else if (event.key.toLowerCase() === "o" && firstRun) {
         event.preventDefault();
         register();
       } else if (event.key === ".") {
         event.preventDefault();
         toggleRails();
-      } else if (event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        chatInput.current?.focus();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleRails, firstRun, register, expanded]);
+  }, [toggleRails, firstRun, register, expanded, searching]);
 
   const addProposal = useCallback(
     async (found: Omit<Proposal, "id" | "question">, question: string) => {
@@ -534,6 +537,16 @@ export function Home({
     <main className="hm-home">
       <Backdrop />
       <h1 className="hm-sr">Home</h1>
+      {/* Outside `.hm-background`, which is inert while a card is expanded. */}
+      {searching && (
+        <Search
+          tasks={live ?? []}
+          onClose={() => setSearching(false)}
+          onTask={open}
+          onCard={(taskId) => open(taskId, undefined, Date.now())}
+          onSettings={onSettings}
+        />
+      )}
       <div className="hm-background" inert={expanded}>
         <TopBar
           firstRun={firstRun}
@@ -545,7 +558,7 @@ export function Home({
           onFocus={changeFocus}
           onSettings={() => onSettings()}
           onNewTask={live && !firstRun ? () => newTask() : undefined}
-          onFocusChat={() => chatInput.current?.focus()}
+          onSearch={() => setSearching(true)}
         />
       </div>
       <div className="hm-body">
@@ -661,7 +674,6 @@ export function Home({
                 onQuestion={setAsk}
                 onShowCard={showCard}
                 onTurns={setTurns}
-                inputRef={chatInput}
                 onThinking={setThinking}
                 onUnavailable={setUnavailable}
                 onProposal={addProposal}
