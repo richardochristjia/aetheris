@@ -85,6 +85,9 @@ function record(project: string, worktree: string): Task {
   };
 }
 
+// Undoes version 10; every older store is built from the latest one.
+const beforeCards = "DROP TABLE cards; DROP TABLE drafts; ALTER TABLE tasks DROP COLUMN endedAt; ";
+
 // TaskStore always migrates to the latest schema, so older stores are built by hand.
 function oldStore(profile: string, version: number, projects: string[] = []) {
   mkdirSync(join(profile, "tasks"), { recursive: true });
@@ -159,11 +162,11 @@ test("v4 tasks default to writable on upgrade", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4",
+    `${beforeCards}DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN readOnly; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 4`,
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 9);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -177,7 +180,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   }
 });
 
-test("a v5 store upgrades to v9 with tasks intact and saves one answer", (t) => {
+test("a v5 store upgrades to v10 with tasks intact and saves one answer", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -187,11 +190,11 @@ test("a v5 store upgrades to v9 with tasks intact and saves one answer", (t) => 
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5",
+    `${beforeCards}DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN answer; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 5`,
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 9);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
   assert.equal(upgraded.list().length, 1);
   assert.equal(upgraded.list()[0].answer, undefined);
   // A task made before v7 has no start time; nothing invents one.
@@ -213,7 +216,7 @@ test("a v6 store keeps its saved answer without inventing timestamps", (t) => {
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6",
+    `${beforeCards}DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; ALTER TABLE tasks DROP COLUMN createdAt; ALTER TABLE tasks DROP COLUMN answeredAt; PRAGMA user_version = 6`,
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
@@ -238,7 +241,7 @@ test("a new task records when it was created", (t) => {
 test("a store from a newer version is rejected untouched", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-version-future-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 10);
+  oldStore(profile, 11);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);
@@ -345,7 +348,7 @@ test("v8 migration keeps independent rotation and legacy origin rows", (t) => {
   original.saveAnswer(first.id, first.generation, "Settled answer");
   original.close();
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
-  db.exec("ALTER TABLE tasks DROP COLUMN originTaskId; PRAGMA user_version = 8");
+  db.exec(`${beforeCards}ALTER TABLE tasks DROP COLUMN originTaskId; PRAGMA user_version = 8`);
   db.close();
   const store = new TaskStore(profile);
   const child = record(repository.path, "/w/child");
@@ -497,12 +500,14 @@ test("a v7 store preserves answers, replaces only its owner's latest attachment 
   setup.close();
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   db.exec(
-    "DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; PRAGMA user_version = 7",
+    `${beforeCards}DROP TABLE attachments; ALTER TABLE tasks DROP COLUMN originTaskId; ALTER TABLE tasks DROP COLUMN answerAttachmentId; PRAGMA user_version = 7`,
   );
   db.close();
 
   const first = new TaskStore(profile);
   assert.equal(first.list().find(({ id }) => id === task.id)?.answer, "Kept on upgrade");
+  // The upgrade marks tasks left running as interrupted; start this one again.
+  first.update(task.id, 1, { state: "active" });
   const image = {
     id: randomUUID(),
     kind: "image",
@@ -538,4 +543,74 @@ test("a v7 store preserves answers, replaces only its owner's latest attachment 
   second.update(task.id, 1, { state: "stopped" });
   assert.equal(second.saveAttachments(task.id, 1, [snapshot]), undefined);
   assert.deepEqual(saved()?.attachments, [replacement.image]);
+});
+
+test("a v9 store keeps its tasks and settings, and no old task waits on the user", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v9-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const original = new TaskStore(profile);
+  const states = [
+    "prepared",
+    "starting",
+    "active",
+    "awaiting-input",
+    "completed",
+    "stopped",
+    "interrupted",
+    "failed",
+  ] as const;
+  for (const state of states) original.insert({ ...record("/repo", `/w/${state}`), state });
+  const question = { ...record("/repo", "/w/q"), readOnly: true, state: "interrupted" as const };
+  original.insert(question);
+  original.saveAnswer(question.id, 1, "Old answer");
+  original.setSetting("focus", JSON.stringify({ kept: true }));
+  const before = original.list();
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  t.after(() => db.close());
+  db.exec(`${beforeCards}PRAGMA user_version = 9`);
+
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  store.interruptRunning();
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
+  assert.equal(store.getSetting("focus"), '{"kept":true}');
+  assert.deepEqual(
+    store.list().map(({ endedAt, state, recovery, ...task }) => task),
+    before.map(({ state, recovery, ...task }) => task),
+  );
+  assert.deepEqual(
+    store.list().map((task) => task.state),
+    before.map((task) =>
+      ["starting", "active", "awaiting-input"].includes(task.state) ? "interrupted" : task.state,
+    ),
+  );
+  assert.ok(store.list().every((task) => task.endedAt === (task.answeredAt ?? task.createdAt)));
+  assert.equal(store.cards.open().size, 0);
+  const [card, ...rest] = store.cards.all(question.id);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([card.ref, card.kind, card.text], ["answer:1", "reply", "Old answer"]);
+  assert.equal(card.closedAt, card.at);
+});
+
+test("endedAt is set while a task is closed and cleared when it continues", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-ended-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  const task = { ...record("/repo", "/w1"), state: "active" as const };
+  store.insert(task);
+  const endedAt = () => store.list()[0].endedAt;
+  assert.equal(endedAt(), undefined);
+  store.update(task.id, 1, { state: "completed" });
+  const first = endedAt();
+  assert.equal(typeof first, "number");
+  store.update(task.id, 1, { sessionRef: "x" });
+  assert.equal(endedAt(), first);
+  store.update(task.id, 1, { generation: 2, state: "starting" });
+  assert.equal(endedAt(), undefined);
+  store.update(task.id, 2, { state: "stopped" });
+  assert.equal(typeof endedAt(), "number");
+  store.update(task.id, 2, { state: "interrupted" });
+  assert.equal(endedAt(), undefined);
 });

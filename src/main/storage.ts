@@ -9,6 +9,7 @@ import {
   backend,
   type Crew,
   type FindingsSource,
+  isRunning,
   type Repository,
   type TaskSummary,
   taskMode,
@@ -18,6 +19,7 @@ import {
 } from "../shared/contracts";
 import { attachmentLimits, attachmentSet } from "../shared/session";
 import type { ImageSnapshot } from "./attachments";
+import { CardStore } from "./cards";
 import type { EvidenceBaseline } from "./evidence";
 import { displayName, folderOf, prefixFor } from "./repositories";
 
@@ -59,6 +61,7 @@ export function reference(value: unknown, backend: Task["backend"]) {
 // Only the utility process opens this database. A complete task is one atomic row.
 export class TaskStore {
   private readonly db: DatabaseSync;
+  readonly cards: CardStore;
 
   constructor(profile: string) {
     const directory = join(profile, "tasks");
@@ -102,7 +105,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 9) {
+      } else if (version > 10) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -147,10 +150,35 @@ export class TaskStore {
           PRAGMA user_version = 9;
         `),
         );
+      // Tasks left running by an older version count as interrupted before cards existed, so
+      // they get none. Stored answers become closed cards, which wait on nobody.
+      if (version <= 9)
+        this.transaction(() =>
+          this.db.exec(`
+          UPDATE tasks SET state = 'interrupted' WHERE state IN ('starting','active','awaiting-input');
+          ALTER TABLE tasks ADD COLUMN endedAt INTEGER;
+          UPDATE tasks SET endedAt = coalesce(answeredAt, createdAt);
+          CREATE TABLE cards (
+            taskId TEXT NOT NULL REFERENCES tasks(id), generation INTEGER NOT NULL, ref TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('permission','question','plan','reply','end')),
+            text TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', at INTEGER NOT NULL,
+            closedAt INTEGER, answer TEXT, hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+            PRIMARY KEY (taskId, generation, ref)
+          ) STRICT;
+          CREATE INDEX cards_open ON cards(taskId) WHERE closedAt IS NULL;
+          CREATE TABLE drafts (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+          INSERT INTO cards (taskId, generation, ref, kind, text, at, closedAt)
+            SELECT id, generation, 'answer:1', 'reply', answer,
+              coalesce(answeredAt, createdAt, 0), coalesce(answeredAt, createdAt, 0)
+            FROM tasks WHERE readOnly = 1 AND length(trim(answer)) > 0;
+          PRAGMA user_version = 10;
+        `),
+        );
     } catch (error) {
       this.db.close();
       throw error;
     }
+    this.cards = new CardStore(this.db, (work) => this.transaction(work));
   }
 
   private transaction<T>(work: () => T): T {
@@ -362,7 +390,8 @@ export class TaskStore {
       const result = this.db
         .prepare(`UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
         provider = $provider, account = $account, model = $model, generation = generation + 1,
-        sessionRef = NULL, workflow = NULL, answerAttachmentId = NULL, state = 'starting'
+        sessionRef = NULL, workflow = NULL, answerAttachmentId = NULL, state = 'starting',
+        endedAt = NULL
         WHERE id = $id AND generation = $expected AND readOnly = 1
           AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
           AND length(trim(answer)) > 0`)
@@ -457,7 +486,7 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
-        t.createdAt, t.answeredAt, t.answerAttachmentId, t.originTaskId,
+        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId,
         (SELECT json_group_array(json(a.metadata) ORDER BY a.position)
           FROM attachments a WHERE a.taskId = t.id) AS attachments,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
@@ -471,6 +500,7 @@ export class TaskStore {
           answer,
           createdAt,
           answeredAt,
+          endedAt,
           attachments,
           answerAttachmentId,
           originTaskId,
@@ -493,6 +523,7 @@ export class TaskStore {
           if (typeof createdAt === "number") result.createdAt = createdAt;
           if (typeof answeredAt === "number" && (result.answer || result.answerHasAttachments))
             result.answeredAt = answeredAt;
+          if (typeof endedAt === "number") result.endedAt = endedAt;
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
           return result;
@@ -510,16 +541,19 @@ export class TaskStore {
     const next = task.parse({ ...current, ...changes });
     if (next.generation < expectedGeneration) throw new Error("Stale task");
     const result = this.db
-      .prepare(`UPDATE tasks SET state = ?, sessionRef = ?, generation = ?
-      WHERE id = ? AND generation = ?`)
-      .run(next.state, next.sessionRef, next.generation, id, expectedGeneration);
+      .prepare(`UPDATE tasks SET state = ?1, sessionRef = ?2, generation = ?3,
+      endedAt = CASE WHEN ?1 IN ('completed', 'stopped') THEN coalesce(endedAt, ?4) END
+      WHERE id = ?5 AND generation = ?6`)
+      .run(next.state, next.sessionRef, next.generation, Date.now(), id, expectedGeneration);
     if (result.changes !== 1) throw new Error("Stale task");
   }
 
   interruptRunning() {
     // Also repair helpers after a crash between writing the terminal state
     // and closing its observer. A saved checkpoint never proves liveness.
-    for (const { id, generation, workflow } of this.list()) {
+    for (const { id, generation, state, workflow } of this.list()) {
+      // A crash leaves no last event, so the cards are settled here.
+      if (isRunning(state)) this.cards.settle(id, generation, "interrupted");
       if (!workflow || (workflow.saved && !workflow.helpers.some((h) => h.state === "running")))
         continue;
       for (const helper of workflow.helpers)
