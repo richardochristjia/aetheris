@@ -574,3 +574,28 @@ test("a new Home ask supersedes the old one and shutdown cancels it", async (t) 
   await cancelled;
   await assert.rejects(runner.askHome(home), /shutting down/);
 });
+
+test("facts name what waits without a live session, and no unclear wait for a reply", () => {
+  const offer = { id: "q", revision: 1, kind: "question" as const, text: "confidential" };
+  const saved = { ...task, conversation: undefined, state: "interrupted" as const };
+  assert.equal(
+    factsFor({ ...saved, saved: { offers: [offer], text: "" } }).decisions,
+    "Pending: question.",
+  );
+  const card = { ref: "end:1", kind: "end" as const, hidden: false, at: 1 };
+  assert.equal(factsFor({ ...saved, cards: [card] }).decisions, "Waiting for the user on Home.");
+  assert.equal(factsFor({ ...saved, cards: [{ ...card, hidden: true }] }).decisions, undefined);
+  assert.equal(
+    factsFor({
+      ...task,
+      conversation: {
+        session: { taskId: task.id, backend: "pi", sessionId: "s", generation: 1 },
+        offers: [],
+        reply: { id: "r", revision: 1 },
+        text: "done",
+        checkSession: true,
+      },
+    }).decisions,
+    undefined,
+  );
+});
