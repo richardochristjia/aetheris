@@ -427,9 +427,12 @@ async function approveNotes(t: TestContext, project: string, profile: string) {
   const detail = page.getByRole("region", { name: "Task details" });
   await detail.getByLabel("Your answer").fill("Keep the dates");
   await detail.getByRole("button", { name: "Send answer" }).click();
-  // Each new card comes to the front of the stack, so bring the record back before using it.
+  // Each new card comes to the front of the stack, so bring the record back before using it,
+  // and only once the card has come, or it would hide the record again.
+  await detail.waitFor({ state: "hidden" });
   await showRecord(page);
   await detail.getByRole("button", { name: "Approve plan" }).click();
+  await detail.waitFor({ state: "hidden" });
   await showRecord(page);
   await detail.getByText("Allow Edit?").waitFor();
   await button(/^Workflow$/).click();
