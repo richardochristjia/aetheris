@@ -11,7 +11,7 @@ import {
   type HomeReplyFailure,
   type TaskSummary,
 } from "../shared/contracts";
-import type { SessionKey } from "../shared/session";
+import { cardRef, type SessionKey } from "../shared/session";
 import { SessionError, SessionManager, type SessionAdapter } from "./session/manager";
 import { maskCredentialFields } from "./masking";
 import { stepNames } from "./workflow";
@@ -26,18 +26,22 @@ export function factsFor(task: TaskSummary) {
     session: `Worker: ${task.backend}. State: ${task.state}.`,
     workflow: `Phase: ${workflow?.phase ?? task.mode}.`,
   };
-  const pending = new Set<string>(view?.offers.map((offer) => offer.kind));
+  // A Continue on its way still has its old cards in the store: the task is working.
+  const starting = !conversation && task.state === "starting";
+  const pending = new Set<string>(starting ? [] : view?.offers.map((offer) => offer.kind));
+  // Else the report, or the failed or cut-off turn, whose card is not hidden.
+  const ref = view?.reply ? cardRef(view.reply) : undefined;
+  const waits =
+    !starting &&
+    task.cards?.some(
+      (card) => !card.hidden && (card.ref === ref || (!conversation && card.kind === "end")),
+    );
   if (conversation?.review) pending.add("review");
   if (pending.size) facts.decisions = `Pending: ${[...pending].join(", ")}.`;
   // Every finished turn asks for a check; only one without a reply is unclear.
+  else if (waits) facts.decisions = "Waiting for the user on Home.";
   else if (conversation?.checkSession && !conversation.reply)
     facts.decisions = "Unclear wait. Check the session.";
-  else if (
-    !view &&
-    (task.state === "failed" || task.state === "interrupted") &&
-    task.cards?.some((card) => !card.hidden)
-  )
-    facts.decisions = "Waiting for the user on Home.";
   if (!workflow) return facts;
   if (workflow.saved)
     facts.history = "Checkpoints and delivery are saved observations, not live verification.";

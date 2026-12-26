@@ -575,27 +575,42 @@ test("a new Home ask supersedes the old one and shutdown cancels it", async (t) 
   await assert.rejects(runner.askHome(home), /shutting down/);
 });
 
-test("facts name what waits without a live session, and no unclear wait for a reply", () => {
+test("facts name what waits, and no unclear wait for a reply", () => {
   const offer = { id: "q", revision: 1, kind: "question" as const, text: "confidential" };
   const saved = { ...task, conversation: undefined, state: "interrupted" as const };
   assert.equal(
     factsFor({ ...saved, saved: { offers: [offer], text: "" } }).decisions,
     "Pending: question.",
   );
-  const card = { ref: "end:1", kind: "end" as const, hidden: false, at: 1 };
-  assert.equal(factsFor({ ...saved, cards: [card] }).decisions, "Waiting for the user on Home.");
-  assert.equal(factsFor({ ...saved, cards: [{ ...card, hidden: true }] }).decisions, undefined);
-  assert.equal(
-    factsFor({
-      ...task,
-      conversation: {
-        session: { taskId: task.id, backend: "pi", sessionId: "s", generation: 1 },
-        offers: [],
-        reply: { id: "r", revision: 1 },
-        text: "done",
-        checkSession: true,
-      },
-    }).decisions,
-    undefined,
-  );
+  const reply = { id: "r", revision: 1 };
+  const live = {
+    ...task,
+    conversation: {
+      session: { taskId: task.id, backend: "pi" as const, sessionId: "s", generation: 1 },
+      offers: [],
+      reply,
+      text: "done",
+      checkSession: true,
+    },
+  };
+  const view = { offers: [], reply, text: "done" };
+  const home = "Waiting for the user on Home.";
+  const end = { ref: "end:1", kind: "end" as const, hidden: false, at: 1 };
+  const report = { ref: "r:1", kind: "reply" as const, hidden: false, at: 1 };
+  const completed = { ...saved, state: "completed" as const };
+  for (const [name, waiting, card] of [
+    ["cut off", saved, end],
+    ["saved report", { ...saved, saved: view }, report],
+    ["finished report", { ...completed, saved: view }, report],
+    ["live report", live, report],
+  ] as const) {
+    assert.equal(factsFor({ ...waiting, cards: [card] }).decisions, home, name);
+    const hidden = { ...waiting, cards: [{ ...card, hidden: true }] };
+    assert.equal(factsFor(hidden).decisions, undefined, name);
+  }
+  // A card the live view no longer shows, and one a Continue is replacing, do not wait.
+  const talking = { ...live, conversation: { ...live.conversation, reply: undefined } };
+  assert.notEqual(factsFor({ ...talking, cards: [report] }).decisions, home);
+  const starting = { ...saved, state: "starting" as const, cards: [end] };
+  assert.equal(factsFor(starting).decisions, undefined);
 });
