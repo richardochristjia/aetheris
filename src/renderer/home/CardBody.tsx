@@ -15,6 +15,7 @@ import { errorText } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
+import type { DraftHandle } from "./drafts";
 import { parseForgeQuestions } from "./forge-questions";
 import {
   CREW_NAMES,
@@ -32,7 +33,7 @@ import { ResultView } from "./ResultView";
 import { parseReport } from "./result-report";
 
 /** What Home hands a task card's body. Bodies never touch Home's state directly. */
-export interface CardApi {
+export interface CardApi extends DraftHandle {
   /** An answer went through: the card reads "Sent · X is working" until its next snapshot or 2 s. */
   sent: boolean;
   /** The worker replaced the card's content (a new plan) after the card first appeared. */
@@ -67,10 +68,11 @@ export function CardBody({
   const [chatView, setChatView] = useState<"Card" | "Chat">("Chat");
   const [chatIntroduced, setChatIntroduced] = useState(false);
   if (chat && !chatIntroduced) setChatIntroduced(true);
-  const [text, setText] = useState("");
+  const text = api.draft.text ?? "";
+  const setText = (text: string) => api.edit({ text });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [selected, setSelected] = useState<number[]>([]);
+  const selected = api.draft.picked ?? [];
   // The tab belongs to one offer stamp: a revised plan opens on Overview again.
   const [picked, setPicked] = useState<{ stamp: string; id: PlanTabId }>({
     stamp: "",
@@ -102,8 +104,6 @@ export function CardBody({
     setError(undefined);
     try {
       await request();
-      // A revised plan keeps this card mounted: sent words must not travel with its Approve.
-      if (sentText) setText("");
       if (notify) api.answered(sentText);
     } catch (reason) {
       setError(errorText(reason, "Check the task and try again."));
@@ -113,17 +113,21 @@ export function CardBody({
   }
   const respond = (answer: Answer, sentText?: string) => {
     if (!conversation) return Promise.resolve();
-    return run(() => window.aetheris.respond({ session: conversation.session, answer }), sentText);
+    return run(async () => {
+      await window.aetheris.respond({ session: conversation.session, answer });
+      // A revised plan keeps this card mounted: sent words must not travel with its Approve.
+      api.edit();
+    }, sentText);
   };
   const offer = "offer" in card ? card.offer : card.kind === "failure" ? undefined : card.reply;
   // A saved card has no live session: Continue starts one with the words as its first prompt.
   const say = (words: string) => {
     if (card.saved) {
       const { id: taskId, generation } = card.task;
-      return run(
-        () => window.aetheris.resume({ taskId, generation, text: words, card: card.ref }),
-        words,
-      );
+      return run(async () => {
+        await window.aetheris.resume({ taskId, generation, text: words, card: card.ref });
+        api.edit();
+      }, words);
     }
     return offer && respond({ ...key(offer), kind: "question", text: words }, words);
   };
@@ -192,6 +196,8 @@ export function CardBody({
         busy={busy}
         name={name}
         footer={flowFoot}
+        draft={api.draft}
+        onDraft={api.edit}
         onSend={(reply) => void say(reply)}
       />
     );
@@ -294,13 +300,13 @@ export function CardBody({
       const labels = [...selected].sort((x, y) => x - y).map((i) => options?.[i]?.label ?? "");
       const chosen = typed || labels.filter(Boolean).join(", ");
       const choose = (index: number) =>
-        setSelected(
-          multiSelect
+        api.edit({
+          picked: multiSelect
             ? selected.includes(index)
               ? selected.filter((i) => i !== index)
               : [...selected, index]
             : [index],
-        );
+        });
       const submit = (event: FormEvent) => {
         event.preventDefault();
         if (chosen) void say(chosen);

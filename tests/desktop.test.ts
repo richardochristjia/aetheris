@@ -2564,6 +2564,8 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await result.getByRole("tab", { name: /Changes/ }).click();
   await result.locator(".hm-file-rows").first().waitFor();
   await result.getByRole("button", { name: /^Open pull request/ }).click();
+  // Opening the link sends nothing: the typed reply stays.
+  assert.equal(await reply(page).inputValue(), "About 2: ");
   const link = "https://git.example.invalid/notes/repo/pull/19";
   const opened = () => app.evaluate(() => (globalThis as { opened?: string[] }).opened);
   for (let i = 0; i < 50 && !(await opened())?.length; i++) await page.waitForTimeout(100);
@@ -2741,6 +2743,9 @@ test("desktop: Home footers stay reachable and Chat fits the available frame", a
     await article.waitFor();
     const send = await reachable(article, "Send");
     const replyField = article.getByLabel(/^Reply to /);
+    // The draft outlives the New task form that covered this card in the last round.
+    assert.equal(await replyField.inputValue(), width === 960 ? "" : "A draft that stays put");
+    await replyField.fill("");
     assert.equal(await send.isDisabled(), true);
     assert.equal(await article.locator(".hm-frame-foot button").count(), 1);
     assert.equal(await send.locator('svg[aria-hidden="true"]').count(), 1);
@@ -3924,4 +3929,139 @@ test("desktop: closing a delivered task whose worker still waits leaves no quit 
   // The answered permission card stays as "Sent" for two seconds: wait until no card is left.
   await page.getByRole("article").waitFor({ state: "hidden" });
   assert.equal(await quitCounting(app), false);
+});
+
+/** Close the window and open it again: the worker keeps running, the renderer starts empty. */
+async function reopenWindow(app: Awaited<ReturnType<typeof electron.launch>>, page: Page) {
+  await page.close();
+  const opened = app.waitForEvent("window", { timeout: 5000 });
+  await app.evaluate(({ app }) => {
+    app.emit("activate");
+  });
+  const next = await opened;
+  next.setDefaultTimeout(15000);
+  return { page: next, button: (name: string | RegExp) => next.getByRole("button", { name }) };
+}
+
+const cardDrafts = async (page: Page) =>
+  Object.keys(await page.evaluate(() => window.aetheris.getDrafts())).filter((key) =>
+    key.startsWith("card:"),
+  );
+
+test("desktop: a brief, an edited proposal and the chat survive closing the window", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await button("New task").click();
+  await button("Register…").click();
+  await page.getByRole("form", { name: "New task" }).locator("option:checked").first().waitFor({
+    state: "attached",
+  });
+  await page.getByLabel("Brief").fill("Keep this brief");
+  // No wait between the last word and the close: nothing may sit in a timer.
+  const second = await reopenWindow(app, page);
+  await draftForm(second.page).waitFor();
+  assert.equal(await second.page.getByLabel("Brief").inputValue(), "Keep this brief");
+
+  // The save leaves with the keystroke: read the store back before React's next task runs.
+  const stored = await second.page.getByLabel("Brief").evaluate(async (field) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    set?.call(field, "Keep this brief");
+    set?.call(field, "Keep this brief.");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await Promise.resolve();
+    return window.aetheris.getDrafts();
+  });
+  assert.match(JSON.stringify(stored.entries), /Keep this brief\./);
+  await second.page.getByLabel("Brief").fill("Keep this brief");
+
+  await second.page.getByLabel("Message Xenon").fill("add CSV export");
+  await second.button("Send").click();
+  const proposal = second.page.getByLabel("Proposal from Xenon");
+  await proposal.getByLabel("Proposed work").fill("Only the totals");
+  await second.page.getByLabel("Message Xenon").fill("half typed");
+  const third = await reopenWindow(app, second.page);
+  // The draft stays in front: a restored proposal is not a new arrival.
+  assert.equal(await third.page.getByLabel("Brief").inputValue(), "Keep this brief");
+  assert.equal(await third.page.getByLabel("Message Xenon").inputValue(), "half typed");
+  await third.page.locator(".hm-ask", { hasText: "add CSV export" }).waitFor();
+  await third.button("Next card").click();
+  assert.equal(
+    await third.page.getByLabel("Proposal from Xenon").getByLabel("Proposed work").inputValue(),
+    "Only the totals",
+  );
+  await app.close();
+});
+
+test("desktop: paging and closing the window keep a half-answered question flow", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "Prepare changes [lettered]", "claude", "forge");
+  const flow = (page: Page) => page.getByRole("article").filter({ has: page.locator(".hm-qflow") });
+  const card = flow(page);
+  await card.getByRole("radio", { name: /Question cards only/ }).click();
+  await card.getByRole("button", { name: "Next", exact: true }).click();
+  await button("New task").click();
+  await card.waitFor({ state: "hidden" });
+  await button("Next card").click();
+  await card.getByText("Question 2 of 3").waitFor();
+  await card.getByRole("radio", { name: /Home and Session/ }).click();
+
+  const again = await reopenWindow(app, page);
+  const restored = flow(again.page);
+  await restored.getByText("Question 2 of 3").waitFor();
+  const checked = restored.locator('[aria-checked="true"]');
+  assert.match(await checked.innerText(), /Home and Session/);
+  await restored.getByRole("button", { name: "Back" }).click();
+  assert.match(await checked.innerText(), /Question cards only/);
+  await app.close();
+});
+
+test("desktop: picks and a plan note survive the window and reach the record", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  const { app } = first;
+  await startFrom(first.page, first.button, "Prepare changes [ask]", "claude", "forge");
+  await first.page.getByRole("radio", { name: /Drop/ }).click();
+  const second = await reopenWindow(app, first.page);
+  const picked = second.page.getByRole("radio", { name: /Drop/ });
+  assert.equal(await picked.getAttribute("aria-checked"), "true");
+  // The record reads the same pick as the words it would send.
+  await showRecord(second.page);
+  assert.equal(await recordOf(second.page).getByLabel("Your answer").inputValue(), "Drop");
+  await second.button("Hide").click();
+  await second.page.getByRole("button", { name: "Answer", exact: true }).click();
+  await second.page.getByRole("checkbox", { name: /Today/ }).click();
+  await second.page.getByRole("button", { name: "Answer", exact: true }).click();
+  await second.page.getByRole("button", { name: "Approve plan" }).waitFor();
+
+  await reply(second.page).fill("Keep the headers");
+  await showRecord(second.page);
+  const note = recordOf(second.page).getByLabel("Reply to worker");
+  assert.equal(await note.inputValue(), "Keep the headers");
+  await note.fill("Keep the footers");
+  await second.button("Hide").click();
+  assert.equal(await reply(second.page).inputValue(), "Keep the footers");
+  const third = await reopenWindow(app, second.page);
+  assert.equal(await reply(third.page).inputValue(), "Keep the footers");
+  assert.equal((await cardDrafts(third.page)).length, 1);
+  // A decision without a send of the note still drops the draft.
+  await third.page.getByRole("button", { name: "Decline" }).click();
+  await until(third.page, (all) => !!all[0]?.conversation?.text.includes("I do not approve"));
+  assert.deepEqual(await cardDrafts(third.page), []);
+  await app.close();
+});
+
+test("desktop: an open question returns after a relaunch with the typed words and sends them", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  await startFrom(first.page, first.button, "Prepare changes", "claude", "forge");
+  await reply(first.page).fill("Yes, keep them");
+  await first.app.close();
+
+  const { app, page } = await launchWorkflow(t, project, profile);
+  assert.equal(await reply(page).inputValue(), "Yes, keep them");
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await until(page, (all) => !!all[0]?.conversation?.text.includes("Yes, keep them"));
+  assert.deepEqual(await cardDrafts(page), []);
+  await app.close();
 });

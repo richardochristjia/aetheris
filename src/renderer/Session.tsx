@@ -1,10 +1,11 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type ConversationView, isRunning, type TaskSummary } from "../shared/contracts";
-import type { Answer, Intervention, Offer } from "../shared/session";
+import { type Answer, cardRef, type Intervention, type Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { AttachmentGallery } from "./AttachmentGallery";
 import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
+import type { DraftHandle } from "./home/drafts";
 import { CREW_NAMES, clockTime } from "./home/model";
 import { endCard, errorText, openFor } from "./task-labels";
 
@@ -49,11 +50,13 @@ function decisionLabel(offer: Offer) {
 export function Session({
   task,
   onShowCard,
+  draftOf,
   header,
   notices,
 }: {
   task: TaskSummary;
   onShowCard?: () => void;
+  draftOf: (ref: string) => DraftHandle;
   header: ReactNode;
   notices: ReactNode;
 }) {
@@ -61,7 +64,6 @@ export function Session({
   const formId = useId();
   const [resumeDraft, setResumeDraft] = useState("");
   const [picked, setPicked] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [chosen, setChosen] = useState<Intervention>();
@@ -84,7 +86,18 @@ export function Session({
   const decision = decisions.find((offer) => offerKey(offer) === picked) ?? decisions[0];
   const decisionKey = decision ? offerKey(decision) : undefined;
   const { send, busy, error } = useRequest(decisionKey);
-  const draft = decisionKey ? (drafts[decisionKey] ?? "") : "";
+  const held = decision && draftOf(cardRef(decision));
+  // Options picked on the card read here as the words they would send.
+  const pickedLabels = [...(held?.draft.picked ?? [])]
+    .sort((x, y) => x - y)
+    .map((i) => (decision?.kind === "question" ? decision.options?.[i]?.label : undefined))
+    .filter(Boolean)
+    .join(", ");
+  const draft = held?.draft.text || pickedLabels;
+  // The same card draft as Home's failure card, when there is one.
+  const end = endCard(task);
+  const ending = end && draftOf(end.ref);
+  const resumeText = ending ? (ending.draft.text ?? "") : resumeDraft;
   const note = draft.trim();
   const interventions = conversation?.controls?.interventions ?? [];
   const action = chosen && interventions.includes(chosen) ? chosen : interventions.at(-1);
@@ -97,10 +110,10 @@ export function Session({
 
   function respond(answer: Answer) {
     if (conversation)
-      return send(
-        () => window.aetheris.respond({ session: conversation.session, answer }),
-        decisionKey,
-      );
+      return send(async () => {
+        await window.aetheris.respond({ session: conversation.session, answer });
+        held?.edit();
+      }, decisionKey);
   }
 
   function decide({ id, revision }: Offer, approve: boolean) {
@@ -300,14 +313,15 @@ export function Session({
             className="rec-resume"
             onSubmit={(event) => {
               event.preventDefault();
-              void send(() =>
-                window.aetheris.resume({
+              void send(async () => {
+                await window.aetheris.resume({
                   taskId: task.id,
                   generation: task.generation,
-                  text: resumeDraft.trim(),
-                  card: endCard(task)?.ref,
-                }),
-              );
+                  text: resumeText.trim(),
+                  card: end?.ref,
+                });
+                ending?.edit();
+              });
             }}
           >
             <p>
@@ -323,14 +337,18 @@ export function Session({
                   maxLength={8000}
                   placeholder="Reply to continue…"
                   disabled={busy}
-                  value={resumeDraft}
-                  onChange={(event) => setResumeDraft(event.target.value)}
+                  value={resumeText}
+                  onChange={(event) =>
+                    ending
+                      ? ending.edit({ text: event.target.value })
+                      : setResumeDraft(event.target.value)
+                  }
                 />
               </label>
               <button
                 type="submit"
                 className="hm-cbtn hm-cbtn-small hm-cbtn-primary rec-continue"
-                disabled={busy || !resumeDraft.trim()}
+                disabled={busy || !resumeText.trim()}
               >
                 Continue
               </button>
@@ -361,9 +379,7 @@ export function Session({
             formId={formId}
             busy={busy}
             text={draft}
-            onChange={(text) =>
-              setDrafts((current) => ({ ...current, [offerKey(decision)]: text }))
-            }
+            onChange={(text) => held?.edit({ text, picked: undefined })}
             onSubmit={() =>
               respond({
                 id: decision.id,
