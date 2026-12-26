@@ -4,6 +4,10 @@ import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "elec
 import {
   attachmentRequest,
   briefingRequest,
+  cardQuery,
+  cardTask,
+  draftWrite,
+  hideRequest,
   homeAsk,
   controlRequest,
   newTask,
@@ -250,6 +254,36 @@ function start() {
     const url = await worker.request({ type: "open-link", input: input.data });
     validate(event, args.length, 1);
     await shell.openExternal(url);
+  });
+  ipcMain.handle("cards:hide", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = hideRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid card request.");
+    return worker.request({ type: "hide-cards", input: input.data });
+  });
+  // The three reads are harmless, and a draft typed behind the open quit dialog must still be
+  // saved, so these four answer while the app is quitting.
+  ipcMain.handle("cards:list", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const taskId = cardTask.safeParse(args[0]);
+    if (!taskId.success) throw new Error("Invalid card request.");
+    return worker.request({ type: "list-cards", taskId: taskId.data });
+  });
+  ipcMain.handle("cards:find", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const query = cardQuery.safeParse(args[0]);
+    if (!query.success) throw new Error("Invalid search.");
+    return worker.request({ type: "find-cards", query: query.data });
+  });
+  ipcMain.handle("drafts:list", (event, ...args) => {
+    validate(event, args.length, 0, true);
+    return worker.request({ type: "get-drafts" });
+  });
+  ipcMain.handle("drafts:save", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const input = draftWrite.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid draft.");
+    return worker.request({ type: "save-draft", input: input.data });
   });
   window = openWindow();
   app.on("window-all-closed", () => {

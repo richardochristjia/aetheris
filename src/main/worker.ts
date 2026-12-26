@@ -5,8 +5,12 @@ import type {
   HomeAsk,
   HomeReply,
   BriefingModel,
+  CardMatch,
+  CardRecord,
   CloseRequest,
   ControlRequest,
+  DraftWrite,
+  HideRequest,
   ResumeRequest,
   RenamePrefixRequest,
   Repository,
@@ -36,6 +40,11 @@ export type Command =
   | { type: "respond"; input: Response }
   | { type: "review"; input: ReviewRequest }
   | { type: "open-link"; input: LinkRequest }
+  | { type: "hide-cards"; input: HideRequest }
+  | { type: "list-cards"; taskId: string }
+  | { type: "find-cards"; query: string }
+  | { type: "get-drafts" }
+  | { type: "save-draft"; input: DraftWrite }
   | { type: "busy" }
   | { type: "discover" }
   | { type: "start"; details: NewTask }
@@ -59,6 +68,11 @@ export type Results = {
   respond: undefined;
   review: string;
   "open-link": string;
+  "hide-cards": undefined;
+  "list-cards": CardRecord[];
+  "find-cards": CardMatch[];
+  "get-drafts": Record<string, unknown>;
+  "save-draft": undefined;
   busy: boolean;
   discover: Connection[];
   start: TaskSummary;
@@ -114,6 +128,16 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.openReview(command.input);
       case "open-link":
         return runner.openLink(command.input);
+      case "hide-cards":
+        return runner.hideCards(command.input);
+      case "list-cards":
+        return runner.listCards(command.taskId);
+      case "find-cards":
+        return runner.findCards(command.query);
+      case "get-drafts":
+        return runner.drafts();
+      case "save-draft":
+        return runner.saveDraft(command.input);
       case "list":
         return runner.list();
       case "read-attachment":

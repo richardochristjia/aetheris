@@ -1208,3 +1208,369 @@ test("shutdown starts no diff read for the sessions it closes", async (t) => {
   await runner.shutdown();
   assert.equal(existsSync(log), false);
 });
+
+// An editing task on its own adapter, and runners that reopen the same profile like a relaunch.
+function cardFixture(t: Parameters<typeof gitFixture>[0]) {
+  const { project, profile } = gitFixture(t);
+  const prompts: string[] = [];
+  const contexts: SessionContext[] = [];
+  let turn: (context: SessionContext, text: string, spec: SessionSpec) => Promise<void> =
+    async () => undefined;
+  const adapter = offlineAdapter("pi", async (spec, context, text) => {
+    prompts.push(text);
+    contexts.push(context);
+    await turn(context, text, spec);
+  });
+  let opened = 0;
+  const open = adapter.open;
+  adapter.open = (...args) => {
+    opened++;
+    return open(...args);
+  };
+  let runner: TaskRunner | undefined;
+  t.after(() => runner?.shutdown().catch(() => {}));
+  return {
+    project,
+    profile,
+    adapter,
+    prompts,
+    opened: () => opened,
+    last: () => contexts[contexts.length - 1],
+    scenario(next: typeof turn) {
+      turn = next;
+    },
+    async launch() {
+      runner = new TaskRunner(profile, [adapter]);
+      await runner.discover();
+      return runner;
+    },
+    async relaunch() {
+      await runner?.shutdown();
+      return this.launch();
+    },
+    async start(brief = "Edit", readOnly = false) {
+      assert.ok(runner);
+      const task = await runner.start({ ...selection, project, base: "main", readOnly, brief });
+      await nextTurn();
+      return task.id;
+    },
+  };
+}
+const forever = (context: SessionContext) =>
+  new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve()));
+const taskOf = (runner: TaskRunner, id: string) => {
+  const task = runner.list().find((t) => t.id === id);
+  assert.ok(task);
+  return task;
+};
+const history = (runner: TaskRunner, id: string) =>
+  runner
+    .listCards(id)
+    .map((c) => [c.ref.replace(/^[0-9a-f-]{36}:/, "chat:"), c.kind, c.answer ?? null])
+    .reverse();
+async function until(done: () => boolean) {
+  for (let i = 0; i < 500 && !done(); i++) await sleep(10);
+  assert.ok(done());
+}
+const PR = "https://github.com/example/notes/pull/7";
+
+test("a delivered report, its link and files survive a relaunch without a new turn", async (t) => {
+  const fx = cardFixture(t);
+  const key = `sk-${"a1".repeat(10)}`;
+  fx.scenario(async (context, _text, spec) => {
+    assert.ok(spec.role === "worker");
+    writeFileSync(join(spec.worktree, "notes.txt"), "edited\n");
+    context.emit({ type: "text", text: `Opened ${PR} with ${key}.` });
+  });
+  const first = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(first, id).diff);
+
+  const second = await fx.relaunch();
+  const task = taskOf(second, id);
+  assert.equal(task.state, "interrupted");
+  assert.equal(task.saved?.text, `Opened ${PR} with [credential].`);
+  assert.ok(task.saved?.reply);
+  assert.deepEqual(
+    task.cards?.map(({ kind, hidden }) => [kind, hidden]),
+    [["reply", false]],
+  );
+  assert.deepEqual(
+    task.diff?.files.map((f) => f.path),
+    ["notes.txt"],
+  );
+  assert.equal(task.issue, undefined);
+  assert.equal(fx.opened(), 1);
+  assert.ok(!JSON.stringify(second.listCards(id)).includes(key));
+  assert.equal(second.openLink({ taskId: id, url: PR }), PR);
+
+  // The startup read refreshes the saved report's files.
+  const store = new TaskStore(fx.profile);
+  const worktree = store.get(id)?.worktree;
+  store.close();
+  assert.ok(worktree);
+  writeFileSync(join(worktree, "more.txt"), "new\n");
+  const third = await fx.relaunch();
+  await until(() => taskOf(third, id).diff?.files.length === 2);
+
+  third.hideCards({ cards: [{ taskId: id, ref: task.cards?.[0].ref ?? "" }], hidden: true });
+  third.saveDraft({ key: `card:${id}:${task.cards?.[0].ref}`, value: { text: "half" } });
+  third.saveDraft({ key: "entries", value: [{ brief: "typed" }] });
+  const fourth = await fx.relaunch();
+  assert.equal(taskOf(fourth, id).cards?.[0].hidden, true);
+  assert.equal(Object.keys(fourth.drafts()).length, 2);
+
+  await fourth.close({ taskId: id, generation: 1, outcome: "done" });
+  assert.equal(taskOf(fourth, id).cards, undefined);
+  assert.equal(taskOf(fourth, id).saved, undefined);
+  assert.equal(taskOf(fourth, id).state, "completed");
+  assert.equal(typeof taskOf(fourth, id).endedAt, "number");
+  assert.deepEqual(history(fourth, id), [["chat:1", "reply", "Closed as done"]]);
+  await assert.rejects(
+    fourth.close({ taskId: id, generation: 1, outcome: "drop" }),
+    /already closed/,
+  );
+  // The sweep drops the drafts of closed cards only.
+  const fifth = await fx.relaunch();
+  assert.deepEqual(Object.keys(fifth.drafts()), ["entries"]);
+  assert.equal(fifth.openLink({ taskId: id, url: PR }), PR);
+});
+
+test("only the newest report's link opens", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context, text) =>
+    context.emit({ type: "text", text: text === "Edit" ? `Opened ${PR}.` : "Nothing new." }),
+  );
+  const first = await fx.launch();
+  const id = await fx.start();
+  const view = taskOf(first, id).conversation;
+  assert.ok(view?.reply);
+  first.respond({
+    session: view.session,
+    answer: { ...view.reply, kind: "question", text: `Again, token=hunter2` },
+  });
+  await nextTurn();
+  assert.deepEqual(history(first, id), [
+    ["chat:1", "reply", "Again, token=[masked]"],
+    ["chat:2", "reply", null],
+  ]);
+  const second = await fx.relaunch();
+  assert.throws(() => second.openLink({ taskId: id, url: PR }), /isn't in the task's report/);
+});
+
+test("a question open at a quit comes back and resumes with its words", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context, text) => {
+    if (text !== "Edit") return context.emit({ type: "text", text: "Noted." });
+    await context.request({
+      kind: "question",
+      id: "tool-0",
+      revision: 1,
+      text: "Which dates?\nPick one.",
+      options: [{ label: "All" }],
+    });
+  });
+  await fx.launch();
+  const id = await fx.start();
+
+  const second = await fx.relaunch();
+  const task = taskOf(second, id);
+  assert.equal(task.state, "interrupted");
+  assert.deepEqual(
+    task.saved?.offers.map((o) => [o.kind, o.id]),
+    [["question", "tool-0"]],
+  );
+  assert.deepEqual(
+    task.cards?.map((c) => c.kind),
+    ["question"],
+  );
+  await second.resume({ taskId: id, generation: 1, text: "The last week", card: "tool-0:1" });
+  await nextTurn();
+  assert.equal(fx.prompts[1], 'You asked "Which dates?". My answer: The last week');
+  assert.deepEqual(history(second, id), [
+    ["tool-0:1", "question", "The last week"],
+    ["chat:2", "reply", null],
+  ]);
+});
+
+test("a second step resumes with the earlier answers, and plain words when too long", async (t) => {
+  const fx = cardFixture(t);
+  const step = (context: SessionContext, index: 1 | 2) =>
+    context.request({
+      kind: "question",
+      id: `tool-${index - 1}`,
+      revision: 1,
+      text: index === 1 ? "Keep the dates?" : "Which notes?",
+      step: { index, total: 2 },
+    });
+  fx.scenario(async (context, text) => {
+    if (!text.startsWith("Edit")) return context.emit({ type: "text", text: "Noted." });
+    await step(context, 1);
+    await step(context, 2);
+  });
+  const first = await fx.launch();
+  const ids = [await fx.start("Edit one"), await fx.start("Edit two")];
+  for (const id of ids) {
+    const view = taskOf(first, id).conversation;
+    assert.ok(view);
+    first.respond({
+      session: view.session,
+      answer: { id: "tool-0", revision: 1, kind: "question", text: "Keep" },
+    });
+    await nextTurn();
+  }
+
+  const second = await fx.relaunch();
+  await second.resume({ taskId: ids[0], generation: 1, text: "Today", card: "tool-1:1" });
+  await nextTurn();
+  assert.equal(
+    fx.prompts[2],
+    'You asked "Keep the dates?". My answer: Keep\nYou asked "Which notes?". My answer: Today',
+  );
+  const long = "x".repeat(8000);
+  await second.resume({ taskId: ids[1], generation: 1, text: long, card: "tool-1:1" });
+  await nextTurn();
+  assert.equal(fx.prompts[3], long);
+});
+
+test("answered requests keep their answer, and a repeated id marks only its own run", async (t) => {
+  const fx = cardFixture(t);
+  const edit = { kind: "permission", id: "edit", revision: 1, tool: "Edit" } as const;
+  fx.scenario(async (context) => {
+    await context.request({ ...edit, detail: "notes.txt" });
+    await forever(context);
+  });
+  await fx.launch();
+  const id = await fx.start();
+
+  const second = await fx.relaunch();
+  const cut = taskOf(second, id);
+  assert.equal(
+    cut.issue,
+    "This turn was cut off when Aetheris stopped. It was waiting for your permission to use Edit.",
+  );
+  assert.equal(cut.saved, undefined);
+  assert.deepEqual(
+    cut.cards?.map((c) => [c.ref, c.kind]),
+    [["end:1", "end"]],
+  );
+  await second.resume({ taskId: id, generation: 1, text: "Go on", card: "end:1" });
+  await nextTurn();
+  assert.equal(fx.prompts[1], "Go on");
+  const view = taskOf(second, id).conversation;
+  assert.ok(view);
+  second.respond({
+    session: view.session,
+    answer: { id: "edit", revision: 1, kind: "permission", allow: true },
+  });
+  await nextTurn();
+  assert.deepEqual(history(second, id), [
+    ["edit:1", "permission", null],
+    ["end:1", "end", "Go on"],
+    ["edit:1", "permission", "Allowed"],
+  ]);
+  const ask = fx.last().request({ ...edit, id: "second", detail: "more.txt" });
+  second.respond({
+    session: view.session,
+    answer: { id: "second", revision: 1, kind: "permission", allow: false, message: "Not that" },
+  });
+  await ask;
+  assert.equal(history(second, id).at(-1)?.[2], "Denied: Not that");
+});
+
+test("a turn cut off by a quit leaves one card that waits", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => {
+    context.emit({ type: "text", text: "Working." });
+    await forever(context);
+  });
+  await fx.launch();
+  const id = await fx.start();
+  const second = await fx.relaunch();
+  assert.equal(taskOf(second, id).issue, "This turn was cut off when Aetheris stopped.");
+  assert.deepEqual(history(second, id), [["end:1", "end", null]]);
+  await second.close({ taskId: id, generation: 1, outcome: "drop" });
+  assert.deepEqual(history(second, id), [["end:1", "end", "Dropped"]]);
+  assert.equal(taskOf(second, id).issue, undefined);
+});
+
+test("a failure keeps its cause, and a refused Continue keeps the card", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async () => {
+    throw new SessionError("The usage limit was reached.");
+  });
+  const first = await fx.launch();
+  const id = await fx.start();
+  await until(() => taskOf(first, id).state === "failed");
+
+  const second = await fx.relaunch();
+  assert.equal(taskOf(second, id).state, "failed");
+  assert.equal(taskOf(second, id).issue, "The usage limit was reached.");
+  assert.deepEqual(history(second, id), [["end:1", "end", null]]);
+  const discover = fx.adapter.discover;
+  fx.adapter.discover = async () => ({ backend: "pi", options: [] });
+  await assert.rejects(
+    second.resume({ taskId: id, generation: 1, text: "Go on", card: "end:1" }),
+    /unavailable/,
+  );
+  const refused = taskOf(second, id);
+  assert.equal(refused.state, "interrupted");
+  assert.deepEqual(history(second, id), [["end:1", "end", null]]);
+  assert.match(second.listCards(id)[0].text, /unavailable/);
+  fx.adapter.discover = discover;
+});
+
+test("a refused Continue keeps a delivered report and adds no card", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Report" }));
+  await fx.launch();
+  const id = await fx.start();
+  const second = await fx.relaunch();
+  fx.adapter.discover = async () => ({ backend: "pi", options: [] });
+  const card = taskOf(second, id).cards?.[0].ref;
+  await assert.rejects(
+    second.resume({ taskId: id, generation: 1, text: "Go on", card }),
+    /unavailable/,
+  );
+  assert.equal(taskOf(second, id).state, "interrupted");
+  assert.deepEqual(history(second, id), [["chat:1", "reply", null]]);
+  assert.equal(taskOf(second, id).saved?.text, "Report");
+});
+
+test("continuing without words closes the old cards unanswered", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Report" }));
+  await fx.launch();
+  const id = await fx.start();
+  const second = await fx.relaunch();
+  await second.resume({ taskId: id, generation: 1 });
+  assert.deepEqual(history(second, id), [["chat:1", "reply", null]]);
+  assert.equal(taskOf(second, id).cards, undefined);
+});
+
+test("a worker that ends by itself leaves its report and no dead request", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context, text) => {
+    if (text === "Edit") context.emit({ type: "text", text: "Final report" });
+    else {
+      void context.request({ kind: "permission", id: "p", revision: 1, tool: "Edit", detail: "a" });
+      await nextTurn();
+    }
+    context.emit({ type: "end", state: "completed" });
+  });
+  const first = await fx.launch();
+  const ids = [await fx.start(), await fx.start("Ask")];
+  await nextTurn();
+  assert.equal(taskOf(first, ids[0]).saved?.text, "Final report");
+  assert.deepEqual(history(first, ids[0]), [["chat:1", "reply", null]]);
+  assert.equal(taskOf(first, ids[1]).cards, undefined);
+});
+
+test("a promoted question's card says it continued as an editing task", async (t) => {
+  const { runner, question, start } = await answered(t, async (spec, context) => {
+    if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
+  });
+  await runner.startTask(start);
+  assert.equal(runner.listCards(question.id).at(-1)?.answer, "Continued as an editing task");
+  await runner.shutdown();
+});

@@ -356,6 +356,11 @@ export interface DesktopBridge {
   respond(input: Response): Promise<void>;
   openReview(request: ReviewRequest): Promise<void>;
   openLink(request: LinkRequest): Promise<void>;
+  hideCards(input: HideRequest): Promise<void>;
+  listCards(taskId: string): Promise<CardRecord[]>;
+  findCards(query: string): Promise<CardMatch[]>;
+  getDrafts(): Promise<Record<string, unknown>>;
+  saveDraft(input: DraftWrite): Promise<void>;
 }
 
 declare global {
