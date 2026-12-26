@@ -19,7 +19,8 @@ export function git(cwd: string, ...args: string[]) {
 
 export function gitFixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "aetheris-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // Hooks run in order, so a runner's Git can still write here: retry a folder that fills up again.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const project = join(root, "Sample project");
   const profile = join(root, "profile");
   mkdirSync(profile);
