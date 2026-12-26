@@ -2,44 +2,30 @@ import { randomUUID } from "node:crypto";
 import type { ConversationView, ReviewRequest } from "../shared/contracts";
 import type { Answer, ImageAttachment, Offer, SessionEvent, SessionKey } from "../shared/session";
 import type { EvidenceBaseline } from "./evidence";
-import { maskCredentialFields } from "./masking";
+import { displayText } from "./masking";
 import { LavishReview } from "./lavish";
 import { SessionError, type SessionSpec, type WorkflowInvocation } from "./session/manager";
 
 const textLimit = 64000;
 const expired = "This request has expired or changed.";
 
-function display(text: string) {
-  const safe = text
-    .replace(
-      /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/g,
-      "[private key]",
-    )
-    .replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_\w+|github_pat_\w+|Bearer\s+[\w.=-]+)/gi, "[credential]")
-    .replace(
-      /(?:^|[\s"'=])(?:~?\/[^\s"'\\]*)?\/(?:\.ssh|\.aws|\.claude\.json|auth\.json|\.env)(?:\/[^\s"'\\]*)?/g,
-      "[private path]",
-    );
-  return maskCredentialFields(safe);
-}
-
 function present(offer: Offer): Offer {
   switch (offer.kind) {
     case "question":
       return {
         ...offer,
-        text: display(offer.text),
+        text: displayText(offer.text),
         options: offer.options?.map((o) => ({
           ...o,
-          label: display(o.label),
-          description: o.description && display(o.description),
-          preview: o.preview && display(o.preview),
+          label: displayText(o.label),
+          description: o.description && displayText(o.description),
+          preview: o.preview && displayText(o.preview),
         })),
       };
     case "permission":
-      return { ...offer, tool: display(offer.tool), detail: display(offer.detail) };
+      return { ...offer, tool: displayText(offer.tool), detail: displayText(offer.detail) };
     case "plan":
-      return { ...offer, text: display(offer.text) };
+      return { ...offer, text: displayText(offer.text) };
   }
 }
 
@@ -148,7 +134,7 @@ export class Conversation {
 
   // The final answer is the current text segment, empty after a tool call or an offer.
   answer() {
-    return this.nextSegment ? "" : display(this.text).trim();
+    return this.nextSegment ? "" : displayText(this.text).trim();
   }
 
   private get availableChat() {
@@ -156,7 +142,7 @@ export class Conversation {
   }
 
   view(): ConversationView {
-    const text = display(this.text);
+    const text = displayText(this.text);
     const offers = [...this.native.values()];
     const chat = this.availableChat;
     if (chat && chat.kind !== "session") offers.push({ ...chat, kind: chat.kind, text });
