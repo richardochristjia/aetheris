@@ -1595,3 +1595,18 @@ test("words after a finished turn do not cost the report", async (t) => {
   assert.equal(task.issue, undefined);
   assert.deepEqual(history(second, id), [["chat:1", "reply", null]]);
 });
+
+test("close is refused while a Continue is on its way", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Report" }));
+  await fx.launch();
+  const id = await fx.start();
+  const second = await fx.relaunch();
+  const card = taskOf(second, id).cards?.[0].ref;
+  const resuming = second.resume({ taskId: id, generation: 1, text: "Go on", card });
+  await assert.rejects(second.close({ taskId: id, generation: 2, outcome: "done" }), /changed/);
+  await resuming;
+  await nextTurn();
+  // Not [0]: the resumed turn adds a newer card.
+  assert.equal(second.listCards(id).find((c) => c.ref === card)?.answer, "Go on");
+});
