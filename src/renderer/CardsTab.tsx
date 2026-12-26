@@ -114,7 +114,7 @@ export function CardsTab({ task }: { task: TaskSummary }) {
                   ))}
                 {answer ? (
                   <Fold text={answer} open={newest}>
-                    <p className="rec-card-answer">You: {answer}</p>
+                    <p>You: {answer}</p>
                   </Fold>
                 ) : (
                   <p className="muted">Not answered</p>

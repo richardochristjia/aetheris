@@ -122,7 +122,13 @@ export function restore(stored: Record<string, unknown>): Drafts {
 }
 
 /** The store's keys and values. An absent key means there is nothing to keep. */
-export function draftValues({ entries, proposals, turns, ask, cards }: Drafts) {
+export function draftValues({
+  entries,
+  proposals,
+  turns,
+  ask,
+  cards,
+}: Drafts): Record<string, unknown> {
   const briefs = entries.flatMap((e) =>
     e.kind === "draft" && e.draft?.brief.trim()
       ? [{ id: e.id, title: e.title, parked: e.parked, draft: e.draft }]
@@ -137,7 +143,7 @@ export function draftValues({ entries, proposals, turns, ask, cards }: Drafts) {
     ...(proposals.length > 0 && { proposals }),
     ...(turns.length > 0 && { turns }),
     ...(ask && { ask }),
-  } as Record<string, unknown>;
+  };
 }
 
 /** Card drafts without those whose card closed; returns `cards` itself when none did. */
