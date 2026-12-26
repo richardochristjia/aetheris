@@ -71,7 +71,11 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
   await first.waitForFunction(() => window.aetheris !== undefined, undefined, { timeout: 5000 });
   const listed = await first.evaluate(() => window.aetheris.listTasks());
   assert.ok(listed.every((task) => typeof task.createdAt === "number"));
-  const tasks = listed.map(({ createdAt, ...rest }) => rest);
+  assert.ok(listed.every((task) => task.cards?.every((card) => typeof card.at === "number")));
+  const tasks = listed.map(({ createdAt, cards, ...rest }) => ({
+    ...rest,
+    cards: cards?.map(({ at, ...card }) => card),
+  }));
   assert.deepEqual(tasks, [
     {
       id,
@@ -87,6 +91,9 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
       generation: 1,
       state: "interrupted",
       recovery: "missing-reference",
+      // The row was left running, so startup cut its turn off.
+      cards: [{ ref: "end:1", kind: "end", hidden: false }],
+      issue: "This turn was cut off when Aetheris stopped.",
     },
   ]);
   const pid = await instance.evaluate(

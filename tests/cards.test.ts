@@ -279,3 +279,39 @@ test("the draft sweep keeps the drafts of open cards and every other draft", (t)
   cards.sweepDrafts();
   assert.deepEqual(Object.keys(cards.drafts()).sort(), [`card:${id}:tool-0:1`, "entries"]);
 });
+
+test("startup settles the cards of a task a crash left running", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-crash-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const crashed = new TaskStore(profile);
+  const id = randomUUID();
+  crashed.insert({
+    id,
+    mode: "ordinary",
+    readOnly: false,
+    brief: "Brief",
+    project: "/work/alpha",
+    base: "main",
+    worktree: "/w/crash",
+    backend: "pi",
+    provider: "p",
+    model: "m",
+    account: "a",
+    generation: 1,
+    sessionRef: null,
+    state: "awaiting-input",
+  });
+  crashed.cards.sync(id, 1, view({ offers: [permission] }));
+  crashed.close();
+  const reopened = new TaskStore(profile);
+  t.after(() => reopened.close());
+  reopened.interruptRunning();
+  reopened.interruptRunning();
+  assert.deepEqual(
+    reopened.cards
+      .open()
+      .get(id)
+      ?.map((c) => c.ref),
+    ["end:1"],
+  );
+});
