@@ -46,7 +46,9 @@ export function CardsTab({ task }: { task: TaskSummary }) {
     let disposed = false;
     window.aetheris.listCards(task.id).then(
       (list) => {
-        if (!disposed) setCards(list);
+        if (disposed) return;
+        setCards(list);
+        setError(undefined);
       },
       (reason) => {
         if (!disposed) setError(errorText(reason, "Could not load the cards."));
