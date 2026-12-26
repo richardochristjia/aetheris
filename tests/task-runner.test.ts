@@ -1610,3 +1610,27 @@ test("close is refused while a Continue is on its way", async (t) => {
   // Not [0]: the resumed turn adds a newer card.
   assert.equal(second.listCards(id).find((c) => c.ref === card)?.answer, "Go on");
 });
+
+test("words sent with Continue are stored masked", async (t) => {
+  const fx = cardFixture(t);
+  const secret = `sk-${"a1".repeat(10)}`;
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Report" }));
+  await fx.launch();
+  const id = await fx.start();
+  const second = await fx.relaunch();
+  const card = taskOf(second, id).cards?.[0].ref;
+  await second.resume({ taskId: id, generation: 1, text: `use ${secret}`, card });
+  await nextTurn();
+  assert.ok(!JSON.stringify(second.listCards(id)).includes(secret), "raw key on a card");
+});
+
+test("closing a live request records Closed as done", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => {
+    await context.request({ kind: "question", id: "q", revision: 1, text: "Which?" });
+  });
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await runner.close({ taskId: id, generation: 1, outcome: "done" });
+  assert.deepEqual(history(runner, id), [["q:1", "question", "Closed as done"]]);
+});

@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { CardBody } from "../src/renderer/home/CardBody";
+import { Session } from "../src/renderer/Session";
 import { helperTree } from "../src/renderer/task-labels";
 import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
@@ -2056,4 +2057,47 @@ test("search matches every word in a key or title, the exact key first, then the
   const sections = [{ label: "Appearance" }, { label: "Repositories" }];
   assert.deepEqual(searchSections(sections, "repo"), [{ label: "Repositories" }]);
   assert.deepEqual(searchSections(sections, " "), []);
+});
+
+test("a pending review and an unclear wait still wait on the user", () => {
+  const base = summary();
+  const conversation = {
+    session: { taskId: base.id, backend: "pi" as const, sessionId: "s", generation: 1 },
+    offers: [],
+    text: "",
+  };
+  const review = {
+    ...base,
+    conversation: {
+      ...conversation,
+      checkSession: false,
+      review: { file: "a", url: "u" } as never,
+    },
+  };
+  assert.equal(openFor(review)?.label, "Review in Lavish");
+  const unclear = { ...base, conversation: { ...conversation, checkSession: true } };
+  assert.equal(openFor(unclear)?.label, "Check session");
+  assert.equal(waitsOnUser(unclear), true);
+  assert.equal(openFor({ ...base, state: "awaiting-input" })?.decision, true);
+});
+
+test("a hidden delivered task with a live session shows no live strip", () => {
+  const live = withReply(summary({ diff }));
+  const show = (task: TaskSummary) =>
+    renderToStaticMarkup(
+      createElement(Session, {
+        task,
+        draftOf: () => ({ draft: {}, edit() {} }),
+        header: null,
+        notices: null,
+      }),
+    );
+  const working = { ...live, conversation: { ...must(live.conversation), reply: undefined } };
+  assert.match(show(working), /rec-live/);
+  const hidden = {
+    ...live,
+    cards: [{ ref: "r1:1", kind: "reply" as const, hidden: true, at: 5 }],
+  };
+  assert.equal(groupOf(hidden), "aside");
+  assert.doesNotMatch(show(hidden), /rec-live/);
 });
