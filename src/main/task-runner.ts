@@ -567,7 +567,8 @@ export class TaskRunner {
   async close(input: CloseRequest) {
     const { taskId, generation, outcome } = closeRequest.parse(input);
     const task = this.store.get(taskId);
-    if (!task || task.generation !== generation)
+    // A Continue or start on its way would go on after the close and undo it.
+    if (!task || task.generation !== generation || task.state === "starting")
       throw new SessionError("This task changed. Try again.");
     const key = this.current.get(taskId);
     const ended = task.state === "completed" || task.state === "stopped";
