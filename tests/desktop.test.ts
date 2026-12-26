@@ -546,6 +546,8 @@ test("desktop: repository action permissions require confirmation, persist, and 
     const detail = page.getByRole("region", { name: "Task details" });
     await detail.getByLabel("Your answer").fill("Keep the dates");
     await detail.getByRole("button", { name: "Send answer" }).click();
+    // The plan card comes to the front: reopen the record only once it has.
+    await detail.waitFor({ state: "hidden" });
     await page
       .getByRole("region", { name: "Tasks" })
       .getByRole("button", { name: new RegExp(brief) })
