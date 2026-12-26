@@ -4072,6 +4072,9 @@ test("desktop: picks and a plan note survive the window and reach the record", a
   // A decision without a send of the note still drops the draft.
   await third.page.getByRole("button", { name: "Decline" }).click();
   await until(third.page, (all) => !!all[0]?.conversation?.text.includes("I do not approve"));
+  // The draft goes once the send returns, which can be after the worker's answer shows.
+  for (let i = 0; i < 100 && (await cardDrafts(third.page)).length > 0; i++)
+    await third.page.waitForTimeout(50);
   assert.deepEqual(await cardDrafts(third.page), []);
   await app.close();
 });
