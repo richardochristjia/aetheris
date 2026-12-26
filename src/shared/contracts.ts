@@ -288,7 +288,7 @@ export interface TaskSummary {
   issue?: string;
 }
 
-const findingsSource = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
+export const findingsSource = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
 export type FindingsSource = z.infer<typeof findingsSource>;
 export const taskBriefLimit = 8000;
 
