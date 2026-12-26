@@ -3814,7 +3814,8 @@ test("desktop: a turn and a plan cut off by a quit come back as cards that conti
   await reply(first.page).fill("Keep the dates");
   await first.page.getByRole("button", { name: "Answer", exact: true }).click();
   await first.page.getByRole("button", { name: "Approve plan" }).waitFor();
-  await first.app.close();
+  // Running work asks before the quit, which also shows that the count can be seen.
+  assert.equal(await quitCounting(first.app), true);
 
   const { app, page } = await launchWorkflow(t, project, profile);
   const waiting = page.getByRole("region", { name: "Waiting on you" });
@@ -3907,4 +3908,20 @@ test("desktop: long Set aside and Done lists scroll and leave Waiting on you in 
     assert.ok(list.end <= 640, JSON.stringify(list));
   }
   await app.close();
+});
+
+test("desktop: closing a delivered task whose worker still waits leaves no quit warning", async (t) => {
+  const { app, page, result } = await deliverNotes(t, "Prepare changes [pr]");
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.ok(task.state === "active" || task.state === "awaiting-input", task.state);
+  await result.getByRole("button", { name: "Close as done" }).click();
+  await result.getByRole("button", { name: "Confirm close" }).click();
+  await result.waitFor({ state: "hidden" });
+  await page
+    .getByRole("region", { name: "Done", exact: true })
+    .getByText("Prepare changes")
+    .waitFor();
+  // The answered permission card stays as "Sent" for two seconds: wait until no card is left.
+  await page.getByRole("article").waitFor({ state: "hidden" });
+  assert.equal(await quitCounting(app), false);
 });
