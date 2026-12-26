@@ -1574,3 +1574,20 @@ test("a promoted question's card says it continued as an editing task", async (t
   assert.equal(runner.listCards(question.id).at(-1)?.answer, "Continued as an editing task");
   await runner.shutdown();
 });
+
+test("words after a finished turn do not cost the report", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Report" }));
+  const first = await fx.launch();
+  const id = await fx.start();
+  // A background helper keeps talking, and the user sets every card aside.
+  fx.last().emit({ type: "activity", text: "Read" });
+  const ref = taskOf(first, id).cards?.[0].ref ?? "";
+  first.hideCards({ cards: [{ taskId: id, ref }], hidden: true });
+  assert.deepEqual(history(first, id), [["chat:1", "reply", null]]);
+  const second = await fx.relaunch();
+  const task = taskOf(second, id);
+  assert.equal(task.saved?.text, "Report");
+  assert.equal(task.issue, undefined);
+  assert.deepEqual(history(second, id), [["chat:1", "reply", null]]);
+});

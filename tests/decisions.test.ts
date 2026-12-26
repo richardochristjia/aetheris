@@ -389,6 +389,9 @@ test("a finished turn permits a plain reply after its Lavish review expires", as
     );
     runner.respond({ session, answer: { ...reply, kind: "question", text: "Please refresh." } });
     assert.equal(prompts.at(-1), "Please refresh.");
+    // The reply appeared without an event, and still has its card with the answer.
+    const [card] = runner.listCards(session.taskId);
+    assert.deepEqual([card.kind, card.text, card.answer], ["reply", plan, "Please refresh."]);
   } finally {
     await runner.shutdown();
   }

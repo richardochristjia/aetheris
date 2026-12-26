@@ -201,10 +201,13 @@ export class TaskRunner {
     }
   }
 
-  private saveCards(taskId: string) {
+  // Words or activity after a turn empty the view, which must not close the report. Only a
+  // request that just expired may: it was the view's last one.
+  private saveCards(taskId: string, requestLeft = false) {
     const conversation = this.conversations.get(taskId);
-    if (conversation)
-      this.store.cards.sync(taskId, conversation.session.generation, conversation.view());
+    const view = conversation?.view();
+    if (conversation && view && (requestLeft || view.reply || view.offers.length))
+      this.store.cards.sync(taskId, conversation.session.generation, view);
   }
 
   /** Keeps why a task failed: in memory, and on its card when the run is over. */
@@ -262,7 +265,7 @@ export class TaskRunner {
     }
     // Not on text or activity: they stream.
     if (data.type === "offer" || data.type === "expired" || data.type === "turn-end")
-      this.saveCards(taskId);
+      this.saveCards(taskId, data.type === "expired");
     if (data.type !== "state" && !this.closing) this.changed();
     if (data.type === "state") {
       this.store.update(taskId, generation, { state: data.state });
@@ -471,7 +474,10 @@ export class TaskRunner {
 
   respond(input: Response) {
     const { session, answer } = response.parse(input);
-    const text = this.conversation(session).take(answer);
+    const conversation = this.conversation(session);
+    // A reply that returned when a review expired raised no event, so it has no card yet.
+    if (conversation.view().text) this.saveCards(session.taskId);
+    const text = conversation.take(answer);
     if (text === undefined) {
       this.sessions.answer(session, answer);
       if (answer.kind === "plan" && answer.approve) {
