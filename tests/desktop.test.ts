@@ -4038,11 +4038,12 @@ test("desktop: picks and a plan note survive the window and reach the record", a
   await showRecord(second.page);
   const note = recordOf(second.page).getByLabel("Reply to worker");
   assert.equal(await note.inputValue(), "Keep the headers");
-  await note.fill("Keep the footers");
+  // The record's field takes lines, the card's takes one: a line break must not join the words.
+  await note.fill("Keep the footers\nand the dates");
   await second.button("Hide").click();
-  assert.equal(await reply(second.page).inputValue(), "Keep the footers");
+  assert.equal(await reply(second.page).inputValue(), "Keep the footers and the dates");
   const third = await reopenWindow(app, second.page);
-  assert.equal(await reply(third.page).inputValue(), "Keep the footers");
+  assert.equal(await reply(third.page).inputValue(), "Keep the footers and the dates");
   assert.equal((await cardDrafts(third.page)).length, 1);
   // A decision without a send of the note still drops the draft.
   await third.page.getByRole("button", { name: "Decline" }).click();
