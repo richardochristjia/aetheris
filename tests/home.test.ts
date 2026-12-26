@@ -1158,7 +1158,15 @@ function must<T>(value: T | undefined): T {
 const kinds = (tasks: TaskSummary[], seen = new Map<string, number>()) =>
   cardsFrom(tasks, [], seen).map((c) => c.kind);
 function render(card: TaskCard) {
-  const api = { sent: false, revised: false, thread: [], answered() {}, open() {} };
+  const api = {
+    sent: false,
+    revised: false,
+    thread: [],
+    answered() {},
+    open() {},
+    draft: {},
+    edit() {},
+  };
   return renderToStaticMarkup(
     createElement(CardBody, { card, api: { ...api, draftFromFindings() {} }, chat: false }),
   );
@@ -1364,7 +1372,15 @@ test("a result card totals every file and marks only images-only results", () =>
   });
   assert.equal(early.imagesOnly, false);
   assert.equal(early.delivery, "result");
-  const api = { sent: false, revised: false, thread: [], answered() {}, open() {} };
+  const api = {
+    sent: false,
+    revised: false,
+    thread: [],
+    answered() {},
+    open() {},
+    draft: {},
+    edit() {},
+  };
   assert.match(
     renderToStaticMarkup(
       createElement(CardBody, {

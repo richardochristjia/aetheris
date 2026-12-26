@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnswerMarkdown } from "../AnswerMarkdown";
+import type { CardDraft } from "./drafts";
 import { type ParsedQuestions, replyText, shortForm } from "./forge-questions";
 
 const short = (s: string) => (s.length > 48 ? `${s.slice(0, 47).trimEnd()}…` : s);
@@ -11,6 +12,8 @@ export function QuestionFlow({
   busy,
   name,
   footer,
+  draft,
+  onDraft,
   onSend,
 }: {
   parsed: ParsedQuestions;
@@ -18,15 +21,18 @@ export function QuestionFlow({
   name: string;
   /** Where the Back / Next buttons go: the card's sticky footer. */
   footer: HTMLElement | null;
+  draft: CardDraft;
+  onDraft(patch: CardDraft): void;
   onSend(text: string): void;
 }) {
   const { questions } = parsed;
   const m = questions.length;
-  const [step, setStep] = useState(0);
-  const [letters, setLetters] = useState<(string | undefined)[]>([]);
-  const [texts, setTexts] = useState<string[]>([]);
-  const answers = questions.map((_, i) => ({ letter: letters[i], text: texts[i] }));
-  const answered = (i: number) => Boolean(letters[i] || texts[i]?.trim());
+  const step = Math.min(draft.step ?? 0, m);
+  const setStep = (step: number) => onDraft({ step });
+  const answers = questions.map((_, i) => draft.answers?.[i] ?? {});
+  const answer = (change: { letter?: string; text?: string }) =>
+    onDraft({ answers: { ...draft.answers, [step]: { ...answers[step], ...change } } });
+  const answered = (i: number) => Boolean(answers[i]?.letter || answers[i]?.text?.trim());
   const q = questions[step];
   // The card title already shows the first line.
   const intro = parsed.intro.split("\n").slice(1).join("\n").trim();
@@ -54,7 +60,7 @@ export function QuestionFlow({
         {!open && (
           <div className="hm-options" role="radiogroup" aria-label={q.title}>
             {q.options.map((o) => {
-              const on = letters[step] === o.letter;
+              const on = answers[step]?.letter === o.letter;
               return (
                 <button
                   key={o.letter}
@@ -62,7 +68,7 @@ export function QuestionFlow({
                   {...{ role: "radio", "aria-checked": on }}
                   className="hm-option"
                   disabled={busy}
-                  onClick={() => setLetters(Object.assign([...letters], { [step]: o.letter }))}
+                  onClick={() => answer({ letter: o.letter })}
                 >
                   <span className="hm-ltr" aria-hidden>
                     {o.letter}
@@ -115,8 +121,8 @@ export function QuestionFlow({
           placeholder={open ? undefined : "Something else…"}
           maxLength={8000}
           disabled={busy}
-          value={texts[step] ?? ""}
-          onChange={(e) => setTexts(Object.assign([...texts], { [step]: e.target.value }))}
+          value={answers[step]?.text ?? ""}
+          onChange={(e) => answer({ text: e.target.value })}
         />
       </>
     );
@@ -147,8 +153,8 @@ export function QuestionFlow({
         <h3 className="hm-q-title">Check your answers</h3>
         <ol className="hm-review">
           {questions.map((x, i) => {
-            const o = x.options.find((p) => p.letter === letters[i]);
-            const text = texts[i]?.trim();
+            const o = x.options.find((p) => p.letter === answers[i]?.letter);
+            const text = answers[i]?.text?.trim();
             return (
               <li key={x.n} className="hm-review-row">
                 <span className="hm-ltr" aria-hidden>

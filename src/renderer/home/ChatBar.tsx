@@ -43,6 +43,8 @@ export function ChatBar({
   repositoryId,
   turns,
   onTurns,
+  question,
+  onQuestion,
   onShowCard,
   inputRef,
   onThinking,
@@ -59,6 +61,9 @@ export function ChatBar({
   repositoryId?: string;
   turns: readonly Turn[];
   onTurns: Dispatch<SetStateAction<Turn[]>>;
+  /** The typed, unsent message. */
+  question: string;
+  onQuestion: (question: string) => void;
   /** Brings a task's card to the front of the stack. */
   onShowCard: (taskId: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -77,7 +82,6 @@ export function ChatBar({
   const [models, setModels] = useState<BriefingModel[]>();
   const [stored, setStored] = useState<unknown>();
   const [chosen, setChosen] = useState<string>();
-  const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState<"waiting" | "starting">();
   const historyRef = useRef<HTMLDivElement>(null);
   const nextId = useRef((turns.at(-1)?.id ?? 0) + 1);
@@ -191,7 +195,7 @@ export function ChatBar({
     const { backend, provider, model: name, account } = model;
     const selection = { backend, provider, model: name, account };
     const scope = chip && { id: chip.id, name: chip.name };
-    setQuestion("");
+    onQuestion("");
     const turn: Turn = { id, ask: text, selection, scope, reply: null, failed: false };
     onTurns((all) => [...all, turn].slice(-KEPT_TURNS));
     try {
@@ -389,7 +393,7 @@ export function ChatBar({
           autoComplete="off"
           value={question}
           disabled={!model}
-          onChange={(event) => setQuestion(event.target.value)}
+          onChange={(event) => onQuestion(event.target.value)}
         />
         <span className="hm-pill-model" title={model?.model}>
           {model ? model.model.replace(/^claude-/, "").replace(/-\d{8}$/, "") : "no model"}

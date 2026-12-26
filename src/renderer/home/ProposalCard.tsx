@@ -28,6 +28,7 @@ export function ProposalCard({
   repository,
   taskCount,
   rev,
+  onChange,
   onStarted,
   onMore,
   onDecline,
@@ -37,12 +38,13 @@ export function ProposalCard({
   /** Independent tasks are the only ones counted in rotation. */
   taskCount: number;
   rev: number;
+  /** Home keeps the edits, so they survive paging and the window. */
+  onChange: (change: Partial<Pick<Proposal, "brief" | "mode">>) => void;
   onStarted: () => void;
   onMore: (draft: NewTaskDraft) => void;
   onDecline: () => void;
 }) {
-  const [text, setText] = useState(proposal.brief);
-  const [mode, setMode] = useState(proposal.mode);
+  const { brief: text, mode } = proposal;
   const [workers, setWorkers] = useState<{
     rev: number;
     connections?: Connection[];
@@ -189,12 +191,12 @@ export function ProposalCard({
               maxLength={2000}
               value={text}
               disabled={busy}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => onChange({ brief: event.target.value })}
             />
           </label>
           <WorkflowPicker
             mode={mode}
-            onChange={setMode}
+            onChange={(mode) => onChange({ mode })}
             unavailable={unavailable}
             disabled={busy || !connections}
           />

@@ -1,4 +1,12 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Repository, TaskSummary } from "../../shared/contracts";
 import type { SettingsSection } from "../Settings";
 import { NewTaskForm } from "../NewTaskForm";
@@ -10,6 +18,7 @@ import { CardStack, type CardView } from "./CardStack";
 import { ChatBar } from "./ChatBar";
 import { type CoreState, CoreTile } from "./CoreTile";
 import { CrewOrbit } from "./CrewOrbit";
+import { type CardDraft, cardKey, type Drafts, draftValues, openDrafts } from "./drafts";
 import {
   type ActivityLine,
   activityFrom,
@@ -18,6 +27,7 @@ import {
   isDimmed,
   appendActivity,
   type Card,
+  cardId,
   hideEntry,
   type NewTaskDraft,
   openDraft,
@@ -39,7 +49,6 @@ import {
   proposedRows,
   snapshotText,
   type ThreadEntry,
-  type Turn,
 } from "./model";
 import { type PanelId, type PanelsSetting, parseFocus, railPanels } from "./panels";
 import { ProposalCard } from "./ProposalCard";
@@ -59,6 +68,8 @@ export function Home({
   onPanels,
   rev,
   onSettings,
+  saved,
+  save,
 }: {
   /** Newest first, as the store lists them. */
   tasks: TaskSummary[] | undefined;
@@ -69,6 +80,10 @@ export function Home({
   /** Changes when Settings closes: the registry and model may have changed. */
   rev: number;
   onSettings: (section?: SettingsSection) => void;
+  /** The drafts stored when the window opened. */
+  saved: Drafts;
+  /** Stores every draft that changed. */
+  save: (values: Record<string, unknown>) => void;
 }) {
   const chatInput = useRef<HTMLInputElement>(null);
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -76,15 +91,17 @@ export function Home({
   const [focusId, setFocusId] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const [proposals, setProposals] = useState<Proposal[]>([]);
-  const proposalId = useRef(0);
+  const [proposals, setProposals] = useState(saved.proposals);
+  const proposalId = useRef(Math.max(0, ...saved.proposals.map((p) => p.id)));
   const [lines, setLines] = useState<ActivityLine[]>([]);
   const previous = useRef<TaskSummary[] | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState(saved.turns);
+  const [ask, setAsk] = useState(saved.ask);
+  const [cardDrafts, setCardDrafts] = useState(saved.cards);
   const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
   const [current, setCurrent] = useState<string>();
   // New-task drafts and task records, in front of the cards.
-  const [entries, setEntries] = useState<StackEntry[]>([]);
+  const [entries, setEntries] = useState<StackEntry[]>(saved.entries);
   const [view, setView] = useState<CardView>("stack");
   const [display, setDisplay] = useState<StackDisplay>("compact");
   const closed = display === "closed";
@@ -97,7 +114,10 @@ export function Home({
   const [thread, setThread] = useState<Readonly<Record<string, ThreadEntry[]>>>({});
   // When each card id first appeared, the first content stamp it carried, and the stamps already
   // copied into `thread`. Refs: they change only in the effect below and never drive a render.
-  const seen = useRef(new Map<string, number>());
+  // Restored proposals are not arrivals: they would cover a restored New task draft.
+  const seen = useRef(
+    new Map(saved.proposals.map((p) => [cardId("xe", "proposal", p.id), Date.now()])),
+  );
   const firstStamp = useRef(new Map<string, string>());
   const snapped = useRef(new Set<string>());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -205,6 +225,28 @@ export function Home({
   );
 
   const live = tasks && !failed ? tasks : undefined;
+
+  // Before the paint: words that wait in the renderer die with the window.
+  useLayoutEffect(() => {
+    save(draftValues({ entries, proposals, turns, ask, cards: cardDrafts }));
+  }, [save, entries, proposals, turns, ask, cardDrafts]);
+
+  // A card can close without a send (Close as done, the record, expiry). Its draft goes too,
+  // or a later card with the same ref would show it.
+  useEffect(() => {
+    if (live) setCardDrafts((all) => openDrafts(all, live));
+  }, [live]);
+
+  function draftOf(taskId: string, ref: string) {
+    const key = cardKey(taskId, ref);
+    return {
+      draft: cardDrafts[key] ?? {},
+      edit: (patch?: CardDraft) =>
+        setCardDrafts(({ [key]: old, ...rest }) =>
+          patch ? { ...rest, [key]: { ...old, ...patch } } : rest,
+        ),
+    };
+  }
   // A focus id that left the registry means no focus.
   const focusRepo = repositories.find((r) => r.id === focusId);
   const focus = focusRepo?.name ?? null;
@@ -243,12 +285,12 @@ export function Home({
   const proposed = proposedRows(proposals, repositories, independentTasks);
   const drop = (id: number) => setProposals((all) => all.filter((p) => p.id !== id));
   // A proposal whose repository left the registry has nowhere to start.
-  const drafts = useMemo(
+  const offered = useMemo(
     () => proposals.filter((p) => repositories.some((r) => r.id === p.repositoryId)),
     [proposals, repositories],
   );
   // `seen` is read for ordering only: ids it lacks count as newest, which is what the effect makes true.
-  const all = useMemo(() => cardsFrom(live ?? [], drafts, seen.current), [live, drafts]);
+  const all = useMemo(() => cardsFrom(live ?? [], offered, seen.current), [live, offered]);
   const cardRepository = (card: Card) =>
     card.kind === "proposal"
       ? repositories.find((r) => r.id === card.proposal.repositoryId)?.name
@@ -437,7 +479,13 @@ export function Home({
       const { task } = card;
       if (!task) return null;
       const waits = all.some((c) => c.kind !== "proposal" && c.task.id === task.id);
-      return <TaskDetail task={task} onShowCard={waits ? () => showCard(task.id) : undefined} />;
+      return (
+        <TaskDetail
+          task={task}
+          onShowCard={waits ? () => showCard(task.id) : undefined}
+          draftOf={(ref) => draftOf(task.id, ref)}
+        />
+      );
     }
     if (card.kind === "proposal") {
       const repository = repositories.find((r) => r.id === card.proposal.repositoryId);
@@ -448,6 +496,11 @@ export function Home({
           repository={repository}
           taskCount={independentTasks}
           rev={rev}
+          onChange={(change) =>
+            setProposals((all) =>
+              all.map((p) => (p.id === card.proposal.id ? { ...p, ...change } : p)),
+            )
+          }
           onStarted={() => drop(card.proposal.id)}
           onMore={(draft) => {
             drop(card.proposal.id);
@@ -463,6 +516,7 @@ export function Home({
         card={card}
         chat={chat}
         api={{
+          ...draftOf(card.task.id, card.ref),
           sent: sent.has(card.id),
           revised: first !== undefined && first !== card.stamp,
           thread: thread[card.task.id] ?? [],
@@ -602,6 +656,8 @@ export function Home({
                 repositories={repositories}
                 repositoryId={focusRepo?.id}
                 turns={turns}
+                question={ask}
+                onQuestion={setAsk}
                 onShowCard={showCard}
                 onTurns={setTurns}
                 inputRef={chatInput}

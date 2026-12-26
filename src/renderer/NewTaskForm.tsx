@@ -1,4 +1,4 @@
-import { type SubmitEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type SubmitEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Repository, type SessionBackend, taskBriefLimit } from "../shared/contracts";
 import type { Connection, Selection } from "../shared/session";
 import { FormIcon } from "./FormIcon";
@@ -72,7 +72,8 @@ export function NewTaskForm({
 
   const report = useRef(onChange);
   report.current = onChange;
-  useEffect(() => {
+  // Before the paint, so Home stores the words with the keystroke: the window can close any time.
+  useLayoutEffect(() => {
     report.current?.({
       repositoryId: project,
       brief,

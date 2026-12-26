@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { TaskSummary } from "../shared/contracts";
+import { createSaver, type Drafts, restore } from "./home/drafts";
 import { Home } from "./home/Home";
 import type { LabelMode } from "./home/model";
 import { type PanelsSetting, parseLabels, parsePanels } from "./home/panels";
@@ -13,6 +14,26 @@ export function App() {
   const [panels, setPanels] = useState(() => parsePanels(null));
   // Bumped when Settings closes so Home re-reads the registry and model preferences.
   const [rev, setRev] = useState(0);
+  // Home mounts only with its drafts, so none arrives after the user started to type.
+  const [drafts, setDrafts] = useState<{
+    saved: Drafts;
+    save: (values: Record<string, unknown>) => void;
+  }>();
+
+  useEffect(() => {
+    window.aetheris
+      .getDrafts()
+      .then((stored) =>
+        setDrafts({
+          saved: restore(stored),
+          save: createSaver((write) => {
+            window.aetheris.saveDraft(write).catch(() => {});
+          }, stored),
+        }),
+      )
+      // Saving nothing keeps what is stored from being overwritten.
+      .catch(() => setDrafts({ saved: restore({}), save: () => {} }));
+  }, []);
 
   useEffect(() => {
     window.aetheris
@@ -85,15 +106,25 @@ export function App() {
         inert={settings !== undefined}
         aria-hidden={settings !== undefined || undefined}
       >
-        <Home
-          tasks={tasks}
-          failed={failed}
-          labels={labels}
-          panels={panels}
-          onPanels={changePanels}
-          rev={rev}
-          onSettings={(section) => setSettings(section ?? "appearance")}
-        />
+        {drafts ? (
+          <Home
+            saved={drafts.saved}
+            save={drafts.save}
+            tasks={tasks}
+            failed={failed}
+            labels={labels}
+            panels={panels}
+            onPanels={changePanels}
+            rev={rev}
+            onSettings={(section) => setSettings(section ?? "appearance")}
+          />
+        ) : (
+          <main className="hm-home">
+            <p className="hm-status" role="status">
+              Loading tasks…
+            </p>
+          </main>
+        )}
       </div>
       {settings && (
         <Settings

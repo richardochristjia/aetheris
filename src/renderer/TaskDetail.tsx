@@ -4,6 +4,7 @@ import { FirstMate } from "./FirstMate";
 import { Avatar } from "./home/Avatar";
 import { CardFrame } from "./home/CardFrame";
 import { Session } from "./Session";
+import type { DraftHandle } from "./home/drafts";
 import { CREW_NAMES } from "./home/model";
 import {
   attention,
@@ -43,7 +44,16 @@ const tone: Record<TaskSummary["state"], string> = {
   completed: "ok",
   failed: "bad",
 };
-export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard?: () => void }) {
+export function TaskDetail({
+  task,
+  onShowCard,
+  draftOf,
+}: {
+  task: TaskSummary;
+  onShowCard?: () => void;
+  /** Home's draft of one of this task's cards. */
+  draftOf: (ref: string) => DraftHandle;
+}) {
   const [view, setView] = useState<(typeof views)[number]>(
     attention(task) || task.mode === "ordinary" ? "Session" : "Workflow",
   );
@@ -128,6 +138,7 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
           key={task.generation}
           task={task}
           onShowCard={onShowCard}
+          draftOf={draftOf}
           header={header}
           notices={notices}
         />
