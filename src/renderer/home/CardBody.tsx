@@ -150,7 +150,8 @@ export function CardBody({
       placeholder={placeholder}
       maxLength={card.kind === "permission" ? 2000 : 8000}
       disabled={busy}
-      value={text}
+      // The record's textarea shares this draft: an input would drop its line breaks.
+      value={text.replaceAll("\n", " ")}
       onChange={(event) => setText(event.target.value)}
       onKeyDown={(event) => {
         if (event.key === "Enter" && onEnter) {
