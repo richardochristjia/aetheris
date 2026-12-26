@@ -81,7 +81,7 @@ Entries are added or amended **only with human approval**.
 - (home) The main actions of an actionable Home card stay visible while its content scrolls.
 - (home) Chat shares the card’s content area when the Home stack lacks room for a side-by-side thread.
 - (home) An answered read-only question stays waiting on the user until they press Finish task.
-- (tasks) A read-only task's last answer persists to the task store.
+- (tasks) Each task's cards persist to the task store as masked text with the user's answers.
 - (tasks) Close as done and Drop task end a task and keep its worktree.
 - (tasks) Continue resumes an interrupted task's session with the user's reply as its next prompt.
 - (home) A follow-up reply revises the task's existing answer card.
@@ -101,3 +101,8 @@ Entries are added or amended **only with human approval**.
 - (delivery) Aetheris opens a pull request link only when it is an https link found in that task's final reply.
 - (home) Approve plan and Decline send the words typed in the plan card's reply field to the worker.
 - (home) A result card's delivery label and line totals come from Git rather than the worker's report.
+- (home) Unsent drafts, open proposals and card replies persist to the task store.
+- (home) Hiding a card never ends its task.
+- (home) A task waits on the user while it has an open decision, or a result, failure or cut-off turn whose card is not hidden.
+- (home) Home's Done list covers tasks that ended in the last seven days.
+- (home) Home's search reaches every task regardless of age.
