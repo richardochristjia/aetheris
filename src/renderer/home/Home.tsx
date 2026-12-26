@@ -316,11 +316,11 @@ export function Home({
       setCurrent(undefined);
     } else if (closed) reopen.current?.focus();
   }, [hasItems, closed]);
-  function open(taskId: string, from?: string) {
+  function open(taskId: string, from?: string, asked?: number) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;
     if (closed) setDisplay("compact");
-    setEntries(openRecord(entries, task, from));
+    setEntries(openRecord(entries, task, from, asked));
     setCurrent(`record:${taskId}`);
     setView("stack");
   }
@@ -484,6 +484,7 @@ export function Home({
           task={task}
           onShowCard={waits ? () => showCard(task.id) : undefined}
           draftOf={(ref) => draftOf(task.id, ref)}
+          asked={card.asked}
         />
       );
     }

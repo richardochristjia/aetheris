@@ -3948,6 +3948,47 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
 .rec > h3:not(.hm-sr) {
   margin: 0;
 }
+.rec-cards,
+.rec-card-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rec-cards {
+  display: grid;
+  gap: 10px;
+}
+.rec-cards > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.rec-cards > li > :is(details, .answer-markdown, ul, section) {
+  width: 100%;
+}
+.record .rec-cards p,
+.record .rec-cards pre {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.rec-cards summary {
+  cursor: pointer;
+}
+.rec-card-head {
+  display: flex;
+  gap: 8px;
+  color: var(--text-3);
+}
+.rec-card-head b {
+  color: var(--text);
+  font-weight: 500;
+}
 .rec-tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

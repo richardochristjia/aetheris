@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { TaskSummary } from "../shared/contracts";
+import { CardsTab } from "./CardsTab";
 import { FirstMate } from "./FirstMate";
 import { Avatar } from "./home/Avatar";
 import { CardFrame } from "./home/CardFrame";
@@ -33,7 +34,7 @@ const deliveryMode = {
   "draft-pr": "Draft pull request",
 };
 
-const views = ["Workflow", "Graph", "Session", "First Mate"] as const;
+const views = ["Workflow", "Graph", "Session", "Cards", "First Mate"] as const;
 const tone: Record<TaskSummary["state"], string> = {
   starting: "run",
   prepared: "run",
@@ -48,15 +49,25 @@ export function TaskDetail({
   task,
   onShowCard,
   draftOf,
+  asked,
 }: {
   task: TaskSummary;
   onShowCard?: () => void;
   /** Home's draft of one of this task's cards. */
   draftOf: (ref: string) => DraftHandle;
+  /** When a search result last asked this record to show its cards. */
+  asked?: number;
 }) {
-  const [view, setView] = useState<(typeof views)[number]>(
-    attention(task) || task.mode === "ordinary" ? "Session" : "Workflow",
-  );
+  const [view, setView] = useState<(typeof views)[number]>(() => {
+    if (asked || task.state === "completed" || task.state === "stopped") return "Cards";
+    return attention(task) || task.mode === "ordinary" ? "Session" : "Workflow";
+  });
+  // A record that is already open switches too.
+  const [answered, setAnswered] = useState(asked);
+  if (asked !== answered) {
+    setAnswered(asked);
+    if (asked) setView("Cards");
+  }
   const record = useRef<HTMLElement>(null);
   const positions = useRef<Partial<Record<(typeof views)[number], number>>>({});
   const focusView = useRef(false);
@@ -147,8 +158,10 @@ export function TaskDetail({
           {notices}
           {view === "Workflow" ? (
             <Workflow task={task} onShowCard={onShowCard} />
-          ) : (
+          ) : view === "Graph" ? (
             <Graph task={task} />
+          ) : (
+            <CardsTab task={task} />
           )}
         </CardFrame>
       )}
