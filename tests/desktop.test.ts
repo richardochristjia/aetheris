@@ -987,7 +987,7 @@ test("desktop: scoped Read code blocks a removed repository", async (t) => {
   assert.ok(repository);
   await page.getByLabel("Project", { exact: true }).selectOption(repository.id);
   await sendErfQuestion(page);
-  await button("Settings").click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "Repositories" }).click();
   const remove = button(`Remove ${repository.name}`);
   await remove.click();
@@ -1253,8 +1253,17 @@ test("desktop: safe Markdown in card, thread and record survives fullscreen and 
   assert.ok(await reader.evaluate((el) => el.clientHeight > 180));
   assert.ok(await viewer.locator(".answer-table").evaluate((el) => el.clientHeight > 60));
   assert.ok(await viewer.locator("pre").evaluate((el) => el.clientHeight > 30));
-  await page.locator(".hm-input").evaluate((input) => input.focus());
+  // Search opens over the expanded card, and its Esc leaves the stack as it was.
+  await draft.focus();
   await page.keyboard.press("Meta+k");
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.waitFor();
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "hidden" });
+  assert.ok(await draft.evaluate((el) => el === document.activeElement));
+  assert.ok(
+    await stack.evaluate((el) => el.clientWidth === innerWidth && el.clientHeight === innerHeight),
+  );
   await page.keyboard.press("Meta+.");
   assert.ok(await stack.evaluate((el) => el.contains(document.activeElement)));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 960);
@@ -2696,6 +2705,19 @@ test("desktop: the window never gets smaller than 960x640", async (t) => {
 const draftForm = (page: Page) => page.getByRole("form", { name: "New task" });
 const recordOf = (page: Page) => page.getByRole("region", { name: "Task details" });
 
+/** Pictures of the search dialog and the Cards tab, when a folder is named. */
+async function capture(name: string, page: Page) {
+  const dir = process.env.AETHERIS_SEARCH_CAPTURES;
+  if (!dir) return;
+  for (const [width, height] of [
+    [1440, 900],
+    [960, 640],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.screenshot({ path: join(dir, `${name}-${width}x${height}.png`) });
+  }
+}
+
 async function captureCardFooter(page: Page, label: string) {
   const dir = process.env.AETHERIS_CARD_FOOTER_CAPTURES;
   const size = page.viewportSize();
@@ -3075,7 +3097,7 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   assert.equal(await page.locator(".hm-peek:visible").count(), 0);
   await page.getByRole("tab", { name: "Stack" }).click();
   await record.waitFor();
-  for (const name of ["Workflow", "Graph", "Session", "First Mate"]) {
+  for (const name of ["Workflow", "Graph", "Session", "Cards", "First Mate"]) {
     await record.getByRole("button", { name, exact: true }).click();
     assert.equal(
       await record.getByRole("button", { name, exact: true }).getAttribute("aria-pressed"),
@@ -4104,5 +4126,115 @@ test("desktop: drafts that cannot be read are never overwritten", async (t) => {
   });
   const third = await reopenWindow(app, second.page);
   assert.equal(await third.page.getByLabel("Brief").inputValue(), "Stored brief");
+  await app.close();
+});
+
+const recordTab = (page: Page, name: string) =>
+  recordOf(page).getByRole("button", { name, exact: true });
+
+async function search(page: Page, words: string) {
+  await page.keyboard.press("Meta+k");
+  const box = page.getByRole("combobox", { name: "Search tasks, cards and settings" });
+  await box.fill(words);
+  return box;
+}
+
+test("desktop: the Cards tab keeps every card with its answer, masked, and search opens it", async (t) => {
+  const secret = `sk-${"a1".repeat(12)}`;
+  const delivered = await deliverNotes(t, "Prepare changes [pr]", `use ${secret}`);
+  const { app, page } = delivered;
+  await app.evaluate(({ shell }) => {
+    shell.openExternal = async () => {};
+  });
+  await showRecord(page);
+  await recordTab(page, "Cards").click();
+  const history = recordOf(page).getByRole("region", { name: "Card history" });
+  await history.getByText("You: Keep the dates").waitFor();
+  await history.getByText("You: Approved: use [credential]").waitFor();
+  await history.getByText("You: Allowed").waitFor();
+  // The report echoes the note, and only the newest report opens the pull request.
+  await history.getByText(/added: use \[credential\]/).waitFor();
+  await history.getByText("notes.txt").first().waitFor();
+  await history.getByRole("button", { name: "Open pull request" }).click();
+  assert.equal(await history.getByRole("alert").count(), 0);
+  assert.ok(!(await history.textContent())?.includes(secret));
+  await capture("cards-tab", page);
+  await page.getByRole("button", { name: /^Hide$/ }).click();
+  await recordOf(page).waitFor({ state: "hidden" });
+
+  // A card result opens the record on Cards, also when the record is already open elsewhere.
+  await showRecord(page);
+  await recordTab(page, "Workflow").click();
+  const box = await search(page, "Notes keep their dates");
+  await page.getByRole("option", { name: /Notes keep their dates/ }).waitFor();
+  await capture("search", page);
+  await box.press("Enter");
+  await recordOf(page).getByRole("region", { name: "Card history" }).waitFor();
+  assert.equal(await recordTab(page, "Cards").getAttribute("aria-pressed"), "true");
+
+  const settings = await search(page, "repos");
+  await page.getByRole("option", { name: "Repositories" }).waitFor();
+  await settings.press("Enter");
+  await page.getByRole("tab", { name: "Repositories", selected: true }).waitFor();
+  await app.close();
+});
+
+test("desktop: search finds tasks that Done and the rail no longer list", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { TaskStore } = await import("../src/main/storage");
+  const store = new TaskStore(profile);
+  const insert = (brief: string, state: "completed" | "failed") => {
+    const id = crypto.randomUUID();
+    store.insert({
+      id,
+      brief,
+      mode: "ordinary",
+      readOnly: false,
+      project: "/project",
+      base: "main",
+      worktree: `/worktree-${id}`,
+      backend: "pi",
+      provider: "example",
+      account: "opaque",
+      model: "example",
+      generation: 1,
+      sessionRef: "sensitive",
+      state: "active",
+    });
+    store.update(id, 1, { state });
+    return id;
+  };
+  const old = insert("Rotate the signing key", "completed");
+  for (let i = 0; i < 9; i++) insert(`Finished ${i}`, "completed");
+  insert("Migrate the archive", "failed");
+  store.close();
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  const eightDays = Date.now() - 8 * 24 * 60 * 60 * 1000;
+  db.prepare("UPDATE tasks SET endedAt = ? WHERE id = ?").run(eightDays, old);
+  db.close();
+
+  const { app, page } = await launchWorkflow(t, project, profile);
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  await tasks.getByRole("button", { name: /Finished 0/ }).waitFor();
+  assert.equal(await tasks.getByText("Rotate the signing key").count(), 0);
+  assert.equal(await tasks.getByText("Migrate the archive").count(), 0);
+
+  await page.getByRole("button", { name: "Search tasks, cards and settings" }).click();
+  const box = page.getByRole("combobox", { name: "Search tasks, cards and settings" });
+  await box.fill("signing rotate");
+  await page.getByRole("option", { name: /Rotate the signing key/ }).waitFor();
+  await box.press("Enter");
+  await recordOf(page).getByRole("heading", { name: "Rotate the signing key" }).waitFor();
+  assert.equal(await recordTab(page, "Cards").getAttribute("aria-pressed"), "true");
+  await recordOf(page).getByText("No saved cards for this task.").waitFor();
+
+  const again = await search(page, "archive");
+  await page.getByRole("option", { name: /Migrate the archive/ }).waitFor();
+  await again.press("Enter");
+  await recordOf(page).getByRole("heading", { name: "Migrate the archive" }).waitFor();
+
+  await search(page, "nothing has these words");
+  await page.getByRole("dialog", { name: "Search" }).getByText("No matches").waitFor();
   await app.close();
 });
