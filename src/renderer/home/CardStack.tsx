@@ -320,7 +320,9 @@ export function CardStack({
                     onView("stack");
                   }}
                 >
-                  <span className={`hm-list-word hm-word-${row.word}`}>{row.word}</span>
+                  <span className={`hm-list-word hm-word-${row.word.replace(" ", "-")}`}>
+                    {row.word}
+                  </span>
                   <span className="hm-list-key">{row.key}</span>
                   <span className="hm-list-title">{row.title}</span>
                   <span className="hm-list-age">{ageLabel(now - (seen.get(row.id) ?? now))}</span>

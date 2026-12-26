@@ -113,9 +113,12 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
     ),
     pid,
   );
-  await second.getByRole("button", { name: /Inspect session/ }).click();
+  await second
+    .getByRole("region", { name: "Waiting on you" })
+    .getByRole("button", { name: /Check the release.*Continue or drop/ })
+    .click();
   await second.getByText(/No valid session reference/).waitFor({ timeout: 5000 });
-  assert.equal(await second.getByRole("button", { name: "Continue" }).count(), 0);
+  assert.equal(await second.getByRole("button", { name: "Continue", exact: true }).count(), 0);
   await instance.close();
   const saved = new TaskStore(profile);
   assert.equal(saved.get(id)?.state, "interrupted");
@@ -280,13 +283,13 @@ test("desktop: Home routes unclear waits to Session and only exposes live worker
     await button("Start task").click();
     await page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
   }
-  await button(/Check session/).waitFor();
+  await button(/Read reply/).waitFor();
   await page
     .getByRole("article")
     .getByText(/I have paused here/)
     .waitFor();
   assert.doesNotMatch(await page.locator("main").innerText(), /Reviewing the fixture/);
-  await button(/Check session/).press("Enter");
+  await button(/Read reply/).press("Enter");
   await recordOf(page)
     .getByText(/I have paused here/)
     .waitFor();
@@ -448,7 +451,8 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   const before = git(project, "status", "--porcelain");
   const { page, button } = await approveNotes(t, project, profile);
   await button("Allow once").click();
-  await page.getByRole("region", { name: "Task details" }).waitFor({ state: "hidden" });
+  // The report shows as a check-in until its diff arrives: wait for the card that stays.
+  await page.getByRole("article", { name: / result$/ }).waitFor();
   await showRecord(page);
   await button(/^Workflow$/).click();
   await page.getByText("Local branch · verified").waitFor();
@@ -463,7 +467,7 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   assert.equal(git(project, "show", `notes-${saved.id}:notes.txt`), "Updated notes");
   assert.equal(git(project, "status", "--porcelain"), before);
   await button(/^Hide$/).click();
-  await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").waitFor();
+  await page.getByRole("region", { name: "Waiting on you" }).getByText("Prepare changes").waitFor();
 });
 
 test("desktop: repository action permissions require confirmation, persist, and leave Forge approval separate", {
@@ -554,8 +558,9 @@ test("desktop: repository action permissions require confirmation, persist, and 
   }
 
   const allowed = await startAndApproveForge("Automatically update notes");
+  await until(page, (all) => all.some((t) => t.id === allowed && t.state === "completed"));
   await page
-    .getByRole("region", { name: "Done" })
+    .getByRole("region", { name: "Waiting on you" })
     .getByText("Automatically update notes")
     .waitFor();
   assert.equal(git(project, "show", `notes-${allowed}:notes.txt`), "Updated notes");
@@ -582,7 +587,8 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   const { profile, project } = gitFixture(t);
   const { page, button } = await approveNotes(t, project, profile);
   await button("Allow once").click();
-  await page.getByRole("region", { name: "Task details" }).waitFor({ state: "hidden" });
+  // The report shows as a check-in until its diff arrives: wait for the card that stays.
+  await page.getByRole("article", { name: / result$/ }).waitFor();
   await showRecord(page);
   await button(/^Workflow$/).click();
   await page.getByText("Local branch · verified").waitFor();
@@ -627,7 +633,10 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
     .getByText(/both changed notes.txt/)
     .first()
     .waitFor();
-  await page.getByRole("region", { name: "Done" }).getByText("Prepare changes").click();
+  await page
+    .getByRole("region", { name: "Waiting on you" })
+    .getByRole("button", { name: /Prepare changes/ })
+    .click();
   await page.getByText("Also changed in").first().waitFor();
 });
 
@@ -2524,7 +2533,7 @@ async function deliverNotes(t: TestContext, brief: string, note = "") {
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   const result = page.getByRole("article", { name: / result$/ });
   await result.locator(".hm-card-head", { hasText: /branch notes-/ }).waitFor();
-  return { ...launched, result };
+  return { ...launched, project, profile, result };
 }
 
 test("desktop: the PR result card walks its tabs and opens the pull request", async (t) => {
@@ -3739,4 +3748,163 @@ test("desktop: explicit attachments show in image-only answers, results and pers
     0,
   );
   await capture("record-restarted", reopened.page);
+});
+
+/** Quit, counting the confirmations: an app with nothing running asks none. */
+async function quitCounting(app: Awaited<ReturnType<typeof electron.launch>>) {
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => {
+      process.stdout.write("quit-asked\n");
+      return { response: 1, checkboxChecked: false };
+    };
+  });
+  let asked = false;
+  app.process().stdout?.on("data", (data) => {
+    asked ||= String(data).includes("quit-asked");
+  });
+  await app.close();
+  return asked;
+}
+
+test("desktop: a delivered task keeps its report after a relaunch, hides to Set aside and closes as done", async (t) => {
+  const first = await deliverNotes(t, "Prepare changes [pr]");
+  const { project, profile } = first;
+  await first.app.close();
+
+  const second = await launchWorkflow(t, project, profile);
+  const result = second.page.getByRole("article", { name: / result$/ });
+  await result.getByText("Notes keep their dates.").waitFor();
+  await result.getByRole("button", { name: "Open pull request #19" }).waitFor();
+  await result.getByRole("tab", { name: "Changes" }).click();
+  await result.getByText("notes.txt").waitFor();
+  const [task] = await second.page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(task.generation, 1);
+  assert.equal(task.conversation, undefined);
+  // Review comments can still reach the worker, and nothing claims the session was lost.
+  assert.equal(await reply(second.page).count(), 1);
+  assert.equal(await result.getByText("this task cannot continue").count(), 0);
+  const group = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+  await group(second.page, "Waiting on you").getByText("Prepare changes").waitFor();
+  await second.button("Put aside").click();
+  await group(second.page, "Set aside").getByText("Prepare changes").waitFor();
+  assert.equal(await group(second.page, "Waiting on you").count(), 0);
+  await second.app.close();
+
+  const third = await launchWorkflow(t, project, profile);
+  await group(third.page, "Set aside").getByText("Prepare changes").waitFor();
+  assert.equal(await third.page.getByRole("article").count(), 0);
+  await third.button("Bring back cards put aside").click();
+  const card = third.page.getByRole("article", { name: / result$/ });
+  await group(third.page, "Waiting on you").getByText("Prepare changes").waitFor();
+  await card.getByRole("button", { name: "Close as done" }).click();
+  await card.getByText("Close this task as done?").waitFor();
+  await card.getByRole("button", { name: "Confirm close" }).click();
+  await card.waitFor({ state: "hidden" });
+  await group(third.page, "Done").getByText("Prepare changes").waitFor();
+  assert.equal(await third.page.getByRole("article").count(), 0);
+  assert.equal(await quitCounting(third.app), false);
+});
+
+test("desktop: a turn and a plan cut off by a quit come back as cards that continue", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  await startFrom(first.page, first.button, "Inspect notes", "claude", "ordinary");
+  await until(first.page, (all) => all[0]?.state === "active");
+  await startFrom(first.page, first.button, "Prepare changes", "claude", "forge");
+  await reply(first.page).fill("Keep the dates");
+  await first.page.getByRole("button", { name: "Answer", exact: true }).click();
+  await first.page.getByRole("button", { name: "Approve plan" }).waitFor();
+  await first.app.close();
+
+  const { app, page } = await launchWorkflow(t, project, profile);
+  const waiting = page.getByRole("region", { name: "Waiting on you" });
+  await waiting.getByRole("button", { name: /Inspect notes.*Continue or drop/ }).waitFor();
+  await waiting.getByRole("button", { name: /Prepare changes.*Review plan/ }).waitFor();
+  const cut = page.getByRole("article", { name: / cut off$/ });
+  const plan = page.getByRole("article", { name: / decision$/ });
+  // Page to a card, whichever side of the front one it is on.
+  const show = async (card: Locator) => {
+    await page.getByRole("article").first().waitFor();
+    if (await card.count()) return;
+    const next = page.getByRole("button", { name: "Next card" });
+    await ((await next.isEnabled())
+      ? next
+      : page.getByRole("button", { name: "Previous card" })
+    ).click();
+    await card.waitFor();
+  };
+  await show(plan);
+  await plan.getByText("Aetheris restarted after this plan was shown.").waitFor();
+  assert.equal(await plan.getByRole("button", { name: "Approve plan" }).count(), 0);
+  await plan.getByRole("button", { name: "Show the plan again" }).click();
+  await until(page, (all) => all.some((t) => t.generation === 2 && !!t.conversation?.reply));
+  await show(cut);
+  await cut.getByText("This turn was cut off when Aetheris stopped.").waitFor();
+  await cut.getByRole("button", { name: "Drop task" }).waitFor();
+  await cut.getByRole("button", { name: "Continue" }).click();
+  await until(page, (all) => all.every((t) => t.generation === 2));
+  await app.close();
+});
+
+test("desktop: long Set aside and Done lists scroll and leave Waiting on you in view", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { TaskStore } = await import("../src/main/storage");
+  const store = new TaskStore(profile);
+  const insert = (brief: string, state: "active" | "completed") => {
+    const id = crypto.randomUUID();
+    store.insert({
+      id,
+      brief,
+      mode: "ordinary",
+      readOnly: false,
+      project: "/project",
+      base: "main",
+      worktree: `/worktree-${id}`,
+      backend: "pi",
+      provider: "example",
+      account: "opaque",
+      model: "example",
+      generation: 1,
+      sessionRef: "sensitive",
+      state: "active",
+    });
+    if (state === "completed") store.update(id, 1, { state });
+  };
+  for (let i = 0; i < 40; i++) insert(`Finished ${i}`, "completed");
+  // Rows left running become cut-off cards at startup.
+  for (let i = 0; i < 12; i++) insert(`Cut off ${i}`, "active");
+  store.close();
+  const { app, page } = await launchWorkflow(t, project, profile);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(960, 640);
+  });
+  await page.evaluate(async () => {
+    const tasks = await window.aetheris.listTasks();
+    await window.aetheris.hideCards({
+      hidden: true,
+      cards: tasks
+        .flatMap((task) => (task.cards ?? []).map(({ ref }) => ({ taskId: task.id, ref })))
+        .slice(1),
+    });
+  });
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  const group = (name: string) => tasks.getByRole("region", { name, exact: true });
+  await group("Set aside").waitFor();
+  assert.equal(await group("Waiting on you").getByRole("button").count(), 1);
+  assert.equal(await group("Set aside").getByRole("button").count(), 11);
+  assert.equal(await group("Done").getByRole("button").count(), 40);
+  const row = await group("Waiting on you").getByRole("button").boundingBox();
+  assert.ok(row && row.y >= 0 && row.y + row.height <= 640, JSON.stringify(row));
+  for (const name of ["Set aside", "Done"]) {
+    const list = await group(name)
+      .locator("ul")
+      .evaluate((ul) => ({
+        shown: ul.clientHeight,
+        all: ul.scrollHeight,
+        end: ul.getBoundingClientRect().bottom,
+      }));
+    assert.ok(list.shown > 0 && list.shown <= 196 && list.all > list.shown, JSON.stringify(list));
+    assert.ok(list.end <= 640, JSON.stringify(list));
+  }
+  await app.close();
 });

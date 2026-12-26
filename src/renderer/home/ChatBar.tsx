@@ -15,7 +15,7 @@ import type {
   Repository,
   TaskSummary,
 } from "../../shared/contracts";
-import { attention, errorText } from "../task-labels";
+import { errorText, waitsOnUser } from "../task-labels";
 import { CoreTile } from "./CoreTile";
 import { questionLine, questionTask, type Turn, type WorkProposal } from "./model";
 import { pickModel } from "./panels";
@@ -101,7 +101,7 @@ export function ChatBar({
   const pending = Boolean(busy);
   const reading = tasks
     .filter((t) => !chip || t.repository === chip.name)
-    .sort((a, b) => Number(attention(b)) - Number(attention(a)))
+    .sort((a, b) => Number(waitsOnUser(b)) - Number(waitsOnUser(a)))
     .slice(0, 2)
     .map((t) => t.key);
 
