@@ -4,7 +4,13 @@ import {
   attachmentRequest,
   briefingRequest,
   type BriefingRequest,
+  cardQuery,
   type CardRecord,
+  cardTask,
+  draftWrite,
+  type DraftWrite,
+  hideRequest,
+  type HideRequest,
   homeAsk,
   closeRequest,
   type CloseRequest,
@@ -502,6 +508,31 @@ export class TaskRunner {
     if (!texts.some((text) => text?.includes(url)))
       throw new Error("This link isn't in the task's report.");
     return url;
+  }
+
+  hideCards(input: HideRequest) {
+    const { cards, hidden } = hideRequest.parse(input);
+    // A card that appeared without an event has no row yet.
+    for (const taskId of new Set(cards.map((card) => card.taskId))) this.saveCards(taskId);
+    this.store.cards.hide(cards, hidden);
+    this.changed();
+  }
+
+  listCards(taskId: string) {
+    return this.store.cards.all(cardTask.parse(taskId));
+  }
+
+  findCards(query: string) {
+    return this.store.cards.find(cardQuery.parse(query));
+  }
+
+  drafts() {
+    return this.store.cards.drafts();
+  }
+
+  saveDraft(input: DraftWrite) {
+    const { key, value } = draftWrite.parse(input);
+    this.store.cards.saveDraft(key, value === null ? null : JSON.stringify(value));
   }
 
   private prompt(key: SessionKey, input: string | WorkflowInvocation) {
