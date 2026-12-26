@@ -4061,8 +4061,46 @@ test("desktop: an open question returns after a relaunch with the typed words an
 
   const { app, page } = await launchWorkflow(t, project, profile);
   assert.equal(await reply(page).inputValue(), "Yes, keep them");
+  // A refused Continue (the worktree is gone) keeps the words.
+  const worktrees = join(profile, "worktrees");
+  const [name] = readdirSync(worktrees);
+  renameSync(join(worktrees, name), join(profile, "moved"));
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.getByRole("article").getByRole("alert").waitFor();
+  assert.equal(await reply(page).inputValue(), "Yes, keep them");
+  assert.equal((await cardDrafts(page)).length, 1);
+  renameSync(join(profile, "moved"), join(worktrees, name));
   await page.getByRole("button", { name: "Answer", exact: true }).click();
   await until(page, (all) => !!all[0]?.conversation?.text.includes("Yes, keep them"));
   assert.deepEqual(await cardDrafts(page), []);
+  await app.close();
+});
+
+test("desktop: drafts that cannot be read are never overwritten", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await button("New task").click();
+  await page.getByLabel("Brief").fill("Stored brief");
+  // shortcut: reaches Electron's private handler table to make one load fail.
+  await app.evaluate(({ ipcMain }) => {
+    const { _invokeHandlers } = ipcMain as unknown as {
+      _invokeHandlers: Map<string, Parameters<typeof ipcMain.handle>[1]>;
+    };
+    Object.assign(globalThis, { list: _invokeHandlers.get("drafts:list") });
+    ipcMain.removeHandler("drafts:list");
+    ipcMain.handle("drafts:list", () => {
+      throw new Error("unreadable");
+    });
+  });
+  const second = await reopenWindow(app, page);
+  await second.button("New task").click();
+  await second.page.getByLabel("Brief").fill("Typed over nothing");
+  await app.evaluate(({ ipcMain }) => {
+    const { list } = globalThis as unknown as { list: Parameters<typeof ipcMain.handle>[1] };
+    ipcMain.removeHandler("drafts:list");
+    ipcMain.handle("drafts:list", list);
+  });
+  const third = await reopenWindow(app, second.page);
+  assert.equal(await third.page.getByLabel("Brief").inputValue(), "Stored brief");
   await app.close();
 });
