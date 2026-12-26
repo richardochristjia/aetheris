@@ -16,7 +16,7 @@ import {
 } from "./home/panels";
 
 export type SettingsSection = "appearance" | "panels" | "repositories" | "models";
-const SECTIONS: { id: SettingsSection; label: string }[] = [
+export const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "panels", label: "Panels" },
   { id: "repositories", label: "Repositories" },

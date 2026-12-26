@@ -1046,6 +1046,59 @@ main.hm-home {
 .hm-ghost .hm-mono {
   font-size: 11px;
 }
+.hm-search {
+  width: min(560px, calc(100vw - 48px));
+  max-height: min(480px, calc(100vh - 96px));
+  margin: 64px auto auto;
+  padding: 10px;
+  border-radius: 14px;
+  color: var(--text);
+}
+.hm-search[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hm-search::backdrop {
+  background: rgba(3, 5, 10, 0.55);
+}
+.hm-search input {
+  flex: none;
+  width: 100%;
+}
+.hm-search-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+.hm-search .hm-search-head {
+  margin: 0;
+  padding: 8px 8px 4px;
+  font: 11px var(--mono);
+  color: var(--text-3);
+}
+.hm-search [role="option"] {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.hm-search .hm-search-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hm-search small {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.hm-search [role="option"][aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 .hm-body {
   position: relative;
   z-index: 1;

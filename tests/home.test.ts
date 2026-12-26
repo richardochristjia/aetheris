@@ -55,6 +55,8 @@ import {
   removeEntry,
   ringRadius,
   rowName,
+  searchSections,
+  searchTasks,
   type StackEntry,
   sceneScale,
   snapshotText,
@@ -1566,9 +1568,10 @@ test("stackItems puts entries before cards, drops records of missing tasks and s
   );
 });
 
-test("the renderer has no dialog element or showModal call", () => {
-  const files = readdirSync("src/renderer", { recursive: true, encoding: "utf8" }).filter((f) =>
-    /\.tsx?$/.test(f),
+// Views sit on the card stack; only search is a modal dialog.
+test("the renderer has no dialog element or showModal call outside search", () => {
+  const files = readdirSync("src/renderer", { recursive: true, encoding: "utf8" }).filter(
+    (f) => /\.tsx?$/.test(f) && f !== "home/Search.tsx",
   );
   for (const file of files) {
     assert.doesNotMatch(readFileSync(`src/renderer/${file}`, "utf8"), /<dialog|showModal/, file);
@@ -2027,4 +2030,29 @@ test("parseForgeQuestions reads dash-lettered options and a bold title with cont
       ["Two decimals", false],
     ],
   );
+});
+
+test("search matches every word in a key or title, the exact key first, then the newest", () => {
+  const task = (key: string, brief: string, createdAt: number) =>
+    summary({ id: key, key, brief, createdAt });
+  const tasks = [
+    task("AET-10", "Tidy the release notes\nwith dates", 3),
+    task("AET-1", "Fix the login page", 1),
+    task("AET-2", "Release checklist", 2),
+  ];
+  const keys = (query: string) => searchTasks(tasks, query).tasks.map((t) => t.key);
+  assert.deepEqual(keys("aet-1"), ["AET-1", "AET-10"]);
+  assert.deepEqual(keys("  notes RELEASE "), ["AET-10"]);
+  assert.deepEqual(keys("release"), ["AET-10", "AET-2"]);
+  // Only the title of a brief counts.
+  assert.deepEqual(keys("dates"), []);
+  assert.deepEqual(keys(""), ["AET-10", "AET-2", "AET-1"]);
+  const many = Array.from({ length: 11 }, (_, i) => task(`N-${i}`, "Same", i));
+  const found = searchTasks(many, "same");
+  assert.equal(found.tasks.length, 8);
+  assert.equal(found.tasks[0]?.key, "N-10");
+  assert.equal(found.more, 3);
+  const sections = [{ label: "Appearance" }, { label: "Repositories" }];
+  assert.deepEqual(searchSections(sections, "repo"), [{ label: "Repositories" }]);
+  assert.deepEqual(searchSections(sections, " "), []);
 });

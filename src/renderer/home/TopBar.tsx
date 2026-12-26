@@ -13,7 +13,7 @@ export function TopBar({
   onFocus,
   onSettings,
   onNewTask,
-  onFocusChat,
+  onSearch,
 }: {
   firstRun: boolean;
   counts: Counts;
@@ -28,7 +28,7 @@ export function TopBar({
   onSettings: () => void;
   /** Undefined while tasks are loading or failed: no hand-start then. */
   onNewTask?: () => void;
-  onFocusChat: () => void;
+  onSearch: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -124,8 +124,8 @@ export function TopBar({
         <button
           type="button"
           className="hm-ghost"
-          aria-label="Jump to the Xenon message box"
-          onClick={onFocusChat}
+          aria-label="Search tasks, cards and settings"
+          onClick={onSearch}
         >
           <svg
             width="13"
