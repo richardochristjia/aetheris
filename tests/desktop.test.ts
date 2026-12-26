@@ -490,6 +490,7 @@ test("desktop: repository action permissions require confirmation, persist, and 
   await mode.selectOption("auto-allow");
   assert.equal(await mode.inputValue(), "ask");
   await confirmation.getByText(/Shell commands can access files outside the checkout/).waitFor();
+  await first.page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   await confirmation.waitFor({ state: "hidden" });
   assert.equal(await mode.inputValue(), "ask");
@@ -3827,6 +3828,7 @@ test("desktop: a delivered task keeps its report after a relaunch, hides to Set 
   await group(third.page, "Waiting on you").getByText("Prepare changes").waitFor();
   await card.getByRole("button", { name: "Close as done" }).click();
   await card.getByText("Close this task as done?").waitFor();
+  await card.getByText("Its worktree and changes will be kept.").waitFor();
   await card.getByRole("button", { name: "Confirm close" }).click();
   await card.waitFor({ state: "hidden" });
   await group(third.page, "Done").getByText("Prepare changes").waitFor();
@@ -4008,11 +4010,15 @@ test("desktop: a brief, an edited proposal and the chat survive closing the wind
   assert.equal(await third.page.getByLabel("Brief").inputValue(), "Keep this brief");
   assert.equal(await third.page.getByLabel("Message Xenon").inputValue(), "half typed");
   await third.page.locator(".hm-ask", { hasText: "add CSV export" }).waitFor();
+  const edited = third.page.getByLabel("Proposal from Xenon").getByLabel("Proposed work");
   await third.button("Next card").click();
-  assert.equal(
-    await third.page.getByLabel("Proposal from Xenon").getByLabel("Proposed work").inputValue(),
-    "Only the totals",
-  );
+  assert.equal(await edited.inputValue(), "Only the totals");
+  // Paging away and back keeps the edit too.
+  await edited.fill("Only the totals, by month");
+  await third.button("Previous card").click();
+  await edited.waitFor({ state: "hidden" });
+  await third.button("Next card").click();
+  assert.equal(await edited.inputValue(), "Only the totals, by month");
   await app.close();
 });
 

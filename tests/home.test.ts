@@ -920,6 +920,7 @@ test("a failure card offers Continue only when a session was saved", () => {
     const saved = recovery === "try-resume";
     assert.equal(/>Continue<\/button>/.test(html), saved);
     assert.equal(html.includes("this task cannot continue"), !saved);
+    assert.match(html, /The usage limit was reached\./);
     assert.match(html, />Drop task<\/button>/);
     // Drop only: a failed task is not offered Close.
     assert.doesNotMatch(html, />Close as done<\/button>/);
