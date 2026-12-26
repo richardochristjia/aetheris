@@ -14,7 +14,13 @@ function git(cwd: string, ...args: string[]) {
   return gitWith({}, cwd, ...args);
 }
 
-async function gitWith(extra: NodeJS.ProcessEnv, cwd: string, ...args: string[]) {
+async function gitWith(
+  { extra, signal }: { extra?: NodeJS.ProcessEnv; signal?: AbortSignal },
+  cwd: string,
+  ...args: string[]
+) {
+  // An aborted read must not start its next step.
+  signal?.throwIfAborted();
   // A GUI launched from a Git hook or another worktree may inherit its index and repository.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
@@ -24,6 +30,7 @@ async function gitWith(extra: NodeJS.ProcessEnv, cwd: string, ...args: string[])
     cwd,
     env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...extra },
     timeout: 120000,
+    signal,
     // A numstat of thousands of files outgrows the 1 MiB default.
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -45,8 +52,11 @@ function allowExit1(error: unknown) {
 
 // New files only show in a diff once Git knows them, so they are added to a throwaway copy of the
 // index. The worker's index and `git status` stay as they are.
-async function numstat(worktree: string, base: string) {
-  const index = join(await git(worktree, "rev-parse", "--absolute-git-dir"), "index");
+async function numstat(worktree: string, base: string, signal?: AbortSignal) {
+  const index = join(
+    await gitWith({ signal }, worktree, "rev-parse", "--absolute-git-dir"),
+    "index",
+  );
   const folder = await mkdtemp(join(tmpdir(), "aetheris-index-"));
   try {
     const copy = join(folder, "index");
@@ -56,7 +66,13 @@ async function numstat(worktree: string, base: string) {
     // Git rechecks files not older than the index, so the copy keeps the original's time.
     await utimes(copy, seconds, seconds);
     const run = (...args: string[]) =>
-      gitWith({ GIT_INDEX_FILE: copy }, worktree, "-c", "core.bigFileThreshold=50m", ...args);
+      gitWith(
+        { extra: { GIT_INDEX_FILE: copy }, signal },
+        worktree,
+        "-c",
+        "core.bigFileThreshold=50m",
+        ...args,
+      );
     // Exit 1: a nested repository without a commit was skipped, everything else was added.
     await run("add", "-A", "-N", "--sparse", "--ignore-errors", "--", ".").catch(allowExit1);
     return await run("diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--");
@@ -69,21 +85,27 @@ async function numstat(worktree: string, base: string) {
 // worker's index.
 // shortcut: every new file counts 0 lines, readable ones included, so `added` is too low; leave out
 // only the files Git can't read when such totals mislead someone.
-async function withoutNewLines(worktree: string, base: string) {
+async function withoutNewLines(worktree: string, base: string, signal?: AbortSignal) {
+  const read = (...args: string[]) => gitWith({ signal }, worktree, ...args);
   const [tracked, fresh] = await Promise.all([
-    git(worktree, "diff-index", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--"),
-    git(worktree, "ls-files", "-o", "--exclude-standard", "-z"),
+    read("diff-index", "--numstat", "-z", "--no-renames", "--no-ext-diff", base, "--"),
+    read("ls-files", "-o", "--exclude-standard", "-z"),
   ]);
   const rows = fresh.split("\0").filter(Boolean);
   return tracked + rows.map((path) => `0\t0\t${path}\0`).join("");
 }
 
-async function gitState(worktree: string, base: string): Promise<TaskDiff["git"]> {
+async function gitState(
+  worktree: string,
+  base: string,
+  signal?: AbortSignal,
+): Promise<TaskDiff["git"]> {
+  const read = (...args: string[]) => gitWith({ signal }, worktree, ...args);
   const [ref, head, status] = await Promise.all([
     // The full ref: `--short` answers `heads/<name>` when a tag has the branch's name.
-    git(worktree, "symbolic-ref", "-q", "HEAD").catch(allowExit1),
-    git(worktree, "rev-parse", "HEAD"),
-    git(worktree, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"),
+    read("symbolic-ref", "-q", "HEAD").catch(allowExit1),
+    read("rev-parse", "HEAD"),
+    read("--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"),
   ]);
   const branch = ref.replace(/^refs\/heads\//, "");
   const ahead = head !== base;
@@ -91,14 +113,7 @@ async function gitState(worktree: string, base: string): Promise<TaskDiff["git"]
   const pushed =
     ahead &&
     !!branch &&
-    !!(await git(
-      worktree,
-      "for-each-ref",
-      "--contains",
-      "HEAD",
-      "--count=1",
-      `refs/remotes/*/${branch}`,
-    ));
+    !!(await read("for-each-ref", "--contains", "HEAD", "--count=1", `refs/remotes/*/${branch}`));
   return { ...(branch && { branch }), ahead, dirty: !!status, pushed };
 }
 
@@ -106,11 +121,15 @@ async function gitState(worktree: string, base: string): Promise<TaskDiff["git"]
 export async function diffSummary(
   worktree: string,
   base: string,
+  signal?: AbortSignal,
 ): Promise<TaskDiff & { paths: string[] }> {
-  const [output, state] = await Promise.all([
-    numstat(worktree, base).catch(() => withoutNewLines(worktree, base)),
-    gitState(worktree, base),
-  ]);
+  const counts = numstat(worktree, base, signal).catch(() =>
+    withoutNewLines(worktree, base, signal),
+  );
+  // Also when the other side fails first: the copied index must be gone before this returns.
+  const [output, state] = await Promise.all([counts, gitState(worktree, base, signal)]).finally(
+    () => counts.catch(() => {}),
+  );
   const files: TaskDiff["files"] = output
     .split("\0")
     .filter(Boolean)
