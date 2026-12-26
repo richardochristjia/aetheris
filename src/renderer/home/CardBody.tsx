@@ -18,6 +18,8 @@ import { CardThread } from "./CardThread";
 import { parseForgeQuestions } from "./forge-questions";
 import {
   CREW_NAMES,
+  canReply,
+  cardText,
   findingsDraft,
   type NewTaskDraft,
   type TaskCard,
@@ -39,8 +41,6 @@ export interface CardApi {
   thread: readonly ThreadEntry[];
   /** Call after `respond` succeeded; `text` joins the thread. */
   answered(text?: string): void;
-  /** Close task: the card never returns. */
-  dismiss(): void;
   /** Open TaskDetail for this task. */
   open(): void;
   draftFromFindings(draft: NewTaskDraft): void;
@@ -49,6 +49,8 @@ export interface CardApi {
 const PR_MODES = ["pr", "draft-pr"];
 /** Sent by Continue on an empty field, and shown as its placeholder. */
 const CONTINUE = "Continue from where you stopped.";
+/** Sent from a saved plan card on an empty field. A plan from before a restart can't be approved. */
+const SHOW_PLAN = "Show me the plan again, unchanged, so I can approve it.";
 
 export function CardBody({
   card,
@@ -79,16 +81,20 @@ export function CardBody({
   const [flowFoot, setFlowFoot] = useState<HTMLElement | null>(null);
   const name = CREW_NAMES[card.task.crew];
   const conversation = card.task.conversation;
+  // The words come from the live session, else from the stored cards.
+  const view = conversation ?? card.task.saved;
+  const canSend = canReply(card.task);
+  // A turn after the stored answer failed or was cut off: the card keeps the answer.
+  const cause = card.kind === "check-in" ? card.cause : undefined;
   const readOnlyAnswer = card.kind === "check-in" && card.task.readOnly;
-  const shownAnswer =
-    card.kind === "check-in" ? (card.saved ? card.task.answer : conversation?.text) : undefined;
+  const shownAnswer = card.kind === "check-in" ? cardText(card) : undefined;
   const answerBody = useRef<HTMLDivElement>(null);
   const [hasFindings, setHasFindings] = useState(false);
   useLayoutEffect(() => {
     setHasFindings(Boolean(shownAnswer && answerBody.current?.textContent?.trim()));
   }, [shownAnswer]);
   const typed = text.trim();
-  const report = useMemo(() => parseReport(conversation?.text ?? ""), [conversation?.text]);
+  const report = useMemo(() => parseReport(view?.text ?? ""), [view?.text]);
 
   async function run(request: () => Promise<void>, sentText?: string, notify = true) {
     if (busy) return;
@@ -110,24 +116,27 @@ export function CardBody({
     return run(() => window.aetheris.respond({ session: conversation.session, answer }), sentText);
   };
   const offer = "offer" in card ? card.offer : card.kind === "failure" ? undefined : card.reply;
-  const answerText = () =>
-    offer && typed ? respond({ ...key(offer), kind: "question", text: typed }, typed) : undefined;
+  // A saved card has no live session: Continue starts one with the words as its first prompt.
+  const say = (words: string) => {
+    if (card.saved) {
+      const { id: taskId, generation } = card.task;
+      return run(
+        () => window.aetheris.resume({ taskId, generation, text: words, card: card.ref }),
+        words,
+      );
+    }
+    return offer && respond({ ...key(offer), kind: "question", text: words }, words);
+  };
   const sendReply = (event: FormEvent) => {
     event.preventDefault();
-    // A saved answer has no live session: Continue starts one with the reply as its first prompt.
-    if (card.kind === "check-in" && card.saved) {
-      if (typed)
-        void run(
-          () =>
-            window.aetheris.resume({
-              taskId: card.task.id,
-              generation: card.task.generation,
-              text: typed,
-            }),
-          typed,
-        );
-    } else void answerText();
+    if (typed) void say(typed);
   };
+  const lost = card.saved && card.task.recovery === "missing-reference" && (
+    <p>No session was saved, so this task cannot continue.</p>
+  );
+  const closeAsDone = !card.task.readOnly && (
+    <EndTask task={card.task} disabled={busy} only="done" />
+  );
 
   const field = (placeholder?: string, onEnter?: () => void) => (
     <input
@@ -175,7 +184,7 @@ export function CardBody({
 
   const flow = (text: string | undefined) => {
     const parsed = text ? parseForgeQuestions(text) : undefined;
-    if (!parsed || !offer) return undefined;
+    if (!parsed || !canSend) return undefined;
     return (
       <QuestionFlow
         key={card.stamp}
@@ -183,12 +192,12 @@ export function CardBody({
         busy={busy}
         name={name}
         footer={flowFoot}
-        onSend={(reply) => void respond({ ...key(offer), kind: "question", text: reply }, reply)}
+        onSend={(reply) => void say(reply)}
       />
     );
   };
   // The worker's last words, unless the card already shows them as the request itself.
-  const last = conversation?.text.trim();
+  const last = view?.text.trim();
   const lastMessage = (request: string) =>
     last &&
     last !== request.trim() && (
@@ -216,11 +225,40 @@ export function CardBody({
             tab={picked.stamp === card.stamp ? picked.id : "overview"}
             onTab={(id) => setPicked({ stamp: card.stamp, id })}
           />
-          <form id={formId} className="hm-card-reply" onSubmit={sendReply}>
-            {field("Reply, or add a note to your decision…")}
-          </form>
+          {card.saved && (
+            <p>Aetheris restarted after this plan was shown. Ask for it again to approve it.</p>
+          )}
+          {lost}
+          {canSend && (
+            <form
+              id={formId}
+              className="hm-card-reply"
+              onSubmit={
+                card.saved
+                  ? (event) => {
+                      event.preventDefault();
+                      void say(typed || SHOW_PLAN);
+                    }
+                  : sendReply
+              }
+            >
+              {field(
+                card.saved
+                  ? "Add a note, or ask for the plan again…"
+                  : "Reply, or add a note to your decision…",
+              )}
+            </form>
+          )}
         </>
       );
+      if (card.saved) {
+        next = canSend && (
+          <button type="submit" form={formId} className="hm-cbtn hm-cbtn-primary" disabled={busy}>
+            Show the plan again
+          </button>
+        );
+        break;
+      }
       const decide = (approve: boolean) =>
         void respond(
           { ...key(card.offer), kind: "plan", approve, ...(typed && { message: typed }) },
@@ -265,11 +303,22 @@ export function CardBody({
         );
       const submit = (event: FormEvent) => {
         event.preventDefault();
-        if (chosen) void respond({ ...key(card.offer), kind: "question", text: chosen }, chosen);
+        if (chosen) void say(chosen);
       };
       // The card title already shows the first line.
       const more = question.trim().split("\n").slice(1).join("\n").trim();
       const asked = options?.length ? undefined : flow(question);
+      if (!canSend) {
+        body = (
+          <>
+            <div className="hm-card-md">
+              <AnswerMarkdown text={question} />
+            </div>
+            {lost}
+          </>
+        );
+        break;
+      }
       if (asked) {
         body = (
           <>
@@ -378,12 +427,14 @@ export function CardBody({
       break;
     }
     case "check-in": {
-      const images = card.saved
-        ? card.task.answerHasAttachments
-          ? card.task.attachments
-          : undefined
-        : conversation?.attachments;
-      const asked = card.saved || readOnlyAnswer ? undefined : flow(conversation?.text);
+      const images =
+        cause === undefined
+          ? view?.attachments
+          : card.task.answerHasAttachments
+            ? card.task.attachments
+            : undefined;
+      const asked = readOnlyAnswer ? undefined : flow(view?.text);
+      leading = closeAsDone;
       if (asked) {
         body = (
           <>
@@ -397,14 +448,16 @@ export function CardBody({
       body = (
         <>
           {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
+          {cause && <p>{cause}</p>}
           {shownAnswer && (
             <div ref={answerBody}>
               <AnswerMarkdown text={shownAnswer} />
             </div>
           )}
+          {lost}
         </>
       );
-      next = (
+      next = canSend && (
         <form className="hm-card-reply" onSubmit={sendReply}>
           {field(readOnlyAnswer ? "Write a follow-up…" : undefined)}
           {send()}
@@ -413,22 +466,19 @@ export function CardBody({
       break;
     }
     case "failure": {
-      const resumable = card.task.recovery === "try-resume";
       const carryOn = (event: FormEvent) => {
         event.preventDefault();
-        const words = typed || CONTINUE;
-        const { id: taskId, generation } = card.task;
-        void run(() => window.aetheris.resume({ taskId, generation, text: words }), words);
+        void say(typed || CONTINUE);
       };
       body = (
         <>
           <p>{card.cause}</p>
           <p>Its worktree and changes are kept.</p>
-          {!resumable && <p>No session was saved, so this task cannot continue.</p>}
+          {lost}
         </>
       );
-      leading = <EndTask task={card.task} disabled={busy} dropOnly />;
-      next = resumable && (
+      leading = <EndTask task={card.task} disabled={busy} only="drop" />;
+      next = canSend && (
         <form className="hm-card-reply" onSubmit={carryOn}>
           {field(CONTINUE)}
           <button type="submit" className="hm-cbtn hm-cbtn-primary" disabled={busy}>
@@ -444,23 +494,22 @@ export function CardBody({
       const link = report.pr?.url;
       head = card.delivery;
       body = (
-        <ResultView
-          card={card}
-          report={report}
-          text={conversation?.text}
-          onReply={(prefill) => {
-            setText(prefill);
-            setChatView("Card");
-            requestAnimationFrame(() => replyRef.current?.focus());
-          }}
-        />
+        <>
+          <ResultView
+            card={card}
+            report={report}
+            text={view?.text}
+            onReply={(prefill) => {
+              setText(prefill);
+              setChatView("Card");
+              requestAnimationFrame(() => replyRef.current?.focus());
+            }}
+          />
+          {lost}
+        </>
       );
-      // Close task sits in next, after the reply row, so tab order matches what you see.
-      const close = (
-        <button type="button" className="hm-cbtn hm-cbtn-ghost hm-foot-left" onClick={api.dismiss}>
-          Close task
-        </button>
-      );
+      // Close as done sits in next, after the reply row, so tab order matches what you see.
+      const close = <div className="hm-foot-group hm-foot-left">{closeAsDone}</div>;
       const open = (
         <button type="button" className="hm-cbtn" onClick={api.open}>
           Open task
@@ -517,6 +566,10 @@ export function CardBody({
       );
     }
   }
+
+  // A refused Continue can remount the card before it shows its own error.
+  const saidBefore = card.kind === "failure" || cause !== undefined;
+  const problem = error ?? (card.saved && !saidBefore ? card.task.issue : undefined);
 
   return (
     <article
@@ -648,7 +701,7 @@ export function CardBody({
         }
         footer={
           api.sent ? undefined : (
-            <CardFooter leading={leading} feedback={error && <p role="alert">{error}</p>}>
+            <CardFooter leading={leading} feedback={problem && <p role="alert">{problem}</p>}>
               {next}
             </CardFooter>
           )

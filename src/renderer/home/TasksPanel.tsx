@@ -24,7 +24,7 @@ export function TasksPanel({
   focus?: string | null;
 }) {
   const group = (g: TaskGroup) => (
-    <section key={g.id} className="hm-group" aria-label={g.label}>
+    <section key={g.id} className={`hm-group hm-group-${g.id}`} aria-label={g.label}>
       <div className="hm-group-title" aria-hidden="true">
         {g.label} · {g.tasks.length}
       </div>

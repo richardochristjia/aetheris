@@ -14,9 +14,15 @@ import {
   type TaskSummary,
   workerModelSetting,
 } from "../../shared/contracts";
-import type { Connection, ModelOption, Offer, Selection } from "../../shared/session";
+import {
+  cardRef,
+  type Connection,
+  type ModelOption,
+  type Offer,
+  type Selection,
+} from "../../shared/session";
 import { modelKey } from "./panels";
-import { attention, hasSavedAnswer, overlapFiles, stateWord } from "../task-labels";
+import { attention, endCard, openFor, overlapFiles, stateWord, waitsOnUser } from "../task-labels";
 
 export const DEG = Math.PI / 180;
 
@@ -293,32 +299,34 @@ export function briefTitle(brief: string) {
   );
 }
 
-export type TaskGroupId = "waiting" | "working" | "done";
+export type TaskGroupId = "waiting" | "working" | "aside" | "done";
 export interface TaskGroup {
   id: TaskGroupId;
   label: string;
   tasks: TaskSummary[];
 }
-export const DONE_LIMIT = 7;
+/** How long an ended task stays under Done. */
+export const DONE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function groupOf(task: TaskSummary): TaskGroupId {
-  if (attention(task)) return "waiting";
+  if (waitsOnUser(task)) return "waiting";
+  if (openFor(task)) return "aside";
   return isRunning(task.state) ? "working" : "done";
 }
 
-/** Waiting (needs `attention`), Working (running), Done (the rest, newest 7). Empty groups are dropped. */
-export function groupTasks(tasks: readonly TaskSummary[]): TaskGroup[] {
+/** Waiting, Working, Set aside (hidden cards), Done (ended in the last seven days). Empty groups are dropped. */
+export function groupTasks(tasks: readonly TaskSummary[], now: number): TaskGroup[] {
   const groups: TaskGroup[] = [
     { id: "waiting", label: "Waiting on you", tasks: [] },
     { id: "working", label: "Working", tasks: [] },
+    { id: "aside", label: "Set aside", tasks: [] },
     { id: "done", label: "Done", tasks: [] },
   ];
   for (const task of tasks) {
-    const group = groups.find((g) => g.id === groupOf(task));
-    group?.tasks.push(task);
+    const id = groupOf(task);
+    if (id === "done" && !(task.endedAt !== undefined && now - task.endedAt < DONE_MS)) continue;
+    groups.find((g) => g.id === id)?.tasks.push(task);
   }
-  // `list()` returns newest first, so the first 7 are the newest 7.
-  groups[2].tasks = groups[2].tasks.slice(0, DONE_LIMIT);
   return groups.filter((g) => g.tasks.length > 0);
 }
 
@@ -326,6 +334,7 @@ export type CrewStatus = "working" | "waiting" | "idle";
 const CREW_STATES = {
   waiting: { word: "Waiting on you", status: "waiting" },
   working: { word: "Working", status: "working" },
+  aside: { word: "Set aside", status: "idle" },
   done: { word: "Idle", status: "idle" },
 } as const satisfies Record<TaskGroupId, { word: string; status: CrewStatus }>;
 
@@ -420,8 +429,8 @@ export function activityFrom(
     ) {
       add(task, task.state, endText[task.state], task.state === "failed");
     }
-    // Compare cards, not reply ids: the diff arrives after the turn. Closing a task turns the
-    // stamp to "end", which is the same result, so only a new card or a new reply speaks.
+    // Compare cards, not reply ids: the diff arrives after the turn. A card that lost its reply
+    // field is the same result, so only a new card or a new reply speaks.
     const [card] = cardsOf(task);
     if (card?.kind === "result") {
       const [was] = cardsOf(old);
@@ -461,7 +470,7 @@ export function clockTime(at: number) {
 
 /** What Xenon drafted. Nothing starts until the user accepts it. */
 export type WorkProposal = NonNullable<HomeBriefing["proposal"]> & { mode: TaskSummary["mode"] };
-export type Proposal = WorkProposal & { id: number; question: string };
+export type Proposal = WorkProposal & { id: number; question: string; hidden?: boolean };
 
 /** Store rotation counts only tasks without a findings origin. */
 const CREW_ORDER = ["he", "ne", "ar", "kr", "rn"] as const satisfies readonly Crew[];
@@ -566,29 +575,30 @@ export function questionLine(task: TaskSummary): {
 } {
   const name = CREW_NAMES[task.crew];
   const answered = `${name} answered (${task.key})`;
-  if (task.state === "failed" && !task.answer && !task.answerHasAttachments)
+  const stored = !!(task.answer || task.answerHasAttachments);
+  const open = !!openFor(task);
+  if (task.state === "failed" && !stored)
     return {
       text: task.issue ?? "Could not finish the reader.",
-      showCard: Boolean(attention(task)),
+      showCard: open,
       failed: true,
     };
   // Use findings promoted the answered question in place: the card is now the editing run.
   if (!task.readOnly)
     return {
       text: `${task.key} continues as an editing task`,
-      showCard: Boolean(attention(task)),
+      showCard: open,
       failed: false,
     };
   if (task.state === "stopped")
     return { text: `${task.key} was dropped`, showCard: false, failed: false };
-  if (task.state === "completed") return { text: answered, showCard: false, failed: false };
-  if (
-    task.conversation?.text.trim() ||
-    task.conversation?.attachments?.length ||
-    (task.answer && attention(task)) ||
-    hasSavedAnswer(task)
-  )
+  if (task.state === "completed") return { text: answered, showCard: open, failed: false };
+  if (task.conversation?.text.trim() || task.conversation?.attachments?.length)
     return { text: answered, showCard: true, failed: false };
+  if (stored && (open || !isRunning(task.state)))
+    return { text: answered, showCard: open, failed: false };
+  if (task.state === "interrupted")
+    return { text: `${task.key} was cut off`, showCard: open, failed: false };
   return {
     text: `${name} is reading ${task.repository} (${task.key})…`,
     showCard: false,
@@ -650,7 +660,7 @@ export function countTasks(tasks: readonly TaskSummary[]): Counts {
   const counts = { waiting: 0, working: 0, idle: 0 };
   for (const task of tasks) {
     const group = groupOf(task);
-    counts[group === "done" ? "idle" : group] += 1;
+    counts[group === "waiting" || group === "working" ? group : "idle"] += 1;
   }
   return counts;
 }
@@ -689,7 +699,7 @@ export interface Turn {
 
 // ---- Cards -----------------------------------------------------------------------------------
 
-export type CardWord = "decision" | "permission" | "check-in" | "result" | "failed";
+export type CardWord = "decision" | "permission" | "check-in" | "result" | "failed" | "cut off";
 type OfferKey = Pick<Offer, "id" | "revision">;
 type OfferOf<K extends Offer["kind"]> = Extract<Offer, { kind: K }>;
 
@@ -706,6 +716,13 @@ interface TaskCardBase extends CardBase {
   task: TaskSummary;
   /** Changes when the worker replaces the content (new plan text, new turn). */
   stamp: string;
+  /** Names the stored card, to hide or answer it. */
+  ref: string;
+  hidden: boolean;
+  /** No live session: the card comes from the store. */
+  saved: boolean;
+  /** When the card was stored; absent until it is. */
+  at?: number;
 }
 export type Card =
   | (CardBase & { kind: "proposal"; proposal: Proposal })
@@ -719,10 +736,10 @@ export type Card =
     })
   | (TaskCardBase & {
       kind: "check-in";
-      /** Absent on a saved answer: no live session to reply to. */
+      /** Absent when the card shows no reply field or has no reply to name. */
       reply?: OfferKey;
-      /** The answer came from the store after a restart. */
-      saved?: boolean;
+      /** Why the turn after the stored answer failed or was cut off. */
+      cause?: string;
     })
   | (TaskCardBase & {
       kind: "result";
@@ -879,8 +896,24 @@ function planSummary(text: string) {
   return at < 0 ? text : lines.slice(at + 1).join("\n");
 }
 
+/** A saved card can be answered while its session can be continued. */
+export const canReply = (task: TaskSummary) =>
+  !!task.conversation || task.recovery === "try-resume" || task.state === "starting";
+
+function cardBase(task: TaskSummary, ref: string) {
+  const stored = task.cards?.find((card) => card.ref === ref);
+  return {
+    task,
+    key: task.key,
+    ref,
+    hidden: !!stored?.hidden,
+    saved: !task.conversation,
+    ...(stored && { at: stored.at }),
+  };
+}
+
 function offerCard(task: TaskSummary, offer: Offer): TaskCard {
-  const base = { task, key: task.key };
+  const base = cardBase(task, cardRef(offer));
   const stamp = `${offer.id}:${offer.revision}`;
   const id = cardId(task.id, offer.kind, offer.id, offer.revision);
   const name = CREW_NAMES[task.crew];
@@ -921,78 +954,81 @@ function offerCard(task: TaskSummary, offer: Offer): TaskCard {
 }
 
 function cardsOf(task: TaskSummary): TaskCard[] {
-  const view = task.conversation;
-  const base = { task, key: task.key };
+  const view = task.conversation ?? task.saved;
   const name = CREW_NAMES[task.crew];
-  const offers = view?.offers ?? [];
-  if (offers.length > 0) return offers.map((offer) => offerCard(task, offer));
-  const reply = view?.reply;
-  if (!view && hasSavedAnswer(task))
+  if (view?.offers.length) return view.offers.map((offer) => offerCard(task, offer));
+  const end = endCard(task);
+  if (end) {
+    // The id comes from the stored ref: a refused Continue must not make a new card.
+    if (task.readOnly && (task.answer || task.answerHasAttachments))
+      return [
+        {
+          ...cardBase(task, end.ref),
+          id: cardId(task.id, "check-in"),
+          stamp: end.ref,
+          kind: "check-in",
+          word: "check-in",
+          title: `${name} answered`,
+          cause: task.issue,
+        },
+      ];
+    const failed = task.state === "failed";
     return [
       {
-        ...base,
-        id: cardId(task.id, "check-in"),
-        stamp: `saved:${task.generation}`,
-        kind: "check-in",
-        word: "check-in",
-        title: `${name} answered`,
-        saved: true,
-      },
-    ];
-  if (task.state === "failed" && task.issue)
-    return [
-      {
-        ...base,
-        id: cardId(task.id, "failure", task.generation),
-        stamp: String(task.generation),
+        ...cardBase(task, end.ref),
+        id: cardId(task.id, "failure", end.ref),
+        stamp: end.ref,
         kind: "failure",
-        word: "failed",
-        title: firstLine(task.brief, `${name} could not finish`),
-        cause: task.issue,
+        word: failed ? "failed" : "cut off",
+        title: failed ? firstLine(task.brief, `${name} could not finish`) : `${name} was cut off`,
+        cause: task.issue ?? "",
       },
     ];
+  }
+  if (!view?.reply) return [];
+  const base = cardBase(task, cardRef(view.reply));
+  const reply = canReply(task) ? view.reply : undefined;
+  const stamp = `${view.reply.id}:${view.reply.revision}`;
   const work = (task.diff?.files.length ?? 0) > 0;
   const status = task.workflow?.delivery?.status;
   const delivered = status === "reported" || status === "verified";
-  const finished = task.state === "completed" || task.state === "stopped";
-  const images = !!view?.attachments?.length;
+  const images = !!view.attachments?.length;
   const imagesOnly = images && !work && !delivered;
-  if (reply && (task.readOnly || (!work && !delivered && !images))) {
+  if (task.readOnly || (!work && !delivered && !images)) {
     return [
       {
         ...base,
         // One card per read-only task: a follow-up revises it instead of minting a new one.
-        id: task.readOnly ? cardId(task.id, "check-in") : cardId(task.id, "check-in", reply.id),
-        stamp: `${reply.id}:${reply.revision}`,
+        id: task.readOnly
+          ? cardId(task.id, "check-in")
+          : cardId(task.id, "check-in", view.reply.id),
+        stamp,
         kind: "check-in",
         word: "check-in",
         title:
-          task.readOnly && (view?.text.trim() || images)
+          task.readOnly && (view.text.trim() || images)
             ? `${name} answered`
             : `${name} is waiting for you`,
         reply,
       },
     ];
   }
-  if (reply || (finished && work)) {
-    return [
-      {
-        ...base,
-        id: reply ? cardId(task.id, "result", reply.id) : cardId(task.id, "result"),
-        stamp: reply ? `${reply.id}:${reply.revision}` : "end",
-        kind: "result",
-        word: "result",
-        title: imagesOnly
-          ? `${name} attached images`
-          : firstLine(task.brief, `${name} has work ready`),
-        reply,
-        delivery: imagesOnly ? "result" : deliveryLabel(task.diff),
-        imagesOnly,
-        diff: task.diff,
-      },
-    ];
-  }
-  return [];
+  return [
+    {
+      ...base,
+      id: cardId(task.id, "result", view.reply.id),
+      stamp,
+      kind: "result",
+      word: "result",
+      title: imagesOnly
+        ? `${name} attached images`
+        : firstLine(task.brief, `${name} has work ready`),
+      reply,
+      delivery: imagesOnly ? "result" : deliveryLabel(task.diff),
+      imagesOnly,
+      diff: task.diff,
+    },
+  ];
 }
 
 const order = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
@@ -1000,16 +1036,15 @@ const order = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
 /**
  * Every card the user could act on: proposals (newest first), then waiting cards (offers,
  * check-ins and failures) oldest first, then results newest first. `seen` holds when each card id first
- * appeared; ids not in it yet count as newest, and ties keep task age. Needs a diff computed this
- * session for a result, so tasks that finished long ago never resurface.
+ * appeared; ids not in it yet count from when they were stored, else as newest, and ties keep task
+ * age.
  */
 export function cardsFrom(
   tasks: readonly TaskSummary[],
   proposals: readonly Proposal[],
-  dismissed: ReadonlySet<string>,
   seen: ReadonlyMap<string, number>,
 ): Card[] {
-  const at = (card: Card) => seen.get(card.id) ?? Number.POSITIVE_INFINITY;
+  const at = (card: Card) => seen.get(card.id) ?? storedAt(card) ?? Number.POSITIVE_INFINITY;
   // `tasks` is newest first: walk it oldest first so ties read oldest first.
   const mine = [...tasks].reverse().flatMap(cardsOf);
   const waiting = mine.filter((c) => c.kind !== "result").sort((a, b) => order(at(a), at(b)));
@@ -1027,12 +1062,16 @@ export function cardsFrom(
       proposal,
     }),
   );
-  return [...drafts, ...waiting, ...results].filter((c) => !dismissed.has(c.id));
+  return [...drafts, ...waiting, ...results];
 }
+
+const storedAt = (card: Card) => (card.kind === "proposal" ? undefined : card.at);
+export const isHidden = (card: Card) =>
+  card.kind === "proposal" ? !!card.proposal.hidden : card.hidden;
 
 /** Record the first time each card appeared. Returns the same map. */
 export function markSeen(seen: Map<string, number>, cards: readonly Card[], now: number) {
-  for (const card of cards) if (!seen.has(card.id)) seen.set(card.id, now);
+  for (const card of cards) if (!seen.has(card.id)) seen.set(card.id, storedAt(card) ?? now);
   return seen;
 }
 
@@ -1062,6 +1101,12 @@ export function ageLabel(ms: number) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/** The worker's words a check-in or result shows, live or saved. */
+export const cardText = ({ task, ...card }: TaskCard) =>
+  card.kind === "check-in" && card.cause !== undefined
+    ? task.answer
+    : (task.conversation ?? task.saved)?.text;
+
 /** What the worker said when the card appeared, for the Chat thread; empty when it said nothing. */
 export function snapshotText(card: TaskCard) {
   switch (card.kind) {
@@ -1073,12 +1118,7 @@ export function snapshotText(card: TaskCard) {
     case "failure":
       return card.cause;
     default:
-      return (
-        (card.kind === "check-in" && card.saved
-          ? card.task.answer
-          : card.task.conversation?.text
-        )?.trim() ?? ""
-      );
+      return cardText(card)?.trim() ?? "";
   }
 }
 

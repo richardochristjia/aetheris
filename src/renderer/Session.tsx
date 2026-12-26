@@ -6,7 +6,7 @@ import { AttachmentGallery } from "./AttachmentGallery";
 import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
 import { CREW_NAMES, clockTime } from "./home/model";
-import { errorText, waitsOnUser } from "./task-labels";
+import { endCard, errorText, openFor } from "./task-labels";
 
 function useRequest(activeDecision?: string) {
   const [busy, setBusy] = useState(false);
@@ -69,10 +69,14 @@ export function Session({
   const ended = task.state === "completed" || task.state === "stopped";
   const pointsAtAnswer = !!onShowCard && task.readOnly && !!conversation?.reply;
   const canShowCard = !!onShowCard && (!conversation || !task.readOnly || pointsAtAnswer);
-  const savedAnswer = !conversation && canShowCard && task.readOnly ? task.answer : undefined;
-  const savedImages = !conversation && canShowCard && task.readOnly && task.answerHasAttachments;
-  const canResume = !conversation && !savedAnswer && !savedImages && task.recovery === "try-resume";
-  const canEnd = conversation ? !!conversation.controls || pointsAtAnswer : !ended;
+  const savedAnswer = !conversation && task.readOnly ? task.answer : undefined;
+  const savedImages = !conversation && task.readOnly && task.answerHasAttachments;
+  // With a saved view the card on Home takes the reply.
+  const canResume = !conversation && !task.saved && task.recovery === "try-resume";
+  // A finished task with an open card can still be closed.
+  const canEnd = conversation
+    ? !!conversation.controls || pointsAtAnswer
+    : !ended || !!task.cards?.length;
   const decisions = [...(conversation?.offers ?? [])];
   if (conversation?.reply && !pointsAtAnswer) {
     decisions.push({ ...conversation.reply, kind: "question", text: "" });
@@ -280,7 +284,7 @@ export function Session({
         }
       >
         {notices}
-        {!conversation && !savedAnswer && !savedImages && (
+        {!conversation && !task.saved && !savedAnswer && !savedImages && (
           <>
             <p className="muted">Live session text is unavailable.</p>
             {task.recovery === "missing-reference" && (
@@ -301,13 +305,14 @@ export function Session({
                   taskId: task.id,
                   generation: task.generation,
                   text: resumeDraft.trim(),
+                  card: endCard(task)?.ref,
                 }),
               );
             }}
           >
             <p>
-              The worker’s last answer is saved. Continue reconnects to the same worker and
-              worktree; earlier prompts and approvals are not resent.
+              Continue reconnects to the same worker and worktree. Earlier prompts and approvals are
+              not resent.
             </p>
             <div className="rec-composer">
               <label>
@@ -332,7 +337,7 @@ export function Session({
             </div>
           </form>
         )}
-        {conversation && isRunning(task.state) && !waitsOnUser(task) && <LiveStrip task={task} />}
+        {conversation && isRunning(task.state) && !openFor(task) && <LiveStrip task={task} />}
         {decisions.length > 1 && (
           <fieldset aria-label="Current decision" className="rec-chips">
             {decisions.map((offer) => (
@@ -369,7 +374,7 @@ export function Session({
             }
           />
         )}
-        {canShowCard && (
+        {(canShowCard || savedAnswer) && (
           <CardPreview task={task} answer={pointsAtAnswer ? latest?.trim() : savedAnswer} />
         )}
         {showLatest && (
@@ -574,11 +579,11 @@ const ENDINGS = {
 export function EndTask({
   task,
   disabled,
-  dropOnly,
+  only,
 }: {
   task: TaskSummary;
   disabled: boolean;
-  dropOnly?: boolean;
+  only?: keyof typeof ENDINGS;
 }) {
   const { busy, send, error } = useRequest();
   const [asked, setAsked] = useState<keyof typeof ENDINGS>();
@@ -588,7 +593,7 @@ export function EndTask({
   if (!asked)
     return (
       <>
-        {(dropOnly ? (["drop"] as const) : (["done", "drop"] as const)).map((outcome) => (
+        {(only ? [only] : (["done", "drop"] as const)).map((outcome) => (
           <button
             key={outcome}
             ref={outcome === "done" ? close : drop}

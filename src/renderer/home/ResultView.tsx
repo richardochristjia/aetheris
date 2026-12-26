@@ -91,7 +91,7 @@ export function ResultView({
     ...(report.tests[0] ? [[String(report.tests[0].value), "tests"] as [string, string]] : []),
   ];
   const biggest = Math.max(1, ...files.map((f) => f.added + f.removed));
-  const attachments = task.conversation?.attachments;
+  const attachments = (task.conversation ?? task.saved)?.attachments;
   const parsed = report.shipped.length > 0 || report.calls.length > 0 || !!report.review;
 
   return (

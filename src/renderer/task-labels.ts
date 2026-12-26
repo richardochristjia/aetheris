@@ -1,4 +1,5 @@
-import { isRunning, type TaskOverlap, type TaskState, type TaskSummary } from "../shared/contracts";
+import type { TaskOverlap, TaskState, TaskSummary } from "../shared/contracts";
+import { cardRef } from "../shared/session";
 
 export const stateLabel: Record<TaskState, string> = {
   starting: "Starting",
@@ -11,40 +12,59 @@ export const stateLabel: Record<TaskState, string> = {
   failed: "Failed",
 };
 
-/** A saved answer outlives the session; it waits for Done until the user closes the task. */
-export const hasSavedAnswer = (task: TaskSummary) =>
-  Boolean(
-    task.readOnly &&
-      (task.answer || task.answerHasAttachments) &&
-      (task.state === "interrupted" || task.state === "failed"),
-  );
+const offerLabel = {
+  permission: "Review permission",
+  question: "Answer question",
+  plan: "Review plan",
+} as const;
 
-export function attention(task: TaskSummary) {
-  const view = task.conversation;
-  if (hasSavedAnswer(task)) return "Read answer";
-  // Only while the cause is known: older failures must not flood "Waiting on you".
-  if (task.state === "failed" && task.issue) return "See what failed";
-  if (task.state === "interrupted") return "Inspect session";
-  if (view?.review) return "Review in Lavish";
-  switch (view?.offers[0]?.kind) {
-    case "permission":
-      return "Review permission";
-    case "question":
-      return "Answer question";
-    case "plan":
-      return "Review plan";
+/** The open card of a task without a live session that says its turn failed or was cut off. */
+export const endCard = (task: TaskSummary) =>
+  task.conversation ? undefined : task.cards?.find((card) => card.kind === "end");
+
+/** What a task has open for the user. Decisions count as waiting even when their card is hidden. */
+export function openFor(
+  task: TaskSummary,
+): { label: string; decision: boolean; hidden: boolean } | undefined {
+  const live = task.conversation;
+  // A Continue on its way still has its old cards in the store: the task is working.
+  if (!live && task.state === "starting") return;
+  // `task.cards` can hold cards the view no longer shows, so it only says what is hidden.
+  const view = live ?? task.saved;
+  const found = (label: string, decision: boolean, ref?: string) => ({
+    label,
+    decision,
+    hidden: !!task.cards?.find((card) => card.ref === ref)?.hidden,
+  });
+  if (live?.review) return found("Review in Lavish", true);
+  const offer = view?.offers[0];
+  if (offer) return found(offerLabel[offer.kind], true, cardRef(offer));
+  const end = endCard(task);
+  if (end) {
+    if (task.readOnly && (task.answer || task.answerHasAttachments))
+      return found("Read answer", false, end.ref);
+    if (task.state === "failed") return found("See what failed", false, end.ref);
+    if (task.state === "interrupted") return found("Continue or drop", false, end.ref);
   }
-  if (view?.checkSession || task.state === "awaiting-input" || task.workflow?.issue)
-    return "Check session";
+  if (view?.reply)
+    return found(task.readOnly ? "Read answer" : "Read reply", false, cardRef(view.reply));
+  if (live?.checkSession || task.state === "awaiting-input") return found("Check session", true);
 }
 
-/** A working Ship Plan sets `workflow.issue` until its step ends, so that alone is not waiting. */
-export const waitsOnUser = (task: TaskSummary) =>
-  isRunning(task.state) && Boolean(attention({ ...task, workflow: undefined }));
+export const attention = (task: TaskSummary) => openFor(task)?.label;
 
-/** The status word shown for a task: a running one that waits on the user says so. */
-export const stateWord = (task: TaskSummary) =>
-  stateLabel[waitsOnUser(task) ? "awaiting-input" : task.state];
+export function waitsOnUser(task: TaskSummary) {
+  const open = openFor(task);
+  return !!open && (open.decision || !open.hidden);
+}
+
+/** The status word shown for a task. */
+export function stateWord(task: TaskSummary) {
+  const failedTurn = endCard(task) && (task.state === "failed" || task.state === "interrupted");
+  if (failedTurn) return stateLabel[task.state];
+  if (waitsOnUser(task)) return stateLabel["awaiting-input"];
+  return openFor(task) ? "Set aside" : stateLabel[task.state];
+}
 
 /** Electron prefixes IPC errors with "Error invoking remote method"; keep only the cause. */
 export const errorText = (reason: unknown, fallback: string) =>

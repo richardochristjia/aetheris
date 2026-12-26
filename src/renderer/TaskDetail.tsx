@@ -5,7 +5,14 @@ import { Avatar } from "./home/Avatar";
 import { CardFrame } from "./home/CardFrame";
 import { Session } from "./Session";
 import { CREW_NAMES } from "./home/model";
-import { attention, type HelperNode, helperTree, overlapFiles, stateWord } from "./task-labels";
+import {
+  attention,
+  type HelperNode,
+  helperTree,
+  overlapFiles,
+  stateWord,
+  waitsOnUser,
+} from "./task-labels";
 
 export const workerName = {
   pi: "Pi",
@@ -64,7 +71,7 @@ export function TaskDetail({ task, onShowCard }: { task: TaskSummary; onShowCard
     <>
       <div className="record-head">
         <span className="metadata record-meta">
-          <span className={attention(task) ? "pill pill-attn" : `pill pill-${tone[task.state]}`}>
+          <span className={waitsOnUser(task) ? "pill pill-attn" : `pill pill-${tone[task.state]}`}>
             {stateWord(task)}
           </span>
           <span>

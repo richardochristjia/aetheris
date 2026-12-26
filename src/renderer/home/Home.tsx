@@ -31,6 +31,7 @@ import {
   draftedLine,
   groupOf,
   groupTasks,
+  isHidden,
   markSeen,
   pickArrival,
   nextKey,
@@ -48,7 +49,6 @@ import type { StackDisplay } from "./useStackMotion";
 
 // How long "Sent · X is working" may stay once an answer went through.
 const SENT_MS = 2000;
-const add = (set: ReadonlySet<string>, ...ids: string[]) => new Set([...set, ...ids]);
 
 /** The Home screen. `tasks` is undefined while the first snapshot loads. */
 export function Home({
@@ -81,9 +81,6 @@ export function Home({
   const [lines, setLines] = useState<ActivityLine[]>([]);
   const previous = useRef<TaskSummary[] | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
-  // Cards put aside come back on an orbit click; closed ones never do.
-  const [aside, setAside] = useState<ReadonlySet<string>>(new Set());
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
   const [current, setCurrent] = useState<string>();
   // New-task drafts and task records, in front of the cards.
@@ -227,7 +224,7 @@ export function Home({
       : (live ?? []).filter((t) => t.repository !== focus && groupOf(t) === "waiting").length;
   const groups = useMemo(
     () =>
-      groupTasks(live ?? []).map((g) => ({
+      groupTasks(live ?? [], Date.now()).map((g) => ({
         ...g,
         tasks: focusFirst(g.tasks, focus, (t) => t.repository),
       })),
@@ -251,16 +248,13 @@ export function Home({
     [proposals, repositories],
   );
   // `seen` is read for ordering only: ids it lacks count as newest, which is what the effect makes true.
-  const all = useMemo(
-    () => cardsFrom(live ?? [], drafts, dismissed, seen.current),
-    [live, drafts, dismissed],
-  );
+  const all = useMemo(() => cardsFrom(live ?? [], drafts, seen.current), [live, drafts]);
   const cardRepository = (card: Card) =>
     card.kind === "proposal"
       ? repositories.find((r) => r.id === card.proposal.repositoryId)?.name
       : card.task.repository;
   const visible = focusFirst(
-    all.filter((card) => !aside.has(card.id)),
+    all.filter((card) => !isHidden(card)),
     focus,
     cardRepository,
   );
@@ -295,6 +289,18 @@ export function Home({
     setCurrent(next[0].id);
     setView("stack");
   }
+  // A card keeps the flag in the store; a proposal keeps its own.
+  function setHidden(cards: readonly Card[], hidden: boolean) {
+    const ids = new Set(cards.flatMap((c) => (c.kind === "proposal" ? [c.proposal.id] : [])));
+    if (ids.size > 0) setProposals((all) => all.map((p) => (ids.has(p.id) ? { ...p, hidden } : p)));
+    const stored = cards.flatMap((c) =>
+      c.kind === "proposal" ? [] : [{ taskId: c.task.id, ref: c.ref }],
+    );
+    // One request takes 500 at most.
+    for (let at = 0; at < stored.length; at += 500)
+      window.aetheris.hideCards({ cards: stored.slice(at, at + 500), hidden }).catch(() => {});
+  }
+  const unhide = (cards: readonly Card[]) => setHidden(cards.filter(isHidden), false);
   // Hide: a draft keeps its brief behind the rest, a record is dropped, a card is put aside.
   function putAside(id: string) {
     const entry = entries.find((e) => e.id === id);
@@ -302,7 +308,11 @@ export function Home({
       setEntries(hideEntry(entries, id));
       const back = entry.kind === "record" && visible.some((c) => c.id === entry.from);
       setCurrent((now) => (now === id ? (back ? entry.from : undefined) : now));
-    } else setAside((ids) => add(ids, id));
+    } else
+      setHidden(
+        all.filter((card) => card.id === id),
+        true,
+      );
   }
   const nodes: Record<PanelId, ReactNode> = {
     activity: lines.length > 0 && (
@@ -330,7 +340,7 @@ export function Home({
   const left = side("left");
   const right = side("right");
   const dimmed = new Set(all.filter((c) => isDimmed(focus, cardRepository(c))).map((c) => c.id));
-  const asideCount = all.filter((card) => aside.has(card.id)).length;
+  const asideCount = all.filter(isHidden).length;
 
   useEffect(() => {
     const now = Date.now();
@@ -399,7 +409,7 @@ export function Home({
   function showCard(taskId: string) {
     const mine = all.filter((card) => card.kind !== "proposal" && card.task.id === taskId);
     if (mine.length === 0) return;
-    setAside((ids) => new Set([...ids].filter((id) => !mine.some((card) => card.id === id))));
+    unhide(mine);
     setDisplay("compact");
     setCurrent(mine[0].id);
     setView("stack");
@@ -457,7 +467,6 @@ export function Home({
           revised: first !== undefined && first !== card.stamp,
           thread: thread[card.task.id] ?? [],
           answered: (text) => markSent(card, text),
-          dismiss: () => setDismissed((ids) => add(ids, card.id)),
           open: () => open(card.task.id, card.id),
           draftFromFindings: newTask,
         }}
@@ -552,7 +561,7 @@ export function Home({
                     aria-label="Bring back cards put aside"
                     onClick={() => {
                       setDisplay("compact");
-                      setAside(new Set());
+                      unhide(all);
                     }}
                   >
                     Put aside · {asideCount}
@@ -580,8 +589,8 @@ export function Home({
                   onCurrent={setCurrent}
                   onView={setView}
                   onAside={putAside}
-                  onAsideAll={() => setAside(new Set(all.map((card) => card.id)))}
-                  onRestore={() => setAside(new Set())}
+                  onAsideAll={() => setHidden(all, true)}
+                  onRestore={() => unhide(all)}
                 />
               </div>
             )}

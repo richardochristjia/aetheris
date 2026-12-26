@@ -1157,6 +1157,23 @@ main.hm-home {
   letter-spacing: 0.06em;
   color: var(--text-3);
 }
+/* Set aside and Done grow without end: they scroll, so the rail never pushes Waiting on you off. */
+.hm-rail > .hm-panel {
+  min-height: 0;
+}
+.hm-group-aside,
+.hm-group-done {
+  display: flex;
+  flex-direction: column;
+  /* Room for the title and two rows when the rail is short. */
+  min-height: 80px;
+}
+.hm-group-aside > ul,
+.hm-group-done > ul {
+  min-height: 0;
+  max-height: 196px;
+  overflow-y: auto;
+}
 .hm-home .hm-row {
   display: flex;
   align-items: center;
@@ -1177,6 +1194,7 @@ main.hm-home {
 .hm-row-working .hm-mark {
   background: var(--accent);
 }
+.hm-row-aside .hm-mark,
 .hm-row-done .hm-mark {
   background: #3a4458;
 }
@@ -1198,6 +1216,7 @@ main.hm-home {
 .hm-row-working .hm-row-title {
   color: var(--text-2);
 }
+.hm-row-aside .hm-row-title,
 .hm-row-done .hm-row-title {
   color: var(--text-3);
 }
@@ -2032,7 +2051,8 @@ button.hm-resize-se {
 }
 .hm-word-decision,
 .hm-word-permission,
-.hm-word-failed {
+.hm-word-failed,
+.hm-word-cut-off {
   color: var(--amber, #f5b34a);
 }
 .hm-word-check-in {
