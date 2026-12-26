@@ -83,6 +83,8 @@ export const resumeRequest = z.strictObject({
     .max(8000)
     .refine((text) => !text.startsWith("/"), "Reply in plain text.")
     .optional(),
+  // The saved card the words answer.
+  card: z.string().min(1).max(600).optional(),
 });
 export type ResumeRequest = z.infer<typeof resumeRequest>;
 export const closeRequest = z.strictObject({
@@ -176,14 +178,76 @@ export interface Repository {
   actionPermissionMode: ActionPermissionMode;
 }
 
-export interface TaskDiff {
-  files: { path: string; added: number; removed: number }[];
-  more: number;
+// A schema, not only a type: a saved card keeps its diff in the store.
+export const taskDiff = z.strictObject({
+  files: z.array(z.strictObject({ path: z.string(), added: z.number(), removed: z.number() })),
+  more: z.number(),
   /** Totals over every changed file, not only the listed ones. */
-  added: number;
-  removed: number;
-  git: { branch?: string; ahead: boolean; dirty: boolean; pushed: boolean };
+  added: z.number(),
+  removed: z.number(),
+  git: z.strictObject({
+    branch: z.string().optional(),
+    ahead: z.boolean(),
+    dirty: z.boolean(),
+    pushed: z.boolean(),
+  }),
+});
+export type TaskDiff = z.infer<typeof taskDiff>;
+
+export const cardKind = z.enum(["permission", "question", "plan", "reply", "end"]);
+export type CardKind = z.infer<typeof cardKind>;
+
+/** A card the user has not answered or closed. `end` is a failed or cut-off turn. */
+export interface OpenCard {
+  ref: string;
+  kind: CardKind;
+  hidden: boolean;
+  at: number;
 }
+
+/** What the user last saw on a task without a live session, rebuilt from its open cards. */
+export type SavedView = Pick<ConversationView, "offers" | "reply" | "text" | "attachments">;
+
+/** One entry of the Cards tab. Every text is masked. */
+export interface CardRecord {
+  ref: string;
+  generation: number;
+  kind: CardKind;
+  at: number;
+  closedAt?: number;
+  text: string;
+  offer?: Offer;
+  attachments?: ImageAttachment[];
+  diff?: TaskDiff;
+  answer?: string;
+}
+export interface CardMatch {
+  taskId: string;
+  ref: string;
+  line: string;
+}
+
+export const cardTask = z.uuid();
+export const hideRequest = z.strictObject({
+  cards: z
+    .array(z.strictObject({ taskId: z.uuid(), ref: z.string().min(1).max(600) }))
+    .min(1)
+    .max(500),
+  hidden: z.boolean(),
+});
+export type HideRequest = z.infer<typeof hideRequest>;
+export const cardQuery = z.string().trim().min(1).max(200);
+
+// Drafts are stored as typed, not masked: they must come back word for word.
+export const draftWrite = z.strictObject({
+  key: z
+    .string()
+    .max(700)
+    .regex(/^(entries|proposals|turns|ask|card:.+)$/),
+  // null deletes the draft.
+  value: z.json().refine((value) => JSON.stringify(value).length <= 1_000_000),
+});
+export type DraftWrite = z.infer<typeof draftWrite>;
 
 export interface TaskOverlap {
   key: string;
@@ -203,6 +267,10 @@ export interface TaskSummary {
   workflow?: WorkflowView;
   conversation?: ConversationView;
   diff?: TaskDiff;
+  cards?: OpenCard[];
+  saved?: SavedView;
+  /** When the task was closed as done or dropped. */
+  endedAt?: number;
   overlaps?: TaskOverlap[];
   recovery?: "try-resume" | "missing-reference";
   answer?: string;

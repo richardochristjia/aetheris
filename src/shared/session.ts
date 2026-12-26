@@ -75,24 +75,28 @@ export const sessionKey = z.strictObject({
 export type SessionKey = z.infer<typeof sessionKey>;
 
 export const offerKey = z.strictObject({ id: identifier, revision: z.int().positive() });
-export type QuestionOption = {
-  label: string;
-  description?: string;
-  preview?: string;
-  recommended?: boolean;
-};
-export type Offer = z.infer<typeof offerKey> &
-  (
-    | { kind: "permission"; tool: string; detail: string }
-    | {
-        kind: "question";
-        text: string;
-        options?: QuestionOption[];
-        multiSelect?: boolean;
-        step?: { index: number; total: number };
-      }
-    | { kind: "plan"; text: string }
-  );
+const questionOption = z.strictObject({
+  label: z.string(),
+  description: z.string().optional(),
+  preview: z.string().optional(),
+  recommended: z.boolean().optional(),
+});
+export type QuestionOption = z.infer<typeof questionOption>;
+// A schema, not only a type: the store reads saved offers back.
+export const offerSchema = z.discriminatedUnion("kind", [
+  offerKey.extend({ kind: z.literal("permission"), tool: z.string(), detail: z.string() }),
+  offerKey.extend({
+    kind: z.literal("question"),
+    text: z.string(),
+    options: z.array(questionOption).optional(),
+    multiSelect: z.boolean().optional(),
+    step: z.strictObject({ index: z.int(), total: z.int() }).optional(),
+  }),
+  offerKey.extend({ kind: z.literal("plan"), text: z.string() }),
+]);
+export type Offer = z.infer<typeof offerSchema>;
+/** Names a card; request ids repeat across revisions. */
+export const cardRef = ({ id, revision }: z.infer<typeof offerKey>) => `${id}:${revision}`;
 export const answer = z.discriminatedUnion("kind", [
   offerKey.extend({
     kind: z.literal("permission"),
@@ -130,6 +134,7 @@ export type SessionEvent = SessionKey & {
     | SessionUpdate
     | { type: "state"; state: Exclude<TaskState, "prepared"> }
     | { type: "offer"; offer: Offer }
-    | { type: "expired"; id: string; revision: number }
+    // `ended`: the session is closing, so nobody answered or withdrew the request.
+    | { type: "expired"; id: string; revision: number; ended?: true }
     | { type: "turn-end"; attachments?: ImageAttachment[] };
 };
