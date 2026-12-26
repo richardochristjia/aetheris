@@ -212,10 +212,11 @@ export class TaskRunner {
 
   /** Keeps why a task failed: in memory, and on its card when the run is over. */
   private fault(taskId: string, cause: string) {
-    this.issues.set(taskId, cause);
+    const safe = displayText(cause);
+    this.issues.set(taskId, safe);
     const task = this.store.get(taskId);
     if (task?.state === "failed" || task?.state === "interrupted")
-      this.store.cards.settle(taskId, task.generation, task.state, displayText(cause));
+      this.store.cards.settle(taskId, task.generation, task.state, safe);
   }
 
   private receive(event: SessionEvent, spec: SessionSpec) {
