@@ -88,7 +88,7 @@ function TaskRow({
       <span className="hm-mark" aria-hidden="true" />
       <span className="hm-row-key" aria-hidden="true">
         {task.key}
-      </span>
+      </span>{" "}
       <span className="hm-row-title">{briefTitle(task.brief)}</span>
       <Avatar agent={task.crew} size={16} />
     </button>

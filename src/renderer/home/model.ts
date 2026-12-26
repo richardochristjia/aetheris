@@ -351,12 +351,14 @@ export function crewState(task: TaskSummary) {
   return CREW_STATES[groupOf(task)];
 }
 
-/** Accessible name of a Tasks panel row; carries the state the coloured mark alone would hide. */
+/**
+ * Accessible name of a Tasks panel row: its visible words first, then the state the coloured mark
+ * alone would hide.
+ */
 export function rowName(task: TaskSummary) {
   const action = attention(task);
   return [
-    briefTitle(task.brief),
-    task.key,
+    `${task.key} ${briefTitle(task.brief)}`,
     CREW_NAMES[task.crew],
     stateWord(task),
     ...(action ? [action] : []),

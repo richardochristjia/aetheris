@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { CardBody } from "../src/renderer/home/CardBody";
 import { Session } from "../src/renderer/Session";
+import { TasksPanel } from "../src/renderer/home/TasksPanel";
 import { helperTree } from "../src/renderer/task-labels";
 import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
@@ -478,12 +479,26 @@ test("crew state words and avatar statuses follow the group", () => {
 test("accessible names expose the key and crewmate, and the row adds title and state", () => {
   const task = summary({ key: "ALP-3", crew: "ar", state: "failed", brief: "Prepare changes" });
   assert.equal(crewName(task), "ALP-3, Argon");
-  assert.equal(rowName(task), "Prepare changes · ALP-3 · Argon · Failed");
+  assert.equal(rowName(task), "ALP-3 Prepare changes · Argon · Failed");
   const asks = withOffers(
     summary({ key: "ALP-4", crew: "kr", brief: "Answer" }),
     offer("q", "question"),
   );
-  assert.equal(rowName(asks), "Answer · ALP-4 · Krypton · Waiting on you · Answer question");
+  assert.equal(rowName(asks), "ALP-4 Answer · Krypton · Waiting on you · Answer question");
+});
+
+test("a Tasks row's name starts with the words the row shows", () => {
+  const tasks = [summary({ key: "ALP-3", brief: "Prepare changes" })];
+  const groups = [{ id: "aside" as const, label: "Set aside", tasks }];
+  const html = renderToStaticMarkup(
+    createElement(TasksPanel, { groups, proposed: [], onOpen() {} }),
+  );
+  const button = html.match(/<button[^>]*aria-label="([^"]*)"[^>]*>(.*?)<\/button>/s);
+  assert.ok(button);
+  const [, name, row] = button;
+  const shown = row.replace(/<[^>]*>/g, "").trim();
+  assert.equal(shown, "ALP-3 Prepare changes");
+  assert.ok(name.startsWith(shown), name);
 });
 
 test("a running task that waits reads Waiting on you; a working Ship Plan does not", () => {

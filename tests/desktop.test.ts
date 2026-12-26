@@ -812,7 +812,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await proposed.press("Meta+Enter");
   await card.waitFor({ state: "hidden" });
   // The Tasks row names the title, the orbit crewmate only the key and crewmate.
-  await page.getByRole("button", { name: `${ask} · ${key} · ${crewNames.ne} · Active` }).waitFor();
+  await page.getByRole("button", { name: `${key} ${ask} · ${crewNames.ne} · Active` }).waitFor();
   assert.equal(await page.getByRole("region", { name: "Proposed" }).count(), 0);
   const tasks = await page.evaluate(() => window.aetheris.listTasks());
   assert.equal(tasks.length, 2);
