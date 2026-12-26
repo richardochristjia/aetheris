@@ -362,7 +362,7 @@ export function crewName(task: TaskSummary) {
 
 // ---- Search ----------------------------------------------------------------------------------
 
-export const SEARCH_TASKS = 8;
+const SEARCH_TASKS = 8;
 const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 const hasAll = (text: string, words: readonly string[]) =>
   words.every((word) => text.toLowerCase().includes(word));
