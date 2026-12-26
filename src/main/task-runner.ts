@@ -4,6 +4,7 @@ import {
   attachmentRequest,
   briefingRequest,
   type BriefingRequest,
+  type CardRecord,
   homeAsk,
   closeRequest,
   type CloseRequest,
@@ -34,8 +35,15 @@ import {
   type TaskDiff,
   type TaskSummary,
 } from "../shared/contracts";
-import type { Connection, SessionEvent, SessionKey } from "../shared/session";
+import {
+  type Answer,
+  cardRef,
+  type Connection,
+  type SessionEvent,
+  type SessionKey,
+} from "../shared/session";
 import { askFirstMate, askHome } from "./briefing";
+import { savedView, workerFailed } from "./cards";
 import { Conversation } from "./conversation";
 import {
   type SessionAdapter,
@@ -45,6 +53,7 @@ import {
   type WorkflowInvocation,
 } from "./session/manager";
 import { evidenceBaseline } from "./evidence";
+import { displayText } from "./masking";
 import { overlapsFor } from "./overlap";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, type Task, TaskStore } from "./storage";
@@ -58,9 +67,52 @@ import {
 } from "./worktrees";
 
 function failure(error: unknown) {
-  return error instanceof SessionError
-    ? error.message
-    : "Worker failed. Check the provider connection and inspect the worktree.";
+  return error instanceof SessionError ? error.message : workerFailed;
+}
+
+// The user's answer as its card keeps it.
+function said(answer: Answer) {
+  if (answer.kind === "question") return answer.text;
+  const verdict =
+    answer.kind === "permission"
+      ? answer.allow
+        ? "Allowed"
+        : "Denied"
+      : answer.approve
+        ? "Approved"
+        : "Declined";
+  return answer.message ? `${verdict}: ${answer.message}` : verdict;
+}
+
+// A resumed worker never saw its question, so the words travel with it.
+function resumedPrompt(cards: CardRecord[], ref: string | undefined, words: string) {
+  const card = cards.find((c) => c.ref === ref && c.closedAt === undefined);
+  const offer = card?.offer;
+  if (!card || offer?.kind !== "question" || !(offer.options || offer.step)) return words;
+  const quote = (question: string, answer: string) =>
+    `You asked "${question.split("\n")[0].slice(0, 200)}". My answer: ${answer}`;
+  // Claude names the questions of one request `<tool use id>-<index>`.
+  const request = (id: string) => id.replace(/-\d+$/, "");
+  const earlier = cards
+    .flatMap((c) => {
+      const asked = c.offer;
+      return c.closedAt !== undefined &&
+        c.answer &&
+        c.generation === card.generation &&
+        asked?.kind === "question" &&
+        asked.step &&
+        offer.step &&
+        asked.step.total === offer.step.total &&
+        asked.step.index < offer.step.index &&
+        request(asked.id) === request(offer.id)
+        ? [{ index: asked.step.index, line: quote(c.text, c.answer) }]
+        : [];
+    })
+    .sort((a, b) => a.index - b.index)
+    .map(({ line }) => line);
+  const last = quote(card.text, words);
+  // `respond()` takes 8,000 characters at most.
+  return [[...earlier, last].join("\n"), last].find((text) => text.length <= 8000) ?? words;
 }
 
 // Store failures the renderer can act on. worker.ts masks every other error.
@@ -111,6 +163,7 @@ export class TaskRunner {
   ) {
     this.store = new TaskStore(profile);
     this.store.interruptRunning();
+    this.store.cards.sweepDrafts();
     this.sessions = new SessionManager(
       adapters,
       (event, spec) => this.receive(event, spec),
@@ -129,6 +182,31 @@ export class TaskRunner {
           return this.store.taskActionPermissionMode(key.taskId, key.generation);
       },
     );
+    void this.restoreDiffs();
+  }
+
+  // One read can take tens of seconds on a large worktree, so never two at once.
+  private async restoreDiffs() {
+    const open = this.store.cards.open();
+    for (const { id, readOnly } of this.store.list()) {
+      if (this.closing) return;
+      if (!readOnly && open.get(id)?.some((card) => card.kind === "reply"))
+        await this.refreshDiff(id);
+    }
+  }
+
+  private saveCards(taskId: string) {
+    const conversation = this.conversations.get(taskId);
+    if (conversation)
+      this.store.cards.sync(taskId, conversation.session.generation, conversation.view());
+  }
+
+  /** Keeps why a task failed: in memory, and on its card when the run is over. */
+  private fault(taskId: string, cause: string) {
+    this.issues.set(taskId, cause);
+    const task = this.store.get(taskId);
+    if (task?.state === "failed" || task?.state === "interrupted")
+      this.store.cards.settle(taskId, task.generation, task.state, displayText(cause));
   }
 
   private receive(event: SessionEvent, spec: SessionSpec) {
@@ -161,17 +239,31 @@ export class TaskRunner {
       }
     }
     if (this.current.get(taskId)?.sessionId !== sessionId) return;
-    this.conversations.get(taskId)?.receive(data);
+    // A closing session keeps its open requests, so the state event can still save them.
+    if (data.type === "expired" && data.ended) return;
+    const conversation = this.conversations.get(taskId);
+    // A worker that ends by itself sends no turn-end: its last words become the report.
+    if (data.type === "end" && data.state === "completed") {
+      const view = conversation?.view();
+      if (view && !view.reply && !view.offers.length) conversation?.receive({ type: "turn-end" });
+    }
+    conversation?.receive(data);
     this.workflows.get(taskId)?.receive(data);
     if (data.type === "turn-end" && spec.readOnly) {
       const answer = this.conversations.get(taskId)?.answer();
       const image = data.attachments?.[0];
       if (answer || image) this.store.saveAnswer(taskId, generation, answer ?? "", image?.id);
     }
+    // Not on text or activity: they stream.
+    if (data.type === "offer" || data.type === "expired" || data.type === "turn-end")
+      this.saveCards(taskId);
     if (data.type !== "state" && !this.closing) this.changed();
     if (data.type === "state") {
       this.store.update(taskId, generation, { state: data.state });
       if (!isRunning(data.state)) {
+        // Before the conversation goes, and during a quit too: that ends sessions this way.
+        this.saveCards(taskId);
+        this.store.cards.settle(taskId, generation, data.state, this.issues.get(taskId));
         const finalRead = this.workflows.get(taskId)?.close();
         this.workflows.delete(taskId);
         this.current.delete(taskId);
@@ -189,7 +281,7 @@ export class TaskRunner {
       this.syncTick();
       if (!this.closing) this.changed();
     }
-    if (data.type === "end" && data.reason) this.issues.set(taskId, data.reason);
+    if (data.type === "end" && data.reason) this.issues.set(taskId, displayText(data.reason));
     // Closing sessions at shutdown ends tasks, and those reads would only delay the quit.
     if (
       !this.closing &&
@@ -199,6 +291,8 @@ export class TaskRunner {
   }
 
   private async refreshDiff(taskId: string) {
+    // Shutdown closes the store.
+    if (this.closing) return;
     const task = this.store.get(taskId);
     if (!task) return;
     if (this.reads.has(taskId)) {
@@ -209,8 +303,10 @@ export class TaskRunner {
     this.reads.set(taskId, read);
     try {
       const { paths, ...diff } = await read;
+      if (this.closing) return;
       this.diffs.set(taskId, diff);
       this.paths.set(taskId, paths);
+      this.store.cards.saveDiff(taskId, diff);
     } catch {
       return;
     } finally {
@@ -292,13 +388,18 @@ export class TaskRunner {
       }),
       this.paths,
     );
+    const open = this.store.cards.open();
     return rows.map((task) => {
       const shared = overlaps.get(task.id);
       if (shared) task.overlaps = shared;
-      const issue = this.issues.get(task.id);
+      const cards = open.get(task.id);
+      const issue =
+        this.issues.get(task.id) ?? cards?.findLast((card) => card.kind === "end")?.text;
       if (issue) task.issue = issue;
-      const diff = this.diffs.get(task.id);
+      const diff =
+        this.diffs.get(task.id) ?? cards?.findLast((card) => card.kind === "reply")?.diff;
       if (diff) task.diff = diff;
+      if (cards) task.cards = cards.map(({ ref, kind, hidden, at }) => ({ ref, kind, hidden, at }));
       const conversation = this.conversations.get(task.id)?.view();
       if (conversation) {
         if (conversation.reply && task.workflow?.helpers.some((h) => h.state === "running"))
@@ -307,6 +408,9 @@ export class TaskRunner {
         conversation.controls = controls && conversation.review ? { interventions: [] } : controls;
         task.conversation = conversation;
         if (conversation.offers.length || conversation.review) task.state = "awaiting-input";
+      } else if (cards) {
+        const saved = savedView(cards);
+        if (saved) task.saved = saved;
       }
       if (task.readOnly && task.answer?.trim()) {
         const source = this.findings({ taskId: task.id, generation: task.generation });
@@ -369,6 +473,13 @@ export class TaskRunner {
         this.workflows.get(session.taskId)?.receive({ type: "approve-plan" });
       }
     } else this.prompt(session, text);
+    // After the answer went through: an expired request has already closed its card.
+    this.store.cards.answer(
+      session.taskId,
+      session.generation,
+      cardRef(answer),
+      displayText(said(answer)),
+    );
     this.changed();
   }
 
@@ -386,6 +497,7 @@ export class TaskRunner {
       live?.view().text,
       live?.answer(),
       this.store.list().find((t) => t.id === taskId)?.answer,
+      this.store.cards.lastReply(taskId),
     ];
     if (!texts.some((text) => text?.includes(url)))
       throw new Error("This link isn't in the task's report.");
@@ -400,7 +512,7 @@ export class TaskRunner {
         : this.sessions.invokeWorkflow(key, input);
     void turn.catch((error) => {
       if (this.closing || this.store.get(key.taskId)?.generation !== key.generation) return;
-      this.issues.set(key.taskId, failure(error));
+      this.fault(key.taskId, failure(error));
       this.changed();
     });
   }
@@ -420,15 +532,19 @@ export class TaskRunner {
     if (!task || task.generation !== generation)
       throw new SessionError("This task changed. Try again.");
     const key = this.current.get(taskId);
-    if (!key && (task.state === "completed" || task.state === "stopped"))
+    const ended = task.state === "completed" || task.state === "stopped";
+    if (!key && ended && !this.store.cards.open().has(taskId))
       throw new SessionError("This task is already closed.");
+    // First, or stopping the session would close the cards without the answer.
+    this.store.cards.close(taskId, outcome === "done" ? "Closed as done" : "Dropped");
+    this.issues.delete(taskId);
     if (key) await this.sessions.stop(key);
     this.store.update(taskId, generation, { state: outcome === "done" ? "completed" : "stopped" });
     this.changed();
   }
 
   async resume(input: ResumeRequest) {
-    const { taskId, generation, text } = resumeRequest.parse(input);
+    const { taskId, generation, text, card } = resumeRequest.parse(input);
     const cleanup = this.retiring.get(taskId);
     if (cleanup) await cleanup;
     if (this.closing) throw new SessionError("Aetheris is shutting down.");
@@ -437,6 +553,8 @@ export class TaskRunner {
       throw new SessionError("This task is no longer available to resume.");
     const ref = reference(task.sessionRef, task.backend);
     if (!ref) throw new SessionError("Session reference unavailable. Inspect the saved worktree.");
+    // Built while the card is still open.
+    const prompt = text && resumedPrompt(this.store.cards.all(taskId), card, text);
 
     // Reserve a fresh generation before asynchronous checkout validation. Neither the
     // caller nor a repeated click can change the worker, worktree or prompt.
@@ -476,14 +594,16 @@ export class TaskRunner {
       const chat = this.conversation(key);
       chat.resume();
       const reply = chat.view().reply;
+      // Only now: a refused Continue keeps the card and the words.
+      this.store.cards.close(taskId, text && displayText(text), card);
       // Continue: the reply becomes the first prompt of the new generation.
-      if (text && reply)
-        this.respond({ session: key, answer: { ...reply, kind: "question", text } });
+      if (prompt && reply)
+        this.respond({ session: key, answer: { ...reply, kind: "question", text: prompt } });
       this.changed();
     } catch (error) {
       if (this.closing) return;
       this.store.update(taskId, next, { state: "interrupted" });
-      this.issues.set(taskId, failure(error));
+      this.fault(taskId, failure(error));
       this.changed();
       throw new SessionError(failure(error));
     }
@@ -598,7 +718,7 @@ export class TaskRunner {
     } catch (error) {
       if (!this.closing) {
         this.store.update(task.id, task.generation, { state: "failed" });
-        this.issues.set(task.id, failure(error));
+        this.fault(task.id, failure(error));
         this.changed();
         await this.retiring.get(task.id);
       }
@@ -643,6 +763,8 @@ export class TaskRunner {
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       // The awaits above let the turn change: a follow-up or offer may have arrived.
       available();
+      // First, or stopping the session would close the cards without the answer.
+      this.store.cards.close(task.id, "Continued as an editing task");
       const key = this.current.get(task.id);
       if (key) await this.sessions.stop(key);
       await this.retiring.get(task.id);
