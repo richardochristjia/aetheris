@@ -454,7 +454,7 @@ export function CardBody({
       body = (
         <>
           {!!images?.length && <AttachmentGallery taskId={card.task.id} images={images} />}
-          {cause && <p>{cause}</p>}
+          {cause && cause !== error && <p>{cause}</p>}
           {shownAnswer && (
             <div ref={answerBody}>
               <AnswerMarkdown text={shownAnswer} />
@@ -478,7 +478,8 @@ export function CardBody({
       };
       body = (
         <>
-          <p>{card.cause}</p>
+          {/* A refused Continue becomes the cause: the alert below already says it. */}
+          {card.cause !== error && <p>{card.cause}</p>}
           <p>Its worktree and changes are kept.</p>
           {lost}
         </>
