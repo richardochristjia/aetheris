@@ -91,7 +91,12 @@ export class CardStore {
   constructor(
     private readonly db: DatabaseSync,
     private readonly transaction: <T>(work: () => T) => T,
-  ) {}
+  ) {
+    // SQLite's own LIKE and lower() ignore case for ASCII letters only.
+    db.function("holds", { deterministic: true }, (text, needle) =>
+      Number(typeof text === "string" && text.toLowerCase().includes(String(needle))),
+    );
+  }
 
   private insert(
     taskId: string,
@@ -251,9 +256,9 @@ export class CardStore {
     const needle = query.toLowerCase();
     return this.db
       .prepare(`SELECT taskId, ref, text, answer FROM cards
-        WHERE text LIKE ?1 ESCAPE '\\' OR answer LIKE ?1 ESCAPE '\\'
+        WHERE holds(text, ?1) OR holds(answer, ?1)
         ORDER BY at DESC, rowid DESC LIMIT 20`)
-      .all(`%${query.replace(/[\\%_]/g, "\\$&")}%`)
+      .all(needle)
       .map((row) => {
         const { taskId, ref, text, answer } = cardRow
           .pick({ taskId: true, ref: true, text: true, answer: true })
