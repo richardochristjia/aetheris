@@ -3878,6 +3878,28 @@ test("desktop: a turn and a plan cut off by a quit come back as cards that conti
   await app.close();
 });
 
+test("desktop: a refused Continue says its reason once and keeps the words", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const first = await launchWorkflow(t, project, profile);
+  await startFrom(first.page, first.button, "Inspect notes", "claude", "ordinary");
+  await until(first.page, (all) => all[0]?.state === "active");
+  const [started] = await first.page.evaluate(() => window.aetheris.listTasks());
+  await quitCounting(first.app);
+  renameSync(join(profile, "worktrees", started.id), join(profile, "moved-away"));
+
+  const { app, page } = await launchWorkflow(t, project, profile);
+  const cut = page.getByRole("article", { name: / cut off$/ });
+  await reply(page).fill("Please carry on");
+  await cut.getByRole("button", { name: "Continue" }).click();
+  await cut.getByRole("alert").getByText("Original worktree unavailable.").waitFor();
+  // The refusal reaches the stored card after the alert.
+  await until(page, (all) => !!all[0]?.issue?.startsWith("Original worktree unavailable."));
+  await cut.getByText("This turn was cut off").waitFor({ state: "hidden" });
+  assert.equal(await cut.getByText("Original worktree unavailable.").count(), 1);
+  assert.equal(await reply(page).inputValue(), "Please carry on");
+  await app.close();
+});
+
 test("desktop: long Set aside and Done lists scroll and leave Waiting on you in view", async (t) => {
   const { profile, project } = gitFixture(t);
   const { TaskStore } = await import("../src/main/storage");
