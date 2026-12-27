@@ -6,6 +6,7 @@ import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { NewTask, TaskDiff } from "../shared/contracts";
 import type { StartPoint } from "./branches";
+import { mask } from "./masking";
 import type { Task } from "./storage";
 
 const execute = promisify(execFile);
@@ -193,6 +194,64 @@ export async function assertHasCommits(project: string) {
   );
 }
 
+/** The full ref of the checked-out branch, or empty when detached. */
+export function headRef(worktree: string, signal?: AbortSignal) {
+  // Full: `--short` answers `heads/<name>` when a tag has the branch's name.
+  return gitWith({ signal }, worktree, "symbolic-ref", "-q", "HEAD").catch(allowExit1);
+}
+
+// Masked, because branch names get pushed.
+function branchName(brief: string) {
+  const line = mask(brief)
+    .replaceAll("[masked]", " ")
+    .split("\n")
+    .find((l) => l.trim());
+  let slug = (line ?? "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (slug.length > 50) {
+    const cut = slug.slice(0, 51).lastIndexOf("-");
+    slug = slug.slice(0, cut > 0 ? cut : 50);
+  }
+  return slug || "task";
+}
+
+/** Puts a detached worktree on a new branch named after its brief. */
+export async function nameBranch(worktree: string, brief: string) {
+  const name = branchName(brief);
+  // Also `<name>/x`, on any remote, in any case: a Mac disk holds only one of `Fix` and `fix`.
+  const taken = async (branch: string) =>
+    branch === "head" ||
+    !!(await git(
+      worktree,
+      "for-each-ref",
+      "--ignore-case",
+      "--count=1",
+      `refs/heads/${branch}`,
+      `refs/heads/${branch}/**`,
+      `refs/remotes/*/${branch}`,
+      `refs/remotes/*/${branch}/**`,
+    ));
+  let lost = 0;
+  for (let n = 1; ; n++) {
+    const branch = n === 1 ? name : `${name}-${n}`;
+    if (await taken(branch)) continue;
+    try {
+      await git(worktree, "switch", "-q", "-c", branch);
+      return;
+    } catch {
+      // Another task may have made it meanwhile. Any other failure would repeat for every number.
+      if (++lost === 50 || !(await taken(branch)))
+        throw new PreparationError(
+          "Could not create the task's branch. Inspect git worktree list and git branch.",
+        );
+    }
+  }
+}
+
 // The branch a typed base names. A commit, a tag or a detached `HEAD` has none.
 async function branchOf(project: string, base: string) {
   const name = await git(
@@ -248,6 +307,9 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
       "Could not create the worktree. Check disk space and inspect git worktree list.",
     );
   });
+  // Forge runs name their own branch, and a read-only task never commits.
+  const mode = input.mode ?? "ordinary";
+  if (mode === "ordinary" && !input.readOnly) await nameBranch(worktree, input.brief);
   return {
     id,
     project,
@@ -256,7 +318,7 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     ...(target && { target }),
     ...(input.start && { startedFrom: input.start.from }),
     brief: input.brief,
-    mode: input.mode ?? "ordinary",
+    mode,
     readOnly: input.readOnly ?? false,
     backend: input.backend,
     provider: input.provider,

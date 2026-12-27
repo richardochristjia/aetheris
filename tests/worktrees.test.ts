@@ -59,9 +59,11 @@ test("two concurrent tasks check out pinned commits without touching staged, uns
   assert.notEqual(one.id, two.id);
   assert.equal(one.readOnly, true);
   assert.equal(two.readOnly, false);
+  // An ordinary editing task has its own branch at once; a read-only one stays detached.
+  assert.equal(git(one.worktree, "branch", "--show-current"), "");
+  assert.equal(git(two.worktree, "branch", "--show-current"), "second");
   for (const task of [one, two]) {
     assert.equal(git(task.worktree, "rev-parse", "HEAD"), task.base);
-    assert.equal(git(task.worktree, "branch", "--show-current"), "");
     assert.equal(git(task.worktree, "status", "--porcelain"), "");
   }
   assert.equal(readFileSync(join(one.worktree, "notes.txt"), "utf8"), "initial");
@@ -177,6 +179,7 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
     base: "main",
     backend: "pi",
     brief: "Diff",
+    readOnly: true,
   });
   const clean = { ahead: false, dirty: false, pushed: false };
   assert.deepEqual(await diffSummary(worktree, base), {
@@ -224,6 +227,7 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
     base: "main",
     backend: "pi",
     brief: "New",
+    readOnly: true,
   });
   writeFileSync(join(other.worktree, "fresh.txt"), "x\ny\n");
   assert.deepEqual(await diffSummary(other.worktree, other.base), {
@@ -244,6 +248,7 @@ test("the diff summary never follows untracked symlinks", async (t) => {
     base: "main",
     backend: "pi",
     brief: "Diff",
+    readOnly: true,
   });
   const fifo = join(profile, "pipe");
   execFileSync("mkfifo", [fifo]);
@@ -302,6 +307,8 @@ async function editingTask(t: TestContext) {
     backend: "pi",
     brief: "Diff",
   });
+  // These tests choose their own branches.
+  git(task.worktree, "switch", "-q", "--detach");
   return { ...task, profile };
 }
 
@@ -432,4 +439,30 @@ test("a branch from a newer remote main with only edits does not read as pushed"
     dirty: true,
     pushed: false,
   });
+});
+
+test("T5: a taken branch name gets a number, and the name comes from the masked first line", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const start = async (brief: string) => {
+    const task = await prepareTask(profile, {
+      ...model,
+      project,
+      base: "main",
+      backend: "pi",
+      brief,
+    });
+    return git(task.worktree, "branch", "--show-current");
+  };
+  // A branch under the name, in another case, takes it too, here and on a remote.
+  git(project, "branch", "Fix/login");
+  assert.equal(await start("Fix"), "fix-2");
+  git(project, "update-ref", "refs/remotes/origin/deja-vu", "HEAD");
+  assert.equal(await start("\n  Déjà vu!  \nmore"), "deja-vu-2");
+  assert.equal(await start(`Use sk-${"a1".repeat(12)} for the deploy`), "use-for-the-deploy");
+  assert.equal(await start("???"), "task");
+  assert.equal(await start("HEAD"), "head-2");
+  const long = await start(`${"word ".repeat(20)}end`);
+  assert.equal(long, "word-word-word-word-word-word-word-word-word-word");
+  const twins = await Promise.all([start("Same words"), start("Same words")]);
+  assert.deepEqual(twins.sort(), ["same-words", "same-words-2"]);
 });

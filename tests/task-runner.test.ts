@@ -182,7 +182,11 @@ test("findings start promotes the answered question in place, keeping its id, ke
   assert.equal(promoted.originTaskId, undefined);
   assert.equal(runner.list().length, 1);
   assert.deepEqual(answers, [start.brief]);
-  assert.equal(git(project, "worktree", "list"), worktrees);
+  // Promotion put the question's detached checkout on a branch of its own.
+  assert.equal(
+    git(project, "worktree", "list"),
+    worktrees.replace("(detached HEAD)", "[add-the-notes]"),
+  );
   await assert.rejects(runner.startTask(start), /Findings source/);
   await runner.shutdown();
   const store = new TaskStore(profile);
@@ -755,7 +759,7 @@ test("a change summary appears once a turn ends and is absent before", async (t)
     more: 0,
     added: 2,
     removed: 0,
-    git: { ahead: false, dirty: true, pushed: false },
+    git: { branch: "edit", ahead: false, dirty: true, pushed: false },
   });
   await runner.shutdown();
 });
