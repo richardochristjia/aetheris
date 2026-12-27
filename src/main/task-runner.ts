@@ -798,9 +798,11 @@ export class TaskRunner {
       branch === null
         ? await detectBranch(repository.path, { network: true, signal })
         : await checkBranch(repository.path, branch, { signal });
-    // A remote that cannot be reached names no default: the stored branch stays.
+    // The remote was not reached or names no default: the stored branch stays.
     if (name === null)
-      throw new SessionError("Could not find the default branch. Connect and try again.");
+      throw new SessionError(
+        "Could not find the default branch. Type the branch to use. If you are offline, connect and try again.",
+      );
     if (this.closing) return;
     repositoryAction(() => this.store.setRepositoryBranch(id, name));
     this.changed();
