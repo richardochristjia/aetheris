@@ -543,11 +543,11 @@ const ticket = [
   "https://tickets.example.com/browse/PAY-1204",
   "/Users/someone/work/payroll/src/export/CsvExportButton.tsx",
   "a".repeat(40),
-  ...Array.from({ length: 100 }, (_, i) => `Step ${i}: open the report and export it.`),
+  ...Array.from({ length: 130 }, (_, i) => `Step ${i}: open the report and export it.`),
 ].join("\n");
 
 test("T1: a long ticket reaches the worker unchanged while Xenon's model gets it masked", async () => {
-  assert.ok(ticket.length > 4000);
+  assert.ok(ticket.length > 5000);
   let prompt = "";
   const result = await askHome(
     [],
@@ -598,9 +598,24 @@ test("a summary never sinks a proposal, and code carries the message", () => {
     );
   }
   assert.ok(composeBrief("", "Do it", [question]).startsWith("Do it\n\n"));
+  assert.ok(
+    composeBrief("", "sk-abc fails\nmore", [question]).startsWith("[masked] fails\n\nThe user's"),
+  );
   // A copy of the question, or a repeat of an earlier message, adds nothing.
   assert.equal(composeBrief("Add export", "Add export"), "Add export");
   assert.equal(composeBrief("Add export", "Add export", ["Add export"]), "Add export");
+});
+
+test("a missing, empty, long or marked-up summary still gives a proposal", async () => {
+  for (const brief of [undefined, "", "go ".repeat(1000), "make <b>it</b> work"]) {
+    const result = await ask({
+      answer: "Drafted.",
+      citations: [],
+      proposal: { ...proposal, brief },
+    });
+    assert.ok(!("recovery" in result));
+    assert.equal(result.proposal?.brief, composeBrief(brief, home.question));
+  }
 });
 
 test("a new Home ask supersedes the old one and shutdown cancels it", async (t) => {
