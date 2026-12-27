@@ -130,17 +130,31 @@ async function gitState(
   return { ...(branch && { branch }), ahead, dirty: !!status, pushed };
 }
 
-// Working tree against the pinned base: workers edit a detached checkout, often without committing.
+// Where the task's own work starts: after the target's commits that the worker merged in.
+async function ownStart(worktree: string, base: string, target?: string, signal?: AbortSignal) {
+  if (!target) return base;
+  const read = (...args: string[]) => gitWith({ signal }, worktree, ...args);
+  const shared = await read("merge-base", "HEAD", target).catch(() => "");
+  if (!shared) return base;
+  return read("merge-base", "--is-ancestor", base, shared).then(
+    () => shared,
+    () => base,
+  );
+}
+
+// Working tree against the task's own start: workers often edit without committing.
 export async function diffSummary(
   worktree: string,
   base: string,
   signal?: AbortSignal,
-): Promise<TaskDiff & { paths: string[] }> {
-  const counts = numstat(worktree, base, signal).catch(() =>
-    withoutNewLines(worktree, base, signal),
+  target?: string,
+): Promise<TaskDiff & { paths: string[]; merged?: true }> {
+  const from = await ownStart(worktree, base, target, signal);
+  const counts = numstat(worktree, from, signal).catch(() =>
+    withoutNewLines(worktree, from, signal),
   );
   // Also when the other side fails first: the copied index must be gone before this returns.
-  const [output, state] = await Promise.all([counts, gitState(worktree, base, signal)]).finally(
+  const [output, state] = await Promise.all([counts, gitState(worktree, from, signal)]).finally(
     () => counts.catch(() => {}),
   );
   const files: TaskDiff["files"] = output
@@ -161,6 +175,8 @@ export async function diffSummary(
     removed: files.reduce((sum, file) => sum + file.removed, 0),
     git: state,
     paths: files.map((file) => file.path),
+    // Nothing of the task's own is left beside the target.
+    ...(from !== base && !state.ahead && !state.dirty && { merged: true as const }),
   };
 }
 

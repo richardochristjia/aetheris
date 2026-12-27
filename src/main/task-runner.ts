@@ -357,14 +357,29 @@ export class TaskRunner {
       this.dirty.add(taskId);
       return;
     }
-    const read = diffSummary(task.worktree, task.base, this.cancelReads.signal);
+    const read = diffSummary(
+      task.worktree,
+      task.base,
+      this.cancelReads.signal,
+      task.target ?? undefined,
+    );
     this.reads.set(taskId, read);
     try {
-      const { paths, ...diff } = await read;
+      const { paths, merged, ...diff } = await read;
       if (this.closing) return;
-      this.diffs.set(taskId, diff);
-      this.paths.set(taskId, paths);
-      this.store.cards.saveDiff(taskId, diff);
+      // Once the work is merged it counts as nothing, so the totals from before the merge stay.
+      const saved = merged
+        ? (this.diffs.get(taskId) ??
+          this.store.cards
+            .open()
+            .get(taskId)
+            ?.findLast((card) => card.kind === "reply")?.diff)
+        : undefined;
+      const kept = saved?.git.ahead ? saved : undefined;
+      this.diffs.set(taskId, kept ?? diff);
+      if (!kept) this.paths.set(taskId, paths);
+      // Also when kept: a reply card made after the merge has none yet.
+      this.store.cards.saveDiff(taskId, kept ?? diff);
     } catch {
       return;
     } finally {

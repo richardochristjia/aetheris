@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { git, gitFixture } from "../.harness/fixture";
+import { git, gitFixture, localRemote } from "../.harness/fixture";
 import { startPoint } from "../src/main/branches";
 import {
   diffSummary,
@@ -484,4 +484,81 @@ test("a partial clone loads the files a worktree needs, and an empty repository 
     message: "This repository has no commits yet. Commit your files, then start the task.",
   });
   await assert.rejects(startPoint(empty, "main"), /no commits yet/);
+});
+
+test("T6: totals leave out a teammate's commits that the worker merged in", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { teammate } = localRemote(project);
+  const task = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    start: { ref: "refs/remotes/origin/main", from: "fetched" },
+    backend: "pi",
+    brief: "Own work",
+  });
+  const { worktree, base, target } = task;
+  assert.equal(target, "refs/remotes/origin/main");
+  const totals = async (against = target ?? undefined) => {
+    const { added, merged, git: state } = await diffSummary(worktree, base, undefined, against);
+    return [added, state.ahead, merged ?? false];
+  };
+  const write = (cwd: string, file: string, count: number, message?: string) => {
+    writeFileSync(join(cwd, file), lines(count));
+    git(cwd, "add", file);
+    if (message) git(cwd, "commit", "-qm", message);
+  };
+  const push = (file: string, count: number) => {
+    write(teammate, file, count, file);
+    git(teammate, "push", "-q", "origin", "main");
+    git(worktree, "fetch", "-q", "origin", "main");
+  };
+  const merge = () => git(worktree, "merge", "-q", "--no-edit", "origin/main");
+  git(worktree, "config", "user.name", "Fixture");
+
+  write(worktree, "own.txt", 2, "Own");
+  assert.deepEqual(await totals(), [2, true, false]);
+  push("theirs.txt", 50);
+  assert.deepEqual(await totals(), [2, true, false]);
+  merge();
+  assert.deepEqual(await totals(), [2, true, false]);
+  write(worktree, "edit.txt", 1);
+  assert.deepEqual(await totals(), [3, true, false]);
+  // A task stored before targets counts from its base.
+  assert.equal((await totals(""))[0], 53);
+
+  // The teammate merges the task with a merge commit: nothing of its own is left.
+  git(worktree, "commit", "-qm", "Edit");
+  git(worktree, "push", "-q", "origin", "HEAD:refs/heads/work");
+  git(teammate, "fetch", "-q", "origin");
+  git(teammate, "merge", "-q", "--no-ff", "--no-edit", "origin/work");
+  git(teammate, "push", "-q", "origin", "main");
+  git(worktree, "fetch", "-q", "origin", "main");
+  merge();
+  assert.deepEqual(await totals(), [0, false, true]);
+});
+
+test("T6: after a fast-forward only uncommitted edits count, and a clean one shows nothing", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { teammate } = localRemote(project);
+  const { worktree, base } = await prepareTask(profile, {
+    ...model,
+    project,
+    base: "main",
+    backend: "pi",
+    brief: "Forward",
+  });
+  git(teammate, "commit", "-q", "--allow-empty", "-m", "Theirs");
+  writeFileSync(join(teammate, "theirs.txt"), lines(9));
+  git(teammate, "add", "theirs.txt");
+  git(teammate, "commit", "-qm", "Lines");
+  git(teammate, "push", "-q", "origin", "main");
+  git(worktree, "fetch", "-q", "origin", "main");
+  git(worktree, "merge", "-q", "--ff-only", "origin/main");
+  const read = () => diffSummary(worktree, base, undefined, "refs/remotes/origin/main");
+  const clean = await read();
+  assert.deepEqual([clean.files, clean.git.ahead, clean.merged], [[], false, true]);
+  writeFileSync(join(worktree, "notes.txt"), "committed\nmine\n");
+  const dirty = await read();
+  assert.deepEqual([dirty.added, dirty.git.ahead, dirty.merged], [2, false, undefined]);
 });
