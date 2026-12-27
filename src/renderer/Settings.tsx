@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText } from "./task-labels";
 import type { ActionPermissionMode, BriefingModel, Repository } from "../shared/contracts";
 import type { ModelOption } from "../shared/session";
 import { FormIcon } from "./FormIcon";
@@ -247,6 +248,7 @@ function PanelsSection({
 function RepositoriesSection() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [branches, setBranches] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -271,7 +273,7 @@ function RepositoriesSection() {
     try {
       await action();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save repository changes.");
+      setError(errorText(failure, "Could not save repository changes."));
     } finally {
       await reload();
       inFlight.current = false;
@@ -303,6 +305,10 @@ function RepositoriesSection() {
         </button>
       </div>
       <p>Folders Xenon and new tasks can use. Each task key starts with the folder's prefix.</p>
+      <p>
+        New tasks start from the working branch and deliver to it. Leave it empty to use the
+        remote's default branch.
+      </p>
       {error && <p role="alert">{error}</p>}
       {repositories.length === 0 ? (
         <p>Register a repository to get started.</p>
@@ -380,6 +386,42 @@ function RepositoriesSection() {
                   Remove
                 </button>
               </div>
+              <form
+                className="st-row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const typed = branches[r.id];
+                  if (locked || typed === undefined) return;
+                  void run(async () => {
+                    await window.aetheris.setRepositoryBranch({
+                      id: r.id,
+                      branch: typed.trim() || null,
+                    });
+                    setBranches(({ [r.id]: _, ...rest }) => rest);
+                  });
+                }}
+              >
+                <span className="st-dim">Working branch</span>
+                <input
+                  className="st-grow"
+                  aria-label={`Working branch of ${r.name}`}
+                  value={branches[r.id] ?? r.branch ?? ""}
+                  placeholder="default branch"
+                  maxLength={255}
+                  disabled={locked}
+                  onChange={(event) => setBranches({ ...branches, [r.id]: event.target.value })}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-well btn-sm"
+                  aria-label={`Save branch of ${r.name}`}
+                  disabled={
+                    locked || (branches[r.id]?.trim() ?? r.branch ?? "") === (r.branch ?? "")
+                  }
+                >
+                  Save branch
+                </button>
+              </form>
               {confirming === r.id && (
                 <fieldset aria-label={`Enable Auto-allow for ${r.name}?`}>
                   <p id={`action-permission-warning-${r.id}`}>

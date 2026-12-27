@@ -27,6 +27,8 @@ import {
   type Repository,
   type RepositoryActionPermissionWrite,
   repositoryActionPermissionWrite,
+  repositoryBranchWrite,
+  type RepositoryBranchWrite,
   repositoryId,
   resumeRequest,
   type ResumeRequest,
@@ -60,7 +62,7 @@ import {
   type SessionSpec,
   type WorkflowInvocation,
 } from "./session/manager";
-import { detectBranch, startPoint, type StartPoint } from "./branches";
+import { checkBranch, detectBranch, startPoint, type StartPoint } from "./branches";
 import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { overlapsFor } from "./overlap";
@@ -774,6 +776,24 @@ export class TaskRunner {
       committed = await initRepository(await realpath(path));
     }
     return { repository: await this.registerRepository(path), committed };
+  }
+
+  /** Null detects the remote's default again. */
+  async setRepositoryBranch(input: RepositoryBranchWrite) {
+    const { id, branch } = repositoryBranchWrite.parse(input);
+    const repository = this.store.repositories().find((r) => r.id === id);
+    if (!repository) throw new SessionError("Unknown repository");
+    const signal = this.cancelReads.signal;
+    const name =
+      branch === null
+        ? await detectBranch(repository.path, { network: true, signal })
+        : await checkBranch(repository.path, branch, { signal });
+    // A remote that cannot be reached names no default: the stored branch stays.
+    if (name === null)
+      throw new SessionError("Could not find the default branch. Connect and try again.");
+    if (this.closing) return;
+    repositoryAction(() => this.store.setRepositoryBranch(id, name));
+    this.changed();
   }
 
   renamePrefix(input: RenamePrefixRequest) {

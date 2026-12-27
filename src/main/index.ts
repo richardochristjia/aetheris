@@ -13,6 +13,7 @@ import {
   newTask,
   renamePrefixRequest,
   repositoryActionPermissionWrite,
+  repositoryBranchWrite,
   repositoryId,
   resumeRequest,
   closeRequest,
@@ -57,6 +58,7 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   // Registration asks the remote for its default branch.
   "register-repository": 45_000,
   "init-repository": 45_000,
+  "set-repository-branch": 45_000,
 };
 
 function startWorker(onChanged: () => void) {
@@ -176,6 +178,12 @@ function start() {
         });
     }
     return outcome.repository;
+  });
+  ipcMain.handle("repositories:set-branch", (event, ...args) => {
+    validate(event, args.length, 1);
+    const input = repositoryBranchWrite.safeParse(args[0]);
+    if (!input.success) throw new Error("Enter a branch name of at most 255 characters.");
+    return worker.request({ type: "set-repository-branch", input: input.data });
   });
   ipcMain.handle("repositories:rename-prefix", (event, ...args) => {
     validate(event, args.length, 1);

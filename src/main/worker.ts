@@ -15,6 +15,7 @@ import type {
   RenamePrefixRequest,
   Repository,
   RepositoryActionPermissionWrite,
+  RepositoryBranchWrite,
   Response,
   LinkRequest,
   ReviewRequest,
@@ -51,6 +52,7 @@ export type Command =
   | { type: "repositories" }
   | { type: "register-repository"; path: string }
   | { type: "init-repository"; path: string }
+  | { type: "set-repository-branch"; input: RepositoryBranchWrite }
   | { type: "rename-prefix"; input: RenamePrefixRequest }
   | { type: "set-repository-action-permission"; input: RepositoryActionPermissionWrite }
   | { type: "remove-repository"; id: string }
@@ -80,6 +82,7 @@ export type Results = {
   repositories: Repository[];
   "register-repository": { repository: Repository } | { refusal: Refusal };
   "init-repository": { repository: Repository; committed: boolean } | { refusal: Refusal };
+  "set-repository-branch": undefined;
   "rename-prefix": undefined;
   "set-repository-action-permission": undefined;
   "remove-repository": undefined;
@@ -117,6 +120,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
           .then((repository) => ({ repository }), refused);
       case "init-repository":
         return runner.initRepository(command.path).catch(refused);
+      case "set-repository-branch":
+        return runner.setRepositoryBranch(command.input);
       case "rename-prefix":
         return runner.renamePrefix(command.input);
       case "set-repository-action-permission":

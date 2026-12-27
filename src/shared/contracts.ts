@@ -330,6 +330,12 @@ export const renamePrefixRequest = z.strictObject({
   prefix: z.string().regex(/^[A-Z][A-Z0-9]{2}$/),
 });
 export type RenamePrefixRequest = z.infer<typeof renamePrefixRequest>;
+export const repositoryBranchWrite = z.strictObject({
+  id: repositoryId,
+  /** Null detects the default again. */
+  branch: z.string().trim().min(1).max(255).nullable(),
+});
+export type RepositoryBranchWrite = z.infer<typeof repositoryBranchWrite>;
 export const repositoryActionPermissionWrite = z.strictObject({
   id: repositoryId,
   mode: actionPermissionMode,
@@ -355,6 +361,7 @@ export interface DesktopBridge {
   registerRepository(): Promise<Repository | null>;
   renamePrefix(input: RenamePrefixRequest): Promise<void>;
   setRepositoryActionPermission(input: RepositoryActionPermissionWrite): Promise<void>;
+  setRepositoryBranch(input: RepositoryBranchWrite): Promise<void>;
   removeRepository(id: string): Promise<void>;
   getSetting(key: SettingKey): Promise<unknown>;
   setSetting(input: SettingWrite): Promise<void>;
