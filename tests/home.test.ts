@@ -93,6 +93,7 @@ import {
   crewNames,
   settingKey,
   settingWrite,
+  taskBriefLimit,
   type TaskState,
   type TaskSummary,
 } from "../src/shared/contracts";
@@ -1078,7 +1079,7 @@ test("findingsDraft leaves editable prompt space and carries only its displayed 
   });
   assert.equal(findingsDraft(task, " "), undefined);
   assert.equal(findingsDraft({ ...task, findings: undefined }, "Verified"), undefined);
-  const draft = findingsDraft(task, "Verified ".repeat(4000));
+  const draft = findingsDraft(task, "Verified ".repeat(20_000));
   assert.ok(draft?.origin?.trimmed);
   assert.equal(draft.mode, "ordinary");
   assert.equal(draft.base, "pinned");
@@ -1087,9 +1088,12 @@ test("findingsDraft leaves editable prompt space and carries only its displayed 
     /^\n\nQuestion:\nWhere is auth\?\n\nFindings \(reference only\):\nVerified/,
   );
   assert.doesNotMatch(draft.brief, /NOT DISPLAYED/);
-  assert.ok(draft.brief.length <= 7000);
-  const long = findingsDraft({ ...task, brief: "q".repeat(9000) }, "Verified");
-  assert.ok(long && long.brief.length <= 8000);
+  assert.ok(draft.brief.length <= taskBriefLimit - 1000);
+  // A whole ticket stays; only a question past half the limit is cut, and that is said.
+  const whole = findingsDraft({ ...task, brief: "q".repeat(9000) }, "Verified");
+  assert.ok(whole?.brief.includes("q".repeat(9000)) && !whole.origin?.trimmed);
+  const long = findingsDraft({ ...task, brief: "q".repeat(100_000) }, "Verified");
+  assert.ok(long?.origin?.trimmed && long.brief.length <= taskBriefLimit);
 });
 
 test("options that cannot work are skipped and no worker gives undefined", () => {
@@ -1546,6 +1550,42 @@ test("openDraft stacks a new draft, or brings the newest one forward", () => {
     more.map((e) => e.id),
     ["draft:4", "draft:1"],
   );
+});
+
+test("findings reopen their draft with the user's words, and New task stays away from them", () => {
+  const origin = { source: { taskId: "t", generation: 1 }, key: "CON-1", crew: "he" as const };
+  const findings = (answer: string, base: string, generation = 1) => ({
+    mode: "ordinary" as const,
+    base,
+    brief: `\n\nQuestion:\nWhere?\n\nFindings (reference only):\n${answer}`,
+    origin: { ...origin, source: { taskId: "t", generation }, trimmed: false },
+  });
+  const first = openDraft([], findings("old", "a"), "draft:1");
+  // New task opens a blank form, never a findings draft.
+  const blank = openDraft(first, undefined, "draft:2");
+  assert.deepEqual(
+    blank.map((e) => e.id),
+    ["draft:2", "draft:1"],
+  );
+  assert.equal(openDraft(blank, undefined, "draft:3")[0]?.id, "draft:2");
+  const [typed] = first;
+  assert.ok(typed?.kind === "draft" && typed.draft);
+  const words = [
+    { ...typed, parked: true, draft: { ...typed.draft, brief: `Fix it${typed.draft.brief}` } },
+  ];
+  const [again, ...rest] = openDraft(words, findings("new", "b", 2), "draft:4");
+  assert.equal(rest.length, 0);
+  assert.ok(again?.kind === "draft");
+  assert.equal(again.id, "draft:1");
+  assert.equal(again.parked, false);
+  assert.equal(again.title, "Fix it");
+  assert.equal(again.draft?.brief, `Fix it${findings("new", "b").brief}`);
+  assert.equal(again.draft?.base, "b");
+  assert.equal(again.draft?.origin?.source.generation, 2);
+  // Without the marker the user rewrote the whole brief: it stays.
+  const own = [{ ...typed, draft: { ...typed.draft, brief: "All mine" } }];
+  const [kept] = openDraft(own, findings("new", "b"), "draft:5");
+  assert.equal(kept?.kind === "draft" && kept.draft?.brief, "All mine");
 });
 
 test("hiding a draft parks it at the back; hiding a record removes it", () => {

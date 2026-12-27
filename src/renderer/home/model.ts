@@ -818,14 +818,21 @@ export function findingsDraft(
   const answer = displayedAnswer.trim();
   if (!task.readOnly || !findings || !answer) return;
   // The question is capped so the findings and the user's instructions keep room.
-  const question = task.brief.trim().slice(0, 2000).trimEnd();
+  const full = task.brief.trim();
+  const cap = taskBriefLimit / 2;
+  const question = full.slice(0, cap).trimEnd();
   const intro = `\n\nQuestion:\n${question}\n\nFindings (reference only):\n`;
   const limit = taskBriefLimit - intro.length - 1000;
   return {
     ...findings,
     mode: "ordinary",
     brief: intro + answer.slice(0, limit).trimEnd(),
-    origin: { source: { taskId: id, generation }, key, crew, trimmed: answer.length > limit },
+    origin: {
+      source: { taskId: id, generation },
+      key,
+      crew,
+      trimmed: answer.length > limit || full.length > cap,
+    },
   };
 }
 
@@ -875,15 +882,39 @@ export function openRecord(
   return [entry, ...entries.filter((e) => e.id !== id)];
 }
 
-/** With a draft (More options) a new entry goes first; without, the newest draft comes forward. */
+/** Ends the user's own words in a findings draft. */
+const FINDINGS_MARK = "\n\nQuestion:\n";
+
+/**
+ * With a draft (More options, Use findings) a new entry goes first; findings of a task that already
+ * has a draft update that one. Without, the newest draft of New task itself comes forward.
+ */
 export function openDraft(
   entries: StackEntry[],
   draft?: NewTaskDraft,
   id = `draft:${Date.now()}`,
 ): StackEntry[] {
   const base = { kind: "draft", word: "draft", key: "New", title: "New task" } as const;
-  if (draft) return [{ ...base, id, title: firstLine(draft.brief, base.title), draft }, ...entries];
-  const found = entries.find((e) => e.kind === "draft");
+  if (draft) {
+    const source = draft.origin?.source.taskId;
+    const old = entries.find(
+      (e): e is Extract<StackEntry, { kind: "draft" }> =>
+        e.kind === "draft" && !!source && e.draft?.origin?.source.taskId === source,
+    );
+    if (!old?.draft)
+      return [{ ...base, id, title: firstLine(draft.brief, base.title), draft }, ...entries];
+    // The new findings replace the old ones; the words above them stay.
+    const at = old.draft.brief.indexOf(FINDINGS_MARK);
+    const brief = at < 0 ? old.draft.brief : old.draft.brief.slice(0, at) + draft.brief;
+    const next = { ...old.draft, origin: draft.origin, base: draft.base, brief };
+    return [
+      { ...old, parked: false, title: firstLine(brief, base.title), draft: next },
+      ...entries.filter((e) => e !== old),
+    ];
+  }
+  const found = entries.find(
+    (e): e is Extract<StackEntry, { kind: "draft" }> => e.kind === "draft" && !e.draft?.origin,
+  );
   if (!found) return [{ ...base, id }, ...entries];
   return [{ ...found, parked: false }, ...entries.filter((e) => e !== found)];
 }
