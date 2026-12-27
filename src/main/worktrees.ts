@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { NewTask, TaskDiff } from "../shared/contracts";
+import type { StartPoint } from "./branches";
 import type { Task } from "./storage";
 
 const execute = promisify(execFile);
@@ -162,6 +163,8 @@ export async function diffSummary(
 export type Preparation = Omit<NewTask, "repositoryId" | "source" | "base"> & {
   project: string;
   base: string;
+  /** Set when starting from the working branch: it wins over `base`. */
+  start?: StartPoint;
 };
 
 // Returns the resolved root, so the registry and a task store the same path.
@@ -178,17 +181,32 @@ export async function assertRepositoryRoot(path: string): Promise<string> {
   return project;
 }
 
+// The branch a typed base names. A commit, a tag or a detached `HEAD` has none.
+async function branchOf(project: string, base: string) {
+  const name = await git(
+    project,
+    "rev-parse",
+    "--verify",
+    "--symbolic-full-name",
+    "--end-of-options",
+    base,
+  ).catch(() => "");
+  return /^refs\/(heads\/|remotes\/(?!.*\/HEAD$))/.test(name) ? name : undefined;
+}
+
 export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
   const project = await assertRepositoryRoot(input.project);
+  const from = input.start?.ref ?? input.base;
   const base = await git(
     project,
     "rev-parse",
     "--verify",
     "--end-of-options",
-    `${input.base}^{commit}`,
+    `${from}^{commit}`,
   ).catch(() => {
     throw new PreparationError("Choose a branch, tag or commit available in the local repository.");
   });
+  const target = input.start?.ref ?? (await branchOf(project, input.base));
 
   const root = join(await realpath(profile), "worktrees");
   if (root === project || root.startsWith(project + sep)) {
@@ -212,6 +230,8 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     project,
     base,
     worktree,
+    ...(target && { target }),
+    ...(input.start && { startedFrom: input.start.from }),
     brief: input.brief,
     mode: input.mode ?? "ordinary",
     readOnly: input.readOnly ?? false,

@@ -59,10 +59,11 @@ import {
   type SessionSpec,
   type WorkflowInvocation,
 } from "./session/manager";
-import { detectBranch } from "./branches";
+import { detectBranch, startPoint, type StartPoint } from "./branches";
 import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { overlapsFor } from "./overlap";
+import { folderOf } from "./repositories";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, type Task, TaskStore } from "./storage";
 import {
@@ -167,6 +168,8 @@ export class TaskRunner {
   // Starts that came from a draft, by their whole request, and the drafts whose task is stored.
   private readonly starts = new Map<string, Promise<TaskSummary>>();
   private readonly spent = new Set<string>();
+  // Two starts at once in one repository share one fetch.
+  private readonly fetches = new Map<string, Promise<StartPoint>>();
   private connections: Connection[] = [];
   private preparing = 0;
   private readonly preparingFindings = new Set<string>();
@@ -858,21 +861,55 @@ export class TaskRunner {
     input: Omit<Preparation, "base"> & Pick<NewTask, "base">,
     draftId?: NewTask["draftId"],
   ) {
-    const { base } = input;
-    // Every form still sends a base; starting from the working branch replaces this.
-    if (!base) throw new SessionError("Choose a branch, tag or commit to start from.");
     this.preparing++;
     try {
       const workflow = await this.validateWorker(input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      const task = await prepareTask(this.profile, { ...input, base });
+      const { task, branch } = await this.prepare(input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       this.store.insert(task);
+      // Only now does an unregistered repository have a row.
+      if (branch) this.storeBranch(task.project, branch);
       this.spend(draftId, task.brief);
       return await this.launch(task, workflow);
+    } catch (error) {
+      // A quit aborts the fetch, and that must not read as a failed start.
+      if (this.closing) throw new SessionError("Aetheris is shutting down.");
+      throw error;
     } finally {
       this.preparing--;
     }
+  }
+
+  // No base, or the working branch's name, starts from that branch as the remote has it now.
+  private async prepare(input: Omit<Preparation, "base"> & Pick<NewTask, "base">) {
+    const project = await assertRepositoryRoot(input.project);
+    const row = this.store.repositories().find((r) => r.path === project);
+    const stored = row?.branch;
+    if (input.base && input.base !== stored)
+      return { task: await prepareTask(this.profile, { ...input, project, base: input.base }) };
+    const { signal } = this.cancelReads;
+    const branch = stored ?? (await detectBranch(project, { signal }));
+    if (!branch) {
+      throw new SessionError(
+        `Set a working branch for ${row?.name ?? folderOf(project)} in Settings → Repositories.`,
+      );
+    }
+    const start = await this.startPoint(project, branch);
+    if (this.closing) throw new SessionError("Aetheris is shutting down.");
+    const task = await prepareTask(this.profile, { ...input, project, base: start.ref, start });
+    return { task, branch };
+  }
+
+  private startPoint(project: string, branch: string) {
+    const key = JSON.stringify([project, branch]);
+    const running = this.fetches.get(key);
+    if (running) return running;
+    const fetch = startPoint(project, branch, { signal: this.cancelReads.signal }).finally(() =>
+      this.fetches.delete(key),
+    );
+    this.fetches.set(key, fetch);
+    return fetch;
   }
 
   // Turns an answered question task into an editing task in place: same id, key and worktree.
@@ -939,8 +976,8 @@ export class TaskRunner {
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
     await Promise.allSettled(this.retiring.values());
-    // A stopped read still has its copied index to remove.
-    await Promise.allSettled(this.reads.values());
+    // A stopped read still has its copied index to remove, and a fetch its processes to end.
+    await Promise.allSettled([...this.reads.values(), ...this.fetches.values()]);
     this.store.interruptRunning();
     this.store.close();
   }
