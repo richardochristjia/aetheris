@@ -1942,6 +1942,64 @@ test("T6: a merge of the task keeps the totals from before it", async (t) => {
   await runner.shutdown();
 });
 
+test("T6: a leftover file beside merged work does not wipe its totals", async (t) => {
+  let worktree = "";
+  const work: Scenario = async (spec) => {
+    assert.ok(spec.worktree);
+    worktree = spec.worktree;
+    writeFileSync(join(worktree, "own.txt"), "a\nb\n");
+    git(worktree, "add", "own.txt");
+    git(worktree, "commit", "-qm", "Own");
+  };
+  const { profile, teammate, runner, request } = await onWorkingBranch(t, work);
+  await runner.startTask(request);
+  const reaches = async (open: TaskRunner, count: number) => {
+    const added = () => open.list()[0].diff?.added;
+    for (let i = 0; i < 100 && added() !== count; i++) await sleep(20);
+    assert.equal(added(), count);
+  };
+  await reaches(runner, 2);
+  git(worktree, "push", "-q", "origin", "HEAD:refs/heads/work");
+  git(teammate, "fetch", "-q", "origin");
+  git(teammate, "merge", "-q", "--no-ff", "--no-edit", "origin/work");
+  git(teammate, "push", "-q", "origin", "main");
+  git(worktree, "fetch", "-q", "origin", "main");
+  writeFileSync(join(worktree, "notes.log"), "scratch\n");
+  await runner.shutdown();
+  const relaunch = async (count: number) => {
+    const open = new TaskRunner(profile, [offlineAdapter("pi", work)]);
+    await open.discover();
+    await reaches(open, count);
+    await open.shutdown();
+  };
+  await relaunch(1);
+  rmSync(join(worktree, "notes.log"));
+  await relaunch(2);
+});
+
+test("T6: edits delivered outside a turn keep their totals", async (t) => {
+  let context: SessionContext | undefined;
+  let worktree = "";
+  const { runner, request } = await onWorkingBranch(t, async (spec, session) => {
+    assert.ok(spec.worktree);
+    worktree = spec.worktree;
+    context = session;
+    writeFileSync(join(worktree, "own.txt"), "a\nb\n");
+  });
+  await runner.startTask(request);
+  const diff = () => runner.list()[0].diff;
+  for (let i = 0; i < 100 && diff()?.added !== 2; i++) await sleep(20);
+  assert.equal(diff()?.added, 2);
+  git(worktree, "add", "own.txt");
+  git(worktree, "commit", "-qm", "Own");
+  git(worktree, "push", "-q", "origin", "HEAD:main");
+  context?.emit({ type: "end", state: "completed" });
+  // Nothing should change in the totals, so there is no state to wait for.
+  await sleep(1500);
+  assert.deepEqual([diff()?.added, diff()?.git.dirty], [2, false]);
+  await runner.shutdown();
+});
+
 test("a worker is told its target and own branch, on launch and on resume", async (t) => {
   const { project, profile } = gitFixture(t);
   localRemote(project);

@@ -562,7 +562,7 @@ test("T6: after a fast-forward only uncommitted edits count, and a clean one sho
   assert.deepEqual([clean.files, clean.git.ahead, clean.merged], [[], false, true]);
   writeFileSync(join(worktree, "notes.txt"), "committed\nmine\n");
   const dirty = await read();
-  assert.deepEqual([dirty.added, dirty.git.ahead, dirty.merged], [2, false, undefined]);
+  assert.deepEqual([dirty.added, dirty.git.ahead, dirty.merged], [2, false, true]);
 });
 
 test("a refused folder says why, and only a folder Git knows nothing about can be started", async (t) => {
