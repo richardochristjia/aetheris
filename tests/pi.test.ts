@@ -29,6 +29,7 @@ import {
   WORKER_DELIVERY_RULE,
   deliveryRule,
 } from "../src/main/session/manager";
+import { longTicket } from "../.harness/fixture";
 import { PiAdapter } from "../src/main/session/pi";
 import { workflowResources } from "../src/main/skills";
 import type { Offer, SessionEvent } from "../src/shared/session";
@@ -422,7 +423,7 @@ test("First Mate classifies Pi failures without displaying provider details", as
 
 test("Pi gives the delivery and card rules to editing workers only", async (t) => {
   const { manager, client, spec } = await fixture(t);
-  const sent = async (open: Parameters<typeof manager.open>[0], rule?: string) => {
+  const sent = async (open: Parameters<typeof manager.open>[0], rule?: string, text = "go") => {
     let input = "";
     client.setResponses([
       (context) => {
@@ -431,13 +432,14 @@ test("Pi gives the delivery and card rules to editing workers only", async (t) =
       },
     ]);
     const key = await manager.open(open);
-    await manager.prompt(key, "go");
+    await manager.prompt(key, text);
     await manager.close(key);
     const has = (text: string) => input.includes(JSON.stringify(text).slice(1, -1));
     if (rule) assert.ok(has(rule));
+    assert.ok(text === "go" || has(text), "the message arrives whole");
     return [WORKER_DELIVERY_RULE, PI_WORKER_CARD_RULE].map(has);
   };
-  assert.deepEqual(await sent(spec), [true, true]);
+  assert.deepEqual(await sent(spec, undefined, longTicket), [true, true]);
   const delivery = { target: "development", remote: true };
   await sent({ ...spec, taskId: "aimed", delivery }, deliveryRule(delivery));
   assert.deepEqual(await sent({ ...spec, taskId: "ro", readOnly: true }), [false, false]);
@@ -509,12 +511,13 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
     },
   ]);
   await session.prompt("/skill:forge literal");
-  await session.invokeWorkflow?.({ kind: "forge", brief: "Confirmed brief" });
+  await session.invokeWorkflow?.({ kind: "forge", brief: `Confirmed brief\n${longTicket}` });
   assert.match(seen[0], /\/skill:forge literal/);
   assert.match(seen[1], /\/skill:approve-plan steer/);
   assert.match(seen[1], /\/skill:ship-plan follow-up/);
   assert.doesNotMatch(seen.slice(0, 2).join(""), /TRUSTED/);
   assert.match(seen[2], /TRUSTED forge.*Confirmed brief/);
+  assert.ok(seen[2].includes(JSON.stringify(longTicket).slice(1, -1)));
   assert.doesNotMatch(seen[2], /TRUSTED approve-plan|TRUSTED ship-plan/);
   await session.invokeWorkflow?.({ kind: "approvePlan", note: "keep the old API" });
   assert.match(seen[3], /The user approved the plan and added: keep the old API/);
