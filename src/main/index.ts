@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
 import {
@@ -56,6 +56,7 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   "briefing-models": 45_000,
   // Registration asks the remote for its default branch.
   "register-repository": 45_000,
+  "init-repository": 45_000,
 };
 
 function startWorker(onChanged: () => void) {
@@ -142,7 +143,39 @@ function start() {
     });
     validate(event, args.length);
     if (result.canceled || !result.filePaths[0]) return null;
-    return worker.request({ type: "register-repository", path: result.filePaths[0] });
+    const path = result.filePaths[0];
+    const name = basename(path);
+    // The box is here, so every place that registers says the same reason.
+    const refuse = (detail: string, buttons = ["OK"]) =>
+      dialog.showMessageBox(window, {
+        type: "warning",
+        message: `Can't register "${name}"`,
+        detail,
+        buttons,
+        // Return and Esc never start Git.
+        defaultId: buttons.length - 1,
+        cancelId: buttons.length - 1,
+      });
+    let outcome = await worker.request({ type: "register-repository", path });
+    if ("refusal" in outcome) {
+      const { reason, canInit } = outcome.refusal;
+      const { response } = await refuse(reason, canInit ? ["Start Git Here", "Cancel"] : ["OK"]);
+      if (!canInit || response !== 0) return null;
+      validate(event, args.length);
+      outcome = await worker.request({ type: "init-repository", path });
+      if ("refusal" in outcome) {
+        await refuse(outcome.refusal.reason);
+        return null;
+      }
+      if ("committed" in outcome && !outcome.committed)
+        await dialog.showMessageBox(window, {
+          type: "info",
+          message: `Git is started in "${name}".`,
+          detail: "Commit your files before you start a task. A task only sees committed files.",
+          buttons: ["OK"],
+        });
+    }
+    return outcome.repository;
   });
   ipcMain.handle("repositories:rename-prefix", (event, ...args) => {
     validate(event, args.length, 1);
