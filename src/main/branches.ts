@@ -89,9 +89,13 @@ export async function remoteGit(
   }
 }
 
+export async function remotesOf(project: string, signal?: AbortSignal) {
+  return (await gitWith({ signal }, project, "remote")).split("\n").filter(Boolean);
+}
+
 // `origin` when there is one, else the first remote.
 async function remoteOf(project: string, signal?: AbortSignal) {
-  const names = (await gitWith({ signal }, project, "remote")).split("\n").filter(Boolean);
+  const names = await remotesOf(project, signal);
   return names.includes("origin") ? "origin" : (names[0] ?? null);
 }
 

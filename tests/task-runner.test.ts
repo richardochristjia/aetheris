@@ -2055,3 +2055,17 @@ test("a worker is told its target and own branch, on launch and on resume", asyn
   assert.deepEqual(told(), [delivery, delivery]);
   await again.shutdown();
 });
+
+test("a worker's target leaves out a remote name that holds a slash", async (t) => {
+  const told: SessionSpec[] = [];
+  const { project, runner, request } = await onWorkingBranch(t, async (spec) => {
+    told.push(spec);
+  });
+  git(project, "remote", "rename", "origin", "up/stream");
+  await runner.startTask(request);
+  for (let i = 0; i < 100 && !told.length; i++) await sleep(20);
+  const [spec] = told;
+  assert.ok(spec.role === "worker");
+  assert.deepEqual(spec.delivery, { target: "main", remote: true, branch: "own-work" });
+  await runner.shutdown();
+});

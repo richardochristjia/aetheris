@@ -62,7 +62,7 @@ import {
   type SessionSpec,
   type WorkflowInvocation,
 } from "./session/manager";
-import { checkBranch, detectBranch, startPoint, type StartPoint } from "./branches";
+import { checkBranch, detectBranch, remotesOf, startPoint, type StartPoint } from "./branches";
 import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { overlapsFor } from "./overlap";
@@ -902,7 +902,7 @@ export class TaskRunner {
     if (!target || readOnly) return;
     const branch = mode === "ordinary" ? await symbolicRef(worktree, "HEAD").catch(() => "") : "";
     return {
-      target: shortBranch(target),
+      target: shortBranch(target, await remotesOf(worktree).catch(() => [])),
       remote: target.startsWith("refs/remotes/"),
       ...(branch && { branch: shortBranch(branch) }),
     };
