@@ -225,7 +225,11 @@ export function Session({
                 </>
               )
             }
-            feedback={error || (notice && <p role="status">{notice}</p>)}
+            feedback={
+              error ||
+              (task.refusal && <p role="alert">{task.refusal}</p>) ||
+              (notice && <p role="status">{notice}</p>)
+            }
           >
             {canShowCard && (
               <button

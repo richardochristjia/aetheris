@@ -150,6 +150,7 @@ export class TaskRunner {
   private readonly conversations = new Map<string, Conversation>();
   private readonly workflows = new Map<string, WorkflowObserver>();
   private readonly issues = new Map<string, string>();
+  private readonly refusals = new Map<string, string>();
   private connections: Connection[] = [];
   private preparing = 0;
   private readonly preparingFindings = new Set<string>();
@@ -407,6 +408,8 @@ export class TaskRunner {
       const issue =
         this.issues.get(task.id) ?? cards?.findLast((card) => card.kind === "end")?.text;
       if (issue) task.issue = issue;
+      const refusal = this.refusals.get(task.id);
+      if (refusal && refusal !== issue) task.refusal = refusal;
       const diff =
         this.diffs.get(task.id) ?? cards?.findLast((card) => card.kind === "reply")?.diff;
       if (diff) task.diff = diff;
@@ -578,6 +581,7 @@ export class TaskRunner {
     // First, or stopping the session would close the cards without the answer.
     this.store.cards.close(taskId, outcome === "done" ? "Closed as done" : "Dropped");
     this.issues.delete(taskId);
+    this.refusals.delete(taskId);
     if (key) await this.sessions.stop(key);
     this.store.update(taskId, generation, { state: outcome === "done" ? "completed" : "stopped" });
     this.changed();
@@ -604,6 +608,7 @@ export class TaskRunner {
       state: "starting",
     });
     this.issues.delete(taskId);
+    this.refusals.delete(taskId);
     this.changed();
     try {
       if (!(await hasOriginalWorktree(this.profile, task)))
@@ -642,8 +647,13 @@ export class TaskRunner {
       this.changed();
     } catch (error) {
       if (this.closing) return;
-      this.store.update(taskId, next, { state: "interrupted" });
-      this.fault(taskId, failure(error));
+      const reason = displayText(failure(error));
+      const state = task.state === "failed" ? "failed" : "interrupted";
+      this.store.update(taskId, next, { state });
+      // An open card keeps its words: the reason shows beside them. Without one it is the cause.
+      this.issues.delete(taskId);
+      this.refusals.set(taskId, reason);
+      this.store.cards.settle(taskId, next, state, reason);
       this.changed();
       throw new SessionError(failure(error));
     }
@@ -824,6 +834,7 @@ export class TaskRunner {
         throw new SessionError(failure(error));
       }
       this.issues.delete(task.id);
+      this.refusals.delete(task.id);
       this.changed();
       return await this.launch(promoted, workflow);
     } finally {

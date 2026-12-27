@@ -478,7 +478,7 @@ export function CardBody({
       };
       body = (
         <>
-          {/* A refused Continue becomes the cause: the alert below already says it. */}
+          {/* A task without a stored card takes the refusal as its cause: the alert says it already. */}
           {card.cause !== error && <p>{card.cause}</p>}
           <p>Its worktree and changes are kept.</p>
           {lost}
@@ -576,7 +576,8 @@ export function CardBody({
 
   // A refused Continue can remount the card before it shows its own error.
   const saidBefore = card.kind === "failure" || cause !== undefined;
-  const problem = error ?? (card.saved && !saidBefore ? card.task.issue : undefined);
+  const problem =
+    error ?? card.task.refusal ?? (card.saved && !saidBefore ? card.task.issue : undefined);
 
   return (
     <article
