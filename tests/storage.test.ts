@@ -637,6 +637,8 @@ test("a v10 store keeps its records, and its HEAD drafts follow the working bran
   const original = new TaskStore(profile);
   const row = record("/repo", "/w1");
   original.insert(row);
+  const { id: trusted } = original.registerRepository("/trusted");
+  original.setRepositoryActionPermission(trusted, "auto-allow");
   const brief = 'keep ,"base":"HEAD" as typed';
   original.cards.saveDraft(
     "entries",
@@ -662,8 +664,15 @@ test("a v10 store keeps its records, and its HEAD drafts follow the working bran
     { brief: "pinned", base: "baseline" },
   ]);
 
-  const [repository] = store.repositories();
-  assert.equal(repository.branch, null);
+  const repositories = store.repositories();
+  assert.deepEqual(
+    repositories.map((r) => [r.path, r.actionPermissionMode, r.branch]),
+    [
+      ["/repo", "ask", null],
+      ["/trusted", "auto-allow", null],
+    ],
+  );
+  const [repository] = repositories;
   store.setRepositoryBranch(repository.id, "development");
   assert.equal(store.repositories()[0].branch, "development");
   assert.throws(() => store.setRepositoryBranch(randomUUID(), "main"), /Unknown/);
