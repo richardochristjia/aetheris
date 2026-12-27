@@ -757,7 +757,7 @@ test("the working branch is checked before it is saved, and clearing it detects 
   await runner.setRepositoryBranch({ id, branch: "development" });
   git(project, "remote", "set-head", "origin", "--delete");
   renameSync(remote, `${remote} gone`);
-  await assert.rejects(runner.setRepositoryBranch({ id, branch: null }), /Connect and try again/);
+  await assert.rejects(runner.setRepositoryBranch({ id, branch: null }), /Type the branch to use/);
   assert.equal(stored(), "development");
   await runner.shutdown();
 });
