@@ -6,7 +6,8 @@ import { type AddressInfo, createServer, type Server, type Socket } from "node:n
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { git, gitFixture, localRemote } from "../.harness/fixture";
-import { checkBranch, detectBranch, remoteGit, startPoint } from "../src/main/branches";
+import { checkBranch, detectBranch, startPoint } from "../src/main/branches";
+import { remoteGit } from "../src/main/worktrees";
 
 function commit(cwd: string, file: string) {
   writeFileSync(join(cwd, file), file);

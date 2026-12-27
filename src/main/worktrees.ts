@@ -1,5 +1,6 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import {
   copyFile,
@@ -14,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { NewTask, TaskDiff } from "../shared/contracts";
 import type { StartPoint } from "./branches";
@@ -60,6 +62,80 @@ export async function gitWith(
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout.replace(/\n$/, "");
+}
+
+export interface RemoteOptions {
+  signal?: AbortSignal;
+  /** Milliseconds before a call to the remote is given up. */
+  timeout?: number;
+  extra?: NodeJS.ProcessEnv;
+}
+
+export class RemoteError extends Error {
+  /** The remote answered and does not have the ref. Every other failure counts as unreachable. */
+  readonly missing: boolean;
+  constructor(stderr: string) {
+    super(stderr);
+    this.missing = stderr.includes("couldn't find remote ref");
+  }
+}
+
+// For every command that may talk to a remote. It never asks for a password, and it has its own process group:
+// a time limit on `git` alone leaves `git-remote-http` and `ssh` running.
+export async function remoteGit(
+  project: string,
+  args: string[],
+  { signal, timeout = 15_000, extra }: RemoteOptions = {},
+): Promise<string> {
+  signal?.throwIfAborted();
+  const command = gitCommand(args, { ...noPrompt, ...extra });
+  // A new session has no terminal, so `ssh` fails instead of asking.
+  const child = spawn("git", command.args, {
+    cwd: project,
+    env: command.env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (text) => {
+    stdout += text;
+  });
+  child.stderr.setEncoding("utf8").on("data", (text) => {
+    stderr += text;
+  });
+  const closed = new Promise<void>((done) => child.once("close", () => done()));
+  const kill = (name: NodeJS.Signals) => {
+    try {
+      if (child.pid) process.kill(-child.pid, name);
+    } catch {
+      // The whole group has already gone.
+    }
+  };
+  let force: NodeJS.Timeout | undefined;
+  const stop = () => {
+    if (force) return;
+    kill("SIGTERM");
+    force = setTimeout(kill, 1000, "SIGKILL");
+  };
+  const limit = setTimeout(stop, timeout);
+  signal?.addEventListener("abort", stop);
+  try {
+    // `exit`, not `close`: a background `ssh` master can hold the pipes open for minutes.
+    const [code] = await once(child, "exit");
+    await Promise.race([closed, delay(500, undefined, { ref: false })]);
+    // What is left of the group ignored the first signal. Now, because a quit ends this process.
+    if (force) kill("SIGKILL");
+    signal?.throwIfAborted();
+    if (code !== 0) throw new RemoteError(stderr);
+    return stdout;
+  } finally {
+    clearTimeout(limit);
+    clearTimeout(force);
+    signal?.removeEventListener("abort", stop);
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
 }
 
 export async function verifyLocalBranch(worktree: string, name: string, base: string) {
@@ -253,8 +329,7 @@ export async function checkRepository(path: string): Promise<{ project: string }
 export async function initRepository(project: string): Promise<string | undefined> {
   const empty = (await readdir(project)).every((name) => name === ".DS_Store");
   await git(project, "init");
-  if (!empty)
-    return "Commit your files before you start a task. A task only sees committed files.";
+  if (!empty) return "Commit your files before you start a task. A task only sees committed files.";
   // No signing key is used or asked for.
   const commit = ["-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "Initial commit"];
   const named = ["-c", "user.name=Aetheris", "-c", "user.email=aetheris@localhost"];
@@ -350,7 +425,11 @@ async function branchOf(project: string, base: string) {
   return /^refs\/(heads\/|remotes\/(?!.*\/HEAD$))/.test(name) ? name : undefined;
 }
 
-export async function prepareTask(profile: string, input: Preparation): Promise<Task> {
+export async function prepareTask(
+  profile: string,
+  input: Preparation,
+  signal?: AbortSignal,
+): Promise<Task> {
   const project = await assertRepositoryRoot(input.project);
   const from = input.start?.ref ?? input.base;
   const base = await git(
@@ -378,18 +457,13 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
   await mkdir(worktree, { mode: 0o700 });
   // Use a pinned commit and leave branching to the selected workflow. Never clean a failed checkout.
   // A partial clone has to load the files it lacks, so this one command may reach the remote.
-  await gitWith(
-    { extra: { ...noPrompt, GIT_NO_LAZY_FETCH: "0" } },
-    project,
-    "worktree",
-    "add",
-    "--detach",
-    "--",
-    worktree,
-    base,
-  ).catch(() => {
+  await remoteGit(project, ["worktree", "add", "--detach", "--", worktree, base], {
+    signal,
+    timeout: 120_000,
+    extra: { GIT_NO_LAZY_FETCH: "0" },
+  }).catch(() => {
     throw new PreparationError(
-      "Could not create the worktree. Check disk space and inspect git worktree list.",
+      "Could not create the worktree. Check disk space and inspect git worktree list. A partial clone also needs its remote: connect and try again.",
     );
   });
   // Forge runs name their own branch, and a read-only task never commits.

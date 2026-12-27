@@ -1,93 +1,18 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { setTimeout as delay } from "node:timers/promises";
 import {
   allowExit1,
   assertHasCommits,
-  gitCommand,
   gitWith,
-  noPrompt,
   PreparationError,
+  RemoteError,
+  remoteGit,
+  type RemoteOptions,
   symbolicRef,
 } from "./worktrees";
-
-export interface RemoteOptions {
-  signal?: AbortSignal;
-  /** Milliseconds before a call to the remote is given up. */
-  timeout?: number;
-}
 
 export interface StartPoint {
   /** A full ref. */
   ref: string;
   from: "fetched" | "last-fetched" | "local";
-}
-
-export class RemoteError extends Error {
-  /** The remote answered and does not have the ref. Every other failure counts as unreachable. */
-  readonly missing: boolean;
-  constructor(stderr: string) {
-    super(stderr);
-    this.missing = stderr.includes("couldn't find remote ref");
-  }
-}
-
-// For `fetch` and `ls-remote`. It never asks for a password, and it has its own process group:
-// a time limit on `git` alone leaves `git-remote-http` and `ssh` running.
-export async function remoteGit(
-  project: string,
-  args: string[],
-  { signal, timeout = 15_000 }: RemoteOptions = {},
-): Promise<string> {
-  signal?.throwIfAborted();
-  const command = gitCommand(args, { ...noPrompt, LC_ALL: "C" });
-  // A new session has no terminal, so `ssh` fails instead of asking.
-  const child = spawn("git", command.args, {
-    cwd: project,
-    env: command.env,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (text) => {
-    stdout += text;
-  });
-  child.stderr.setEncoding("utf8").on("data", (text) => {
-    stderr += text;
-  });
-  const closed = new Promise<void>((done) => child.once("close", () => done()));
-  const kill = (name: NodeJS.Signals) => {
-    try {
-      if (child.pid) process.kill(-child.pid, name);
-    } catch {
-      // The whole group has already gone.
-    }
-  };
-  let force: NodeJS.Timeout | undefined;
-  const stop = () => {
-    if (force) return;
-    kill("SIGTERM");
-    force = setTimeout(kill, 1000, "SIGKILL");
-  };
-  const limit = setTimeout(stop, timeout);
-  signal?.addEventListener("abort", stop);
-  try {
-    // `exit`, not `close`: a background `ssh` master can hold the pipes open for minutes.
-    const [code] = await once(child, "exit");
-    await Promise.race([closed, delay(500, undefined, { ref: false })]);
-    // What is left of the group ignored the first signal. Now, because a quit ends this process.
-    if (force) kill("SIGKILL");
-    signal?.throwIfAborted();
-    if (code !== 0) throw new RemoteError(stderr);
-    return stdout;
-  } finally {
-    clearTimeout(limit);
-    clearTimeout(force);
-    signal?.removeEventListener("abort", stop);
-    child.stdout.destroy();
-    child.stderr.destroy();
-  }
 }
 
 export async function remotesOf(project: string, signal?: AbortSignal) {
@@ -216,7 +141,8 @@ export async function startPoint(
         remote,
         `+${local}:${tracking}`,
       ],
-      options,
+      // `RemoteError` reads Git's words.
+      { ...options, extra: { LC_ALL: "C" } },
     );
     return { ref: tracking, from: "fetched" };
   } catch (error) {
