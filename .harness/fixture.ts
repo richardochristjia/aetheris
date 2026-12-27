@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { rm } from "node:fs/promises";
 
@@ -43,6 +43,23 @@ export function gitFixture(t: TestContext) {
   writeFileSync(file, "local");
   writeFileSync(join(project, "untracked"), "untracked");
   return { project, profile, file };
+}
+
+/**
+ * A bare repository beside the project as its `origin`, with `main` pushed, and a teammate's clone.
+ * Renaming the bare repository takes the network away.
+ */
+export function localRemote(project: string) {
+  const remote = `${project}.git`;
+  const teammate = `${project} teammate`;
+  // Without `-b`, its HEAD can name a `master` that nobody pushes.
+  git(dirname(project), "init", "-q", "--bare", "-b", "main", remote);
+  git(project, "remote", "add", "origin", remote);
+  git(project, "push", "-q", "origin", "main");
+  git(dirname(project), "clone", "-q", remote, teammate);
+  git(teammate, "config", "user.name", "Teammate");
+  git(teammate, "config", "user.email", "teammate@example.invalid");
+  return { remote, teammate };
 }
 
 /** Three small repositories (alpha, beta, gamma) for tests that need a populated Home. */
