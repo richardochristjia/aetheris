@@ -14,21 +14,29 @@ function git(cwd: string, ...args: string[]) {
   return gitWith({}, cwd, ...args);
 }
 
-async function gitWith(
+// A GUI launched from a Git hook or another worktree may inherit its index and repository, so no
+// `GIT_*` variable reaches Git, and no repository hook runs.
+export function gitCommand(args: string[], extra?: NodeJS.ProcessEnv) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+  return {
+    args: ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...extra },
+  };
+}
+
+export async function gitWith(
   { extra, signal }: { extra?: NodeJS.ProcessEnv; signal?: AbortSignal },
   cwd: string,
   ...args: string[]
 ) {
   // An aborted read must not start its next step.
   signal?.throwIfAborted();
-  // A GUI launched from a Git hook or another worktree may inherit its index and repository.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
-  );
-  const overrides = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
-  const { stdout } = await execute("git", [...overrides, ...args], {
+  const command = gitCommand(args, extra);
+  const { stdout } = await execute("git", command.args, {
     cwd,
-    env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...extra },
+    env: command.env,
     timeout: 120000,
     signal,
     // A numstat of thousands of files outgrows the 1 MiB default.
@@ -45,7 +53,7 @@ export async function verifyLocalBranch(worktree: string, name: string, base: st
 }
 
 // Exit code 1 is an answer for some commands; every other failure still throws.
-function allowExit1(error: unknown) {
+export function allowExit1(error: unknown) {
   if ((error as { code?: unknown }).code !== 1) throw error;
   return "";
 }
