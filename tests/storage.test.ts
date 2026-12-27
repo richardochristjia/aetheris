@@ -7,6 +7,21 @@ import { join } from "node:path";
 import test from "node:test";
 import { type Task, TaskStore } from "../src/main/storage";
 
+test("a deleted draft leaves no words in the store file", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-store-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const store = new TaskStore(profile);
+  const key = `sk-${"a1".repeat(10)}`;
+  const onDisk = () => readFileSync(join(profile, "tasks", "state.sqlite")).includes(key);
+  // As typed: one save for each change, and long enough to spill over one database page.
+  for (let i = 1; i <= 200; i++)
+    store.cards.saveDraft("ask", JSON.stringify(`Use ${key} ${"for this ".repeat(i * 5)}`));
+  assert.ok(onDisk());
+  store.cards.saveDraft("ask", null);
+  store.close();
+  assert.ok(!onDisk());
+});
+
 test("a task is durable, generation-checked and projected without resume handles", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-store-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));

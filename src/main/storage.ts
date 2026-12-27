@@ -71,6 +71,8 @@ export class TaskStore {
     this.db = new DatabaseSync(path);
     try {
       chmodSync(path, 0o600);
+      // Drafts are stored as typed, keys included: deleting one must also clear its bytes.
+      this.db.exec("PRAGMA secure_delete = ON");
       const version = z
         .int()
         .min(0)
