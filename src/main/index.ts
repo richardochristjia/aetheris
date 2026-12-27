@@ -54,6 +54,8 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   "home-ask": 65_000,
   discover: 45_000,
   "briefing-models": 45_000,
+  // Registration asks the remote for its default branch.
+  "register-repository": 45_000,
 };
 
 function startWorker(onChanged: () => void) {

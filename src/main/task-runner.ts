@@ -59,6 +59,7 @@ import {
   type SessionSpec,
   type WorkflowInvocation,
 } from "./session/manager";
+import { detectBranch } from "./branches";
 import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { overlapsFor } from "./overlap";
@@ -206,6 +207,30 @@ export class TaskRunner {
       },
     );
     void this.restoreDiffs();
+    void this.restoreBranches();
+  }
+
+  // Repositories registered before working branches existed. No network: a start detects the rest.
+  private async restoreBranches() {
+    for (const repository of this.store.repositories()) {
+      if (this.closing) return;
+      // A folder that is gone, or no Git, leaves the branch for a later start.
+      if (await this.findBranch(repository, false).catch(() => false)) this.changed();
+    }
+  }
+
+  private async findBranch({ path, branch }: Repository, network: boolean) {
+    if (branch !== null) return false;
+    const found = await detectBranch(path, { network, signal: this.cancelReads.signal });
+    return !this.closing && !!found && this.storeBranch(path, found);
+  }
+
+  // Only over an empty value: another detection or the user may have set it meanwhile.
+  private storeBranch(path: string, branch: string) {
+    const row = this.store.repositories().find((r) => r.path === path);
+    if (row?.branch !== null) return false;
+    this.store.setRepositoryBranch(row.id, branch);
+    return true;
   }
 
   // One read can take tens of seconds on a large worktree, so never two at once.
@@ -700,7 +725,10 @@ export class TaskRunner {
     const resolved = await assertRepositoryRoot(path).catch((error) => {
       throw error instanceof PreparationError ? new SessionError(error.message) : error;
     });
-    return this.store.registerRepository(resolved);
+    const repository = this.store.registerRepository(resolved);
+    // The folder is registered even when its default branch can't be told.
+    if (!(await this.findBranch(repository, true).catch(() => false))) return repository;
+    return this.store.repositories().find((r) => r.id === repository.id) ?? repository;
   }
 
   renamePrefix(input: RenamePrefixRequest) {
