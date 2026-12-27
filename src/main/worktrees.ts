@@ -151,7 +151,10 @@ export async function diffSummary(
   };
 }
 
-export type Preparation = Omit<NewTask, "repositoryId" | "source"> & { project: string };
+export type Preparation = Omit<NewTask, "repositoryId" | "source" | "base"> & {
+  project: string;
+  base: string;
+};
 
 // Returns the resolved root, so the registry and a task store the same path.
 export async function assertRepositoryRoot(path: string): Promise<string> {
