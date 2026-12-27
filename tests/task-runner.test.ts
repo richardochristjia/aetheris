@@ -733,6 +733,33 @@ test("running and resumed Pi, Claude and Antigravity workers use their own repos
   await restarted.shutdown();
 });
 
+test("the working branch is checked before it is saved, and clearing it detects again", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { remote, teammate } = localRemote(project);
+  git(teammate, "push", "-q", "origin", "main:development");
+  let changes = 0;
+  const runner = new TaskRunner(profile, [offlineAdapter("pi", async () => {})], () => changes++);
+  const { id, branch } = await runner.registerRepository(project);
+  assert.equal(branch, "main");
+  const stored = () => runner.repositories()[0]?.branch;
+  await runner.setRepositoryBranch({ id, branch: "origin/development" });
+  assert.equal(stored(), "development");
+  assert.ok(changes);
+  await assert.rejects(
+    runner.setRepositoryBranch({ id, branch: "nowhere" }),
+    /There is no branch "nowhere" in this repository or on origin\./,
+  );
+  await runner.setRepositoryBranch({ id, branch: null });
+  assert.equal(stored(), "main");
+  // Nothing names a default once the remote is gone: the stored branch stays.
+  await runner.setRepositoryBranch({ id, branch: "development" });
+  git(project, "remote", "set-head", "origin", "--delete");
+  renameSync(remote, `${remote} gone`);
+  await assert.rejects(runner.setRepositoryBranch({ id, branch: null }), /Connect and try again/);
+  assert.equal(stored(), "development");
+  await runner.shutdown();
+});
+
 test("registering a folder that is not a repository root is refused", async (t) => {
   const { project, profile } = gitFixture(t);
   const runner = new TaskRunner(profile, [offlineAdapter("pi", async () => {})]);
