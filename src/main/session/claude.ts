@@ -685,7 +685,8 @@ export class ClaudeAdapter implements SessionAdapter {
         ? {
             cwd: spec.worktree,
             persistSession: true,
-            verbatimPrompts: false,
+            // A brief that starts with `/` or holds `@path` is text. Forge needs its commands.
+            verbatimPrompts: !spec.workflow,
             systemPrompt: {
               type: "preset",
               preset: "claude_code",

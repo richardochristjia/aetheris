@@ -538,6 +538,7 @@ test("Claude sends ordinary prompts as written and names the target, also after 
     return typeof prompt === "object" && "append" in prompt ? prompt.append : undefined;
   };
   const key = await manager.open({ ...spec, delivery });
+  assert.equal(f.calls.at(-1)?.verbatimPrompts, true);
   assert.equal(appended(), `${deliveryRule(delivery)}\n\n${WORKER_CARD_RULE}`);
   await manager.prompt(key, "allow");
   await manager.close(key);
@@ -679,6 +680,8 @@ test("Claude stages only selected skills and supporting files until the session 
   assert.deepEqual(f.prompts, []);
   assert.deepEqual(f.calls.at(-1)?.tools, ["Agent", "Skill", "AskUserQuestion"]);
   const key = await manager.open({ ...spec, workflow });
+  // `/forge` is a command.
+  assert.equal(f.calls.at(-1)?.verbatimPrompts, false);
   const plugin = f.calls.at(-1)?.plugins?.[0];
   assert.ok(plugin?.skipMcpDiscovery);
   assert.deepEqual((await readdir(plugin.path)).sort(), [".claude-plugin", "skills"]);
