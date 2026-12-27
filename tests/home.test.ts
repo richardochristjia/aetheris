@@ -31,6 +31,7 @@ import {
   depth,
   draftedLine,
   fallMotion,
+  chatHistory,
   findingsDraft,
   focusFirst,
   groupTasks,
@@ -1586,6 +1587,24 @@ test("findings reopen their draft with the user's words, and New task stays away
   const own = [{ ...typed, draft: { ...typed.draft, brief: "All mine" } }];
   const [kept] = openDraft(own, findings("new", "b"), "draft:5");
   assert.equal(kept?.kind === "draft" && kept.draft?.brief, "All mine");
+});
+
+test("the chat history holds the last two answered turns, failed ones too", () => {
+  const turn = (id: number, reply: string | null, failed = false) => ({
+    id,
+    ask: `ask ${id}`,
+    selection: { backend: "pi" as const, provider: "p", account: "a", model: "m" },
+    reply,
+    failed,
+  });
+  const turns = [turn(1, "one"), turn(2, "Lost.", true), turn(3, null)];
+  assert.deepEqual(
+    chatHistory(turns, (t) => t.reply ?? ""),
+    [
+      { ask: "ask 1", answer: "one" },
+      { ask: "ask 2", answer: "(no answer)" },
+    ],
+  );
 });
 
 test("hiding a draft parks it at the back; hiding a record removes it", () => {

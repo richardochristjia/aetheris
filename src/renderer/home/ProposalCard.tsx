@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Repository } from "../../shared/contracts";
+import { type Repository, taskBriefLimit } from "../../shared/contracts";
 import type { Connection } from "../../shared/session";
 import type { NewTaskDraft } from "./model";
 import { errorText } from "../task-labels";
@@ -16,6 +16,7 @@ import {
   nextKey,
   type Proposal,
   readWorkerPreference,
+  tooLong,
   unavailableWorkerPreference,
   unreadableWorkerPreference,
   type WorkerPreference,
@@ -54,6 +55,7 @@ export function ProposalCard({
   const [error, setError] = useState<string>();
   const crew = nextCrew(taskCount);
   const brief = text.trim();
+  const over = brief.length - taskBriefLimit;
   const resolved = workers?.rev === rev ? workers : undefined;
   const connections = resolved?.connections;
   const selection =
@@ -89,7 +91,7 @@ export function ProposalCard({
   }, [rev]);
 
   async function start() {
-    if (busy || !brief || !worker) return;
+    if (busy || !brief || over > 0 || !worker) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -172,7 +174,7 @@ export function ProposalCard({
                 type="submit"
                 className="hm-cbtn hm-cbtn-primary"
                 aria-keyshortcuts="Meta+Enter"
-                disabled={busy || !brief || !worker}
+                disabled={busy || !brief || over > 0 || !worker}
               >
                 {busy ? "Starting…" : "Start"}
                 <span className="hm-kbd" aria-hidden="true">
@@ -182,13 +184,15 @@ export function ProposalCard({
             </CardFooter>
           }
         >
-          <p className="hm-card-ask">You asked: “{proposal.question}”</p>
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long question scrolls, so keys must reach it */}
+          <p className="hm-card-ask" tabIndex={0}>
+            You asked: “{proposal.question}”
+          </p>
           <label className="hm-card-field fx">
             Proposed work
             <textarea
               rows={4}
               required
-              maxLength={2000}
               value={text}
               disabled={busy}
               onChange={(event) => onChange({ brief: event.target.value })}
@@ -203,7 +207,8 @@ export function ProposalCard({
           <p className="hm-card-crew">
             <Avatar agent={crew} size={18} />
             <span>
-              {CREW_NAMES[crew]} takes it · <span role="status">{status}</span>
+              {CREW_NAMES[crew]} takes it ·{" "}
+              <span role="status">{over > 0 ? tooLong(over) : status}</span>
             </span>
           </p>
           <p className="hm-card-crew">

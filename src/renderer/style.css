@@ -1320,6 +1320,13 @@ main.hm-home {
   line-height: 22px;
   color: var(--text-2);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  /* A turn is a column in a scroller: the clamped box must keep its three lines. */
+  flex: none;
 }
 .hm-reply {
   display: flex;
@@ -1383,8 +1390,8 @@ main.hm-home {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 46px;
-  padding: 0 7px 0 8px;
+  min-height: 46px;
+  padding: 6px 7px 6px 8px;
   border: 1px solid var(--hairline);
   border-radius: 23px;
   background: var(--raised);
@@ -1467,17 +1474,49 @@ main.hm-home {
   width: auto;
   margin: 0;
   min-width: 0;
-  height: 32px;
-  padding: 0 6px;
+  field-sizing: content;
+  /* One line is 32px; six lines, then it scrolls. */
+  min-height: 32px;
+  max-height: 132px;
+  padding: 6px;
   border: 0;
   border-radius: 0;
   outline: none;
+  resize: none;
   background: transparent;
   color: var(--text);
+  font: inherit;
   font-size: 14px;
+  line-height: 20px;
 }
 .hm-home .hm-input::placeholder {
   color: var(--text-3);
+}
+.hm-pastes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 110px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hm-paste {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.hm-paste-first {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hm-pill:focus-within {
   border-color: var(--accent);
@@ -1800,8 +1839,14 @@ main.hm-home {
 }
 .hm-card-ask {
   font-size: 12px;
+  line-height: 18px;
   color: var(--text-3);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  /* About six lines, then it scrolls. */
+  max-height: 108px;
+  overflow-y: auto;
+  flex: none;
 }
 .hm-card-field {
   display: flex;

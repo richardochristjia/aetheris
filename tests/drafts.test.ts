@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   cardKey,
+  chatMessage,
+  longPaste,
   createSaver,
   draftValues,
   openDrafts,
@@ -57,8 +59,23 @@ test("saved drafts come back, and what does not fit is dropped item by item", ()
   assert.deepEqual(restored.turns, [
     { ...turn, reply: "The window closed before Xenon answered. Ask again.", failed: true },
   ]);
-  assert.equal(restored.ask, "");
+  assert.deepEqual(restored.ask, { text: "", pastes: [] });
   assert.deepEqual(restored.cards, { [key]: { text: "note", answers: { 1: { letter: "B" } } } });
+});
+
+test("the chat draft keeps its pastes, and the older form of typed words alone", () => {
+  const ask = { text: "see this", pastes: ["line\nline"] };
+  assert.deepEqual(restore({ ask }).ask, ask);
+  assert.deepEqual(restore({ ask: "typed" }).ask, { text: "typed", pastes: [] });
+  assert.deepEqual(draftValues({ ...restore({}), ask: { text: "", pastes: ["x"] } }), {
+    ask: { text: "", pastes: ["x"] },
+  });
+  assert.equal(chatMessage(ask), "see this\n\nline\nline");
+  assert.equal(chatMessage({ text: "  ", pastes: ["  ticket\n"] }), "ticket");
+  assert.equal(longPaste("x".repeat(2000)), false);
+  assert.equal(longPaste("x".repeat(2001)), true);
+  assert.equal(longPaste("\n".repeat(19)), false);
+  assert.equal(longPaste("\n".repeat(20)), true);
 });
 
 test("only drafts with something to keep are stored", () => {

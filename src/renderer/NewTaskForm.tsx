@@ -10,6 +10,7 @@ import {
   initialWorkerSelection,
   type NewTaskDraft,
   readWorkerPreference,
+  tooLong,
   unavailableWorkerPreference,
   unreadableWorkerPreference,
 } from "./home/model";
@@ -65,11 +66,13 @@ export function NewTaskForm({
         ? forgeWorkerPreference
         : (connection?.workflowIssue ?? "Choose a Forge-capable worker or switch to Ordinary.")
       : undefined;
+  const over = brief.trim().length - taskBriefLimit;
   const canStart =
     !loading &&
     selectedModel &&
     repository &&
     brief.trim() &&
+    over <= 0 &&
     (mode === "ordinary" || selectedModel.workflow);
 
   const report = useRef(onChange);
@@ -197,19 +200,21 @@ export function NewTaskForm({
 
   const status = busy
     ? "Creating worktree and starting session…"
-    : loading
-      ? "Checking worker connections…"
-      : selection && !selectedModel
-        ? isDefault
-          ? unavailableWorkerPreference
-          : "Selected account or model unavailable. Choose a replacement."
-        : !selectedModel
-          ? workerPreference === "unreadable"
-            ? unreadableWorkerPreference
-            : "Connect a worker to start a task."
-          : blocked || (mode === "forge" && unavailable)
-            ? (blocked ?? unavailable)
-            : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in ${origin ? `${origin.key}'s` : "a separate"} worktree. The provider may charge for usage.`;
+    : over > 0
+      ? tooLong(over)
+      : loading
+        ? "Checking worker connections…"
+        : selection && !selectedModel
+          ? isDefault
+            ? unavailableWorkerPreference
+            : "Selected account or model unavailable. Choose a replacement."
+          : !selectedModel
+            ? workerPreference === "unreadable"
+              ? unreadableWorkerPreference
+              : "Connect a worker to start a task."
+            : blocked || (mode === "forge" && unavailable)
+              ? (blocked ?? unavailable)
+              : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in ${origin ? `${origin.key}'s` : "a separate"} worktree. The provider may charge for usage.`;
 
   return (
     <form className="new-task fx hm-frame-form" aria-label="New task" onSubmit={start}>
@@ -302,7 +307,6 @@ export function NewTaskForm({
               required
               rows={5}
               placeholder="What should the worker do?"
-              maxLength={taskBriefLimit}
               value={brief}
               onChange={(event) => setBrief(event.target.value)}
             />
