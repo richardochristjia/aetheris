@@ -300,6 +300,8 @@ export const newTask = selection.extend({
   mode: taskMode.optional(),
   readOnly: z.boolean().optional(),
   source: findingsSource.optional(),
+  /** The New task entry or proposal it starts from, whose stored draft then goes. */
+  draftId: z.union([z.string().min(1).max(100), z.int()]).optional(),
   repositoryId: z.uuid(),
   base: z
     .string()

@@ -19,10 +19,13 @@ import { workerName as names } from "./TaskDetail";
 import { errorText } from "./task-labels";
 
 export function NewTaskForm({
+  id,
   close,
   draft,
   onChange,
 }: {
+  /** The entry it edits, which the worker drops when the task is stored. */
+  id: string;
   close(): void;
   draft?: NewTaskDraft;
   onChange?(draft: NewTaskDraft): void;
@@ -168,6 +171,7 @@ export function NewTaskForm({
       await window.aetheris.startTask({
         repositoryId: repository.id,
         source: origin?.source,
+        draftId: id,
         mode,
         base,
         brief,

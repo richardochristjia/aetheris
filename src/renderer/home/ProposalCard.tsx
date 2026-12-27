@@ -95,6 +95,7 @@ export function ProposalCard({
     try {
       const { backend, provider, model, account } = worker.option;
       await window.aetheris.startTask({
+        draftId: proposal.id,
         repositoryId: proposal.repositoryId,
         mode: worker.mode,
         base: "HEAD",
