@@ -33,7 +33,7 @@ export function NewTaskForm({
   const origin = draft?.origin;
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [project, setProject] = useState(draft?.repositoryId);
-  const [base, setBase] = useState(draft?.base ?? "HEAD");
+  const [base, setBase] = useState(draft?.base);
   const [brief, setBrief] = useState(draft?.brief ?? "");
   const [connections, setConnections] = useState<Connection[]>([]);
   const [selection, setSelection] = useState<Selection | undefined>(draft?.selection);
@@ -69,7 +69,6 @@ export function NewTaskForm({
     !loading &&
     selectedModel &&
     repository &&
-    base.trim() &&
     brief.trim() &&
     (mode === "ordinary" || selectedModel.workflow);
 
@@ -146,15 +145,20 @@ export function NewTaskForm({
     [origin],
   );
 
+  // A working branch found after the form opened arrives with a task change.
   useEffect(() => {
     void reload();
+    return window.aetheris.onTasksChanged(() => void reload());
   }, [reload]);
 
   async function pick() {
     setError(undefined);
     try {
       const added = await window.aetheris.registerRepository();
-      if (added) await reload(added.id);
+      if (added) {
+        setBase(undefined);
+        await reload(added.id);
+      }
     } catch (reason) {
       setError(errorText(reason, "Could not register the repository. Try again."));
     }
@@ -173,7 +177,8 @@ export function NewTaskForm({
         source: origin?.source,
         draftId: id,
         mode,
-        base,
+        // Only a typed base is sent: without one, the task starts from the working branch.
+        base: base?.trim() || undefined,
         brief,
         backend,
         provider,
@@ -258,7 +263,10 @@ export function NewTaskForm({
                 required
                 value={project ?? ""}
                 disabled={!!origin}
-                onChange={(event) => setProject(event.target.value || undefined)}
+                onChange={(event) => {
+                  setProject(event.target.value || undefined);
+                  setBase(undefined);
+                }}
               >
                 <option value="">
                   {origin ? "Source repository unavailable" : "Choose repository"}
@@ -273,9 +281,9 @@ export function NewTaskForm({
             <label>
               Base branch, tag or commit
               <input
-                required
                 maxLength={512}
-                value={base}
+                value={base ?? repository?.branch ?? ""}
+                placeholder={repository?.branch ?? "default branch"}
                 disabled={!!origin}
                 onChange={(event) => setBase(event.target.value)}
               />

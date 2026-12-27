@@ -98,7 +98,6 @@ export function ProposalCard({
         draftId: proposal.id,
         repositoryId: proposal.repositoryId,
         mode: worker.mode,
-        base: "HEAD",
         brief,
         backend,
         provider,
@@ -206,6 +205,11 @@ export function ProposalCard({
             <span>
               {CREW_NAMES[crew]} takes it · <span role="status">{status}</span>
             </span>
+          </p>
+          <p className="hm-card-crew">
+            {repository.branch
+              ? `Starts from and delivers to ${repository.branch}`
+              : "Starts from the default branch"}
           </p>
         </CardFrame>
       </form>
