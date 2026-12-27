@@ -187,8 +187,8 @@ export async function diffSummary(
     removed: files.reduce((sum, file) => sum + file.removed, 0),
     git: state,
     paths: files.map((file) => file.path),
-    // Nothing of the task's own is left beside the target.
-    ...(from !== base && !state.ahead && !state.dirty && { merged: true as const }),
+    // No commit of the task's own is left beside the target.
+    ...(from !== base && !state.ahead && { merged: true as const }),
   };
 }
 

@@ -385,18 +385,22 @@ export class TaskRunner {
       const { paths, merged, ...diff } = await read;
       if (this.closing) return;
       // Once the work is merged it counts as nothing, so the totals from before the merge stay.
-      const saved = merged
-        ? (this.diffs.get(taskId) ??
-          this.store.cards
-            .open()
-            .get(taskId)
-            ?.findLast((card) => card.kind === "reply")?.diff)
+      // Uncommitted files beside merged work are shown but not stored, so those totals survive.
+      const leftover = merged && diff.git.dirty;
+      const saved =
+        merged && !leftover
+          ? (this.store.cards
+              .open()
+              .get(taskId)
+              ?.findLast((card) => card.kind === "reply")?.diff ?? this.diffs.get(taskId))
+          : undefined;
+      const kept = saved?.files.length
+        ? { ...saved, git: { ...saved.git, dirty: false } }
         : undefined;
-      const kept = saved?.git.ahead ? saved : undefined;
       this.diffs.set(taskId, kept ?? diff);
       if (!kept) this.paths.set(taskId, paths);
       // Also when kept: a reply card made after the merge has none yet.
-      this.store.cards.saveDiff(taskId, kept ?? diff);
+      if (!leftover) this.store.cards.saveDiff(taskId, kept ?? diff);
     } catch {
       return;
     } finally {
