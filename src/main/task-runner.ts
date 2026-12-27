@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { z } from "zod";
 import {
   type AttachmentRequest,
   attachmentRequest,
@@ -121,6 +122,17 @@ function resumedPrompt(cards: CardRecord[], ref: string | undefined, words: stri
   return [[...earlier, last].join("\n"), last].find((text) => text.length <= 8000) ?? words;
 }
 
+const draftName = (id: string | number, brief: string) => JSON.stringify([id, brief.trim()]);
+
+// A stored New task keeps its words under `draft`, a proposal beside its id. Both names hold the
+// words: a draft edited after its Start is another task.
+const startable = z.union([
+  z
+    .object({ id: z.string(), draft: z.object({ brief: z.string() }) })
+    .transform(({ id, draft }) => draftName(id, draft.brief)),
+  z.object({ id: z.int(), brief: z.string() }).transform(({ id, brief }) => draftName(id, brief)),
+]);
+
 // Store failures the renderer can act on. worker.ts masks every other error.
 const repositoryFailures = new Set([
   "Repository has tasks",
@@ -151,6 +163,9 @@ export class TaskRunner {
   private readonly workflows = new Map<string, WorkflowObserver>();
   private readonly issues = new Map<string, string>();
   private readonly refusals = new Map<string, string>();
+  // Starts that came from a draft, by their whole request, and the drafts whose task is stored.
+  private readonly starts = new Map<string, Promise<TaskSummary>>();
+  private readonly spent = new Set<string>();
   private connections: Connection[] = [];
   private preparing = 0;
   private readonly preparingFindings = new Set<string>();
@@ -543,7 +558,24 @@ export class TaskRunner {
 
   saveDraft(input: DraftWrite) {
     const { key, value } = draftWrite.parse(input);
-    this.store.cards.saveDraft(key, value === null ? null : JSON.stringify(value));
+    // A window can still show a draft whose task is stored, and would store it again.
+    const kept = Array.isArray(value)
+      ? value.filter((item) => {
+          const draft = startable.safeParse(item);
+          return !draft.success || !this.spent.has(draft.data);
+        })
+      : value;
+    const empty = kept === null || (Array.isArray(kept) && kept.length === 0);
+    this.store.cards.saveDraft(key, empty ? null : JSON.stringify(kept));
+  }
+
+  /** The task is stored: its draft goes, whether or not a window is open to drop it. */
+  private spend(draftId: NewTask["draftId"], brief: string) {
+    if (draftId === undefined) return;
+    this.spent.add(draftName(draftId, brief));
+    const key = typeof draftId === "string" ? "entries" : "proposals";
+    const value = draftWrite.shape.value.safeParse(this.store.cards.drafts()[key]);
+    if (value.success) this.saveDraft({ key, value: value.data });
   }
 
   private prompt(key: SessionKey, input: string | WorkflowInvocation) {
@@ -696,15 +728,30 @@ export class TaskRunner {
   }
 
   async startTask(input: NewTask) {
-    const { repositoryId: id, source, ...details } = newTask.parse(input);
+    const request = newTask.parse(input);
+    if (request.draftId === undefined) return this.begin(request);
+    // A window reopened while Git makes the worktree still shows the draft. The same Start then
+    // joins the first one; a changed request is another task.
+    const name = JSON.stringify(request);
+    const start = this.starts.get(name) ?? this.begin(request);
+    this.starts.set(name, start);
+    try {
+      return await start;
+    } catch (error) {
+      this.starts.delete(name);
+      throw error;
+    }
+  }
+
+  private async begin({ repositoryId: id, source, draftId, ...details }: NewTask) {
     const project = this.store.repositories().find((r) => r.id === id)?.path;
     if (!project) throw new SessionError("Select the repository again.");
-    if (!source) return this.start({ ...details, project });
+    if (!source) return this.start({ ...details, project }, draftId);
     if (this.preparingFindings.has(source.taskId))
       throw new SessionError("A task is already starting from these findings.");
     this.preparingFindings.add(source.taskId);
     try {
-      return await this.promote({ ...details, project }, id, source);
+      return await this.promote({ ...details, project }, id, source, draftId);
     } finally {
       this.preparingFindings.delete(source.taskId);
     }
@@ -779,7 +826,7 @@ export class TaskRunner {
     return launched;
   }
 
-  async start(input: Preparation) {
+  async start(input: Preparation, draftId?: NewTask["draftId"]) {
     this.preparing++;
     try {
       const workflow = await this.validateWorker(input);
@@ -787,6 +834,7 @@ export class TaskRunner {
       const task = await prepareTask(this.profile, input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       this.store.insert(task);
+      this.spend(draftId, task.brief);
       return await this.launch(task, workflow);
     } finally {
       this.preparing--;
@@ -794,7 +842,12 @@ export class TaskRunner {
   }
 
   // Turns an answered question task into an editing task in place: same id, key and worktree.
-  private async promote(input: Preparation, repositoryId: string, source: FindingsSource) {
+  private async promote(
+    input: Preparation,
+    repositoryId: string,
+    source: FindingsSource,
+    draftId: NewTask["draftId"],
+  ) {
     const unavailable = () =>
       new SessionError("Findings source is no longer available for this editing task.");
     const available = () => {
@@ -833,6 +886,7 @@ export class TaskRunner {
       } catch (error) {
         throw new SessionError(failure(error));
       }
+      this.spend(draftId, brief);
       this.issues.delete(task.id);
       this.refusals.delete(task.id);
       this.changed();

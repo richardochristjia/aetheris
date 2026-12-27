@@ -93,7 +93,8 @@ export function Home({
   const [thinking, setThinking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [proposals, setProposals] = useState(saved.proposals);
-  const proposalId = useRef(Math.max(0, ...saved.proposals.map((p) => p.id)));
+  // The clock keeps an id unique across windows: the worker remembers which ones started.
+  const proposalId = useRef(Math.max(Date.now(), ...saved.proposals.map((p) => p.id)));
   const [lines, setLines] = useState<ActivityLine[]>([]);
   const previous = useRef<TaskSummary[] | null>(null);
   const [turns, setTurns] = useState(saved.turns);
@@ -468,6 +469,7 @@ export function Home({
       return (
         <NewTaskForm
           key={id}
+          id={id}
           draft={card.draft}
           onChange={(draft) =>
             setEntries((all) =>

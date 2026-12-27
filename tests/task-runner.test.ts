@@ -1559,6 +1559,48 @@ test("a refused Continue on a task without a card gives it one with the reason",
   assert.deepEqual(history(second, id), [["end:2", "end", null]]);
 });
 
+test("a started draft leaves the store, and the same Start again joins it", async (t) => {
+  const fx = cardFixture(t);
+  const first = await fx.launch();
+  const { id: repositoryId } = await first.registerRepository(fx.project);
+  const entry = (id: string, brief: string) => ({ id, title: "Edit", draft: { brief } });
+  const later = entry("draft:2", "Later");
+  const entries = [entry("draft:1", "Edit\n"), later];
+  first.saveDraft({ key: "entries", value: entries });
+  const request = { ...selection, repositoryId, base: "main", brief: "Edit", draftId: "draft:1" };
+
+  // Refused before the task is stored: the draft stays and can start again.
+  const discover = fx.adapter.discover;
+  fx.adapter.discover = async () => ({ backend: "pi", options: [] });
+  await assert.rejects(first.startTask(request), /no longer available/);
+  assert.deepEqual(first.drafts(), { entries });
+  fx.adapter.discover = discover;
+
+  const [one, two] = await Promise.all([first.startTask(request), first.startTask(request)]);
+  assert.equal(one.id, two.id);
+  assert.deepEqual(first.drafts(), { entries: [later] });
+  // A window that still shows the draft can neither store it nor start it again.
+  first.saveDraft({ key: "entries", value: entries });
+  assert.deepEqual(first.drafts(), { entries: [later] });
+  await first.startTask(request);
+  assert.equal(first.list().length, 1);
+
+  // Changed words are another task.
+  const edited = [entry("draft:1", "Edit more")];
+  first.saveDraft({ key: "entries", value: edited });
+  assert.deepEqual(first.drafts(), { entries: edited });
+  await first.startTask({ ...request, brief: "Edit more" });
+  assert.equal(first.list().length, 2);
+  assert.deepEqual(first.drafts(), {});
+
+  first.saveDraft({ key: "proposals", value: [{ id: 7, brief: "Edit" }] });
+  first.saveDraft({ key: "turns", value: [{ id: 7, ask: "Edit" }] });
+  await first.startTask({ ...request, draftId: 7 });
+  assert.equal(first.list().length, 3);
+  const second = await fx.relaunch();
+  assert.deepEqual(second.drafts(), { turns: [{ id: 7, ask: "Edit" }] });
+});
+
 test("a refused Continue keeps a delivered report and adds no card", async (t) => {
   const fx = cardFixture(t);
   fx.scenario(async (context) => context.emit({ type: "text", text: "Report" }));
@@ -1612,8 +1654,11 @@ test("a promoted question's card says it continued as an editing task", async (t
   const { runner, question, start } = await answered(t, async (spec, context) => {
     if (spec.readOnly) context.emit({ type: "text", text: "Current findings" });
   });
-  await runner.startTask(start);
+  const draft = { id: "draft:1", title: "Add the notes", draft: { brief: start.brief } };
+  runner.saveDraft({ key: "entries", value: [draft] });
+  await runner.startTask({ ...start, draftId: draft.id });
   assert.equal(runner.listCards(question.id).at(-1)?.answer, "Continued as an editing task");
+  assert.deepEqual(runner.drafts(), {});
   await runner.shutdown();
 });
 

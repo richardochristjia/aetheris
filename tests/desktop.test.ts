@@ -3991,6 +3991,29 @@ async function reopenWindow(app: Awaited<ReturnType<typeof electron.launch>>, pa
   return { page: next, button: (name: string | RegExp) => next.getByRole("button", { name }) };
 }
 
+test("desktop: a window reopened during a slow start cannot start the task twice", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  // Git runs a smudge filter on checkout, so this one makes adding a worktree slow.
+  git(project, "config", "filter.slow.smudge", "sleep 4; cat");
+  writeFileSync(join(project, ".git/info/attributes"), "notes.txt filter=slow\n");
+  await button("New task").click();
+  await button("Register…").click();
+  await page.getByLabel("Brief").fill("Inspect notes");
+  await page.getByLabel("Worker").selectOption("claude");
+  await button("Start task").click();
+  await page.getByText("Creating worktree and starting session…").waitFor();
+
+  const second = await reopenWindow(app, page);
+  assert.equal(await second.page.getByLabel("Brief").inputValue(), "Inspect notes");
+  assert.equal((await second.page.evaluate(() => window.aetheris.listTasks())).length, 0);
+  await second.button("Start task").click();
+  await second.page.getByRole("form", { name: "New task" }).waitFor({ state: "hidden" });
+  assert.equal((await second.page.evaluate(() => window.aetheris.listTasks())).length, 1);
+  assert.deepEqual(await second.page.evaluate(() => window.aetheris.getDrafts()), {});
+  await app.close();
+});
+
 const cardDrafts = async (page: Page) =>
   Object.keys(await page.evaluate(() => window.aetheris.getDrafts())).filter((key) =>
     key.startsWith("card:"),
