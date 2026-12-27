@@ -87,11 +87,14 @@ async function oneTurn<T>(input: {
   selection: BriefingRequest["selection"];
   prompt: string;
   read: (text: string) => T;
+  /** Characters a reply may have. */
+  limit: number;
   adapters: SessionAdapter[];
   cancellation: AbortSignal;
   timeout: number;
 }): Promise<T> {
-  const { taskId, generation, selection, prompt, read, adapters, cancellation, timeout } = input;
+  const { taskId, generation, selection, prompt, read, limit, adapters, cancellation, timeout } =
+    input;
   let key: SessionKey | undefined;
   let text = "";
   const invalid = new AbortController();
@@ -102,7 +105,7 @@ async function oneTurn<T>(input: {
     if (data.type === "end" && data.state !== "completed")
       invalid.abort(new SessionError("The model session ended before it could answer. Try again."));
     if (data.type !== "text") return;
-    if (text.length + data.text.length > 16_384)
+    if (text.length + data.text.length > limit)
       invalid.abort(new SessionError("The reply was too long. Try a narrower question."));
     else text += data.text;
   });
@@ -163,6 +166,7 @@ export function askFirstMate(
     selection: request.selection,
     prompt,
     read: (text) => readAnswer(text, facts),
+    limit: 4096,
     adapters,
     cancellation,
     timeout,
@@ -315,6 +319,7 @@ export async function askHome(
     selection: request.selection,
     prompt,
     read,
+    limit: 16_384,
     adapters,
     cancellation,
     timeout,
