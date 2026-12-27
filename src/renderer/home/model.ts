@@ -810,6 +810,20 @@ export interface NewTaskDraft {
   origin?: { source: FindingsSource; key: string; crew: Crew; trimmed: boolean };
 }
 
+/** The last two answered turns, failed ones too: "start it in billing" needs the ticket before it. */
+export function chatHistory(turns: readonly Turn[], answer: (turn: Turn) => string) {
+  return turns
+    .filter((turn) => turn.reply !== null)
+    .slice(-2)
+    .map((turn) => ({
+      ask: turn.ask,
+      answer: turn.failed ? "(no answer)" : answer(turn).slice(0, 1600),
+    }));
+}
+
+export const tooLong = (over: number) =>
+  `The brief is ${over.toLocaleString("en-US")} characters too long.`;
+
 export function findingsDraft(
   task: TaskSummary,
   displayedAnswer: string,

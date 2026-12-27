@@ -1,4 +1,5 @@
 import {
+  type ClipboardEvent,
   type Dispatch,
   type SetStateAction,
   type SubmitEvent,
@@ -7,16 +8,18 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  BriefingModel,
-  HomeReplyFailure,
-  NewTask,
-  Repository,
-  TaskSummary,
+import {
+  type BriefingModel,
+  type HomeReplyFailure,
+  messageLimit,
+  type NewTask,
+  type Repository,
+  type TaskSummary,
 } from "../../shared/contracts";
 import { errorText, waitsOnUser } from "../task-labels";
 import { CoreTile } from "./CoreTile";
-import { questionLine, questionTask, type Turn, type WorkProposal } from "./model";
+import { type ChatDraft, chatMessage, longPaste, noMessage } from "./drafts";
+import { chatHistory, questionLine, questionTask, type Turn, type WorkProposal } from "./model";
 import { pickModel } from "./panels";
 
 // Three turns are kept so two completed ones can go back as history next to the pending one.
@@ -59,9 +62,9 @@ export function ChatBar({
   repositoryId?: string;
   turns: readonly Turn[];
   onTurns: Dispatch<SetStateAction<Turn[]>>;
-  /** The typed, unsent message. */
-  question: string;
-  onQuestion: (question: string) => void;
+  /** The unsent message. */
+  question: ChatDraft;
+  onQuestion: Dispatch<SetStateAction<ChatDraft>>;
   /** Brings a task's card to the front of the stack. */
   onShowCard: (taskId: string) => void;
   onThinking: (thinking: boolean) => void;
@@ -91,6 +94,8 @@ export function ChatBar({
     [],
   );
   const model = models && pickModel(models, stored);
+  const message = chatMessage(question);
+  const over = message.length - messageLimit;
   const chip = repositories.find((r) => r.id === (chosen ?? repositoryId));
   // A question turn follows its task; only status words, never the crewmate's answer.
   const lineOf = (turn: Turn) => {
@@ -179,20 +184,25 @@ export function ChatBar({
     }
   }
 
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+    if (!longPaste(text)) return;
+    event.preventDefault();
+    onQuestion((draft) => ({ ...draft, pastes: [...draft.pastes, text] }));
+  }
+
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const text = question.trim();
-    if (!model || pending || live.current || !text) return;
+    const text = message;
+    // Over the limit nothing is sent and nothing is cut.
+    if (!model || pending || live.current || !text || over > 0) return;
     const id = nextId.current++;
     const operation = begin(id);
-    const history = turns
-      .filter((turn) => turn.reply !== null && !turn.failed)
-      .slice(-2)
-      .map((turn) => ({ ask: turn.ask, answer: lineOf(turn).text.slice(0, 1600) }));
+    const history = chatHistory(turns, (turn) => lineOf(turn).text);
     const { backend, provider, model: name, account } = model;
     const selection = { backend, provider, model: name, account };
     const scope = chip && { id: chip.id, name: chip.name };
-    onQuestion("");
+    onQuestion(noMessage);
     const turn: Turn = { id, ask: text, selection, scope, reply: null, failed: false };
     onTurns((all) => [...all, turn].slice(-KEPT_TURNS));
     try {
@@ -340,6 +350,45 @@ export function ChatBar({
           </button>
         </p>
       )}
+      {question.pastes.length > 0 && (
+        <ul className="hm-pastes" aria-label="Pasted text">
+          {question.pastes.map((text, at) => {
+            const first = text.split("\n").find((line) => line.trim()) ?? "";
+            const lines = text.split("\n").length;
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: equal pastes differ only by place
+              <li key={at} className="hm-paste">
+                <span className="hm-paste-first">{first.slice(0, 200)}</span>
+                <span className="hm-muted">
+                  {lines.toLocaleString("en-US")} {lines === 1 ? "line" : "lines"},{" "}
+                  {text.length.toLocaleString("en-US")} characters
+                </span>
+                <button
+                  type="button"
+                  className="hm-link"
+                  aria-label={`Remove paste ${at + 1}`}
+                  onClick={() =>
+                    onQuestion((draft) => ({
+                      ...draft,
+                      pastes: draft.pastes.filter((_, i) => i !== at),
+                    }))
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {over > 0 && (
+        <p className="hm-notice" role="alert">
+          <span>
+            Too long by {over.toLocaleString("en-US")} characters. The limit is{" "}
+            {messageLimit.toLocaleString("en-US")}. Nothing was sent.
+          </span>
+        </p>
+      )}
       <form className="hm-pill" onSubmit={send}>
         <select
           className="hm-chip"
@@ -374,9 +423,9 @@ export function ChatBar({
             </option>
           ))}
         </select>
-        <input
+        <textarea
           className="hm-input"
-          type="text"
+          rows={1}
           aria-label="Message Xenon"
           placeholder={
             !model
@@ -385,11 +434,20 @@ export function ChatBar({
                 ? "Ask Xenon anything, or register a repository to start work"
                 : "Ask Xenon"
           }
-          maxLength={1000}
           autoComplete="off"
-          value={question}
+          value={question.text}
           disabled={!model}
-          onChange={(event) => onQuestion(event.target.value)}
+          onChange={(event) => {
+            const text = event.target.value;
+            onQuestion((draft) => ({ ...draft, text }));
+          }}
+          onPaste={paste}
+          onKeyDown={(event) => {
+            // Enter inside a composed character picks the character.
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
         />
         <span className="hm-pill-model" title={model?.model}>
           {model ? model.model.replace(/^claude-/, "").replace(/-\d{8}$/, "") : "no model"}
@@ -403,7 +461,7 @@ export function ChatBar({
             type="submit"
             className="hm-send"
             aria-label="Send"
-            disabled={pending || !model || !question.trim()}
+            disabled={pending || !model || !message || over > 0}
           >
             <svg
               width="15"

@@ -78,11 +78,26 @@ const turn = z.object({
   taskId: z.string().optional(),
 });
 
+const chatDraft = z.object({ text: z.string(), pastes: z.array(z.string()) });
+/** The unsent chat message: the typed words, and long pastes held as chips. */
+export type ChatDraft = z.infer<typeof chatDraft>;
+export const noMessage: ChatDraft = { text: "", pastes: [] };
+
+/** What Send sends: the typed words, then each paste, a blank line apart. */
+export const chatMessage = ({ text, pastes }: ChatDraft) =>
+  [text, ...pastes]
+    .filter((part) => part.trim())
+    .join("\n\n")
+    .trim();
+
+/** A paste this long shows as a chip instead of filling the box. */
+export const longPaste = (text: string) => text.length > 2000 || text.split("\n").length > 20;
+
 export interface Drafts {
   entries: StackEntry[];
   proposals: Proposal[];
   turns: Turn[];
-  ask: string;
+  ask: ChatDraft;
   /** Keyed by `cardKey`. */
   cards: Record<string, CardDraft>;
 }
@@ -99,7 +114,10 @@ function each<T>(schema: z.ZodType<T>, value: unknown): T[] {
 }
 
 export function restore(stored: Record<string, unknown>): Drafts {
-  const ask = z.string().safeParse(stored.ask);
+  // An older store holds the typed words alone.
+  const ask = z
+    .union([chatDraft, z.string().transform((text) => ({ text, pastes: [] }))])
+    .safeParse(stored.ask);
   return {
     entries: each(entry, stored.entries).map((e) => ({
       ...e,
@@ -111,7 +129,7 @@ export function restore(stored: Record<string, unknown>): Drafts {
     turns: each(turn, stored.turns).map((t) =>
       t.reply === null ? { ...t, reply: LOST_REPLY, failed: true } : t,
     ),
-    ask: ask.success ? ask.data : "",
+    ask: ask.success ? ask.data : noMessage,
     cards: Object.fromEntries(
       Object.entries(stored).flatMap(([key, value]) => {
         const parsed = key.startsWith("card:") ? cardDraft.safeParse(value) : undefined;
@@ -142,7 +160,7 @@ export function draftValues({
     ...(briefs.length > 0 && { entries: briefs }),
     ...(proposals.length > 0 && { proposals }),
     ...(turns.length > 0 && { turns }),
-    ...(ask && { ask }),
+    ...((ask.text || ask.pastes.length > 0) && { ask }),
   };
 }
 
