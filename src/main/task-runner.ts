@@ -769,8 +769,11 @@ export class TaskRunner {
     const found = await checkRepository(path);
     if (!("project" in found)) throw new RepositoryRefusal(found);
     const repository = this.store.registerRepository(found.project);
+    // Before the remote is asked: a silent one takes 15 seconds, and New task needs the row.
+    this.changed();
     // The folder is registered even when its default branch can't be told.
     if (!(await this.findBranch(repository, true).catch(() => false))) return repository;
+    this.changed();
     return this.store.repositories().find((r) => r.id === repository.id) ?? repository;
   }
 

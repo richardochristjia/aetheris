@@ -741,10 +741,12 @@ test("the working branch is checked before it is saved, and clearing it detects 
   const runner = new TaskRunner(profile, [offlineAdapter("pi", async () => {})], () => changes++);
   const { id, branch } = await runner.registerRepository(project);
   assert.equal(branch, "main");
+  // One for the repository, one for its branch.
+  assert.equal(changes, 2);
   const stored = () => runner.repositories()[0]?.branch;
   await runner.setRepositoryBranch({ id, branch: "origin/development" });
   assert.equal(stored(), "development");
-  assert.ok(changes);
+  assert.equal(changes, 3);
   await assert.rejects(
     runner.setRepositoryBranch({ id, branch: "nowhere" }),
     /There is no branch "nowhere" in this repository or on origin\./,
@@ -1860,8 +1862,8 @@ exec '${real}' "$@"
   await runner.shutdown();
 });
 
-test("a quit stops a running fetch and stores no task", async (t) => {
-  const { project, profile, runner, request } = await onWorkingBranch(t);
+// A remote that accepts the call and never answers. Answers the calls it got.
+async function silentRemote(t: Parameters<typeof gitFixture>[0]) {
   const sockets: Socket[] = [];
   const server = createServer((socket) => sockets.push(socket));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -1870,7 +1872,28 @@ test("a quit stops a running fetch and stores no task", async (t) => {
     server.close();
   });
   const { port } = server.address() as AddressInfo;
-  git(project, "remote", "set-url", "origin", `http://127.0.0.1:${port}/x.git`);
+  return { url: `http://127.0.0.1:${port}/x.git`, sockets };
+}
+
+test("a repository is listed while its remote is still being asked", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const { url, sockets } = await silentRemote(t);
+  git(project, "remote", "add", "origin", url);
+  let changes = 0;
+  const runner = new TaskRunner(profile, [offlineAdapter("pi")], () => changes++);
+  const registering = runner.registerRepository(project);
+  for (let i = 0; i < 100 && !sockets.length; i++) await sleep(20);
+  assert.ok(sockets.length);
+  assert.equal(changes, 1);
+  assert.equal(runner.repositories().length, 1);
+  await runner.shutdown();
+  await registering;
+});
+
+test("a quit stops a running fetch and stores no task", async (t) => {
+  const { project, profile, runner, request } = await onWorkingBranch(t);
+  const { url, sockets } = await silentRemote(t);
+  git(project, "remote", "set-url", "origin", url);
   const refused = assert.rejects(runner.startTask(request), /shutting down/);
   for (let i = 0; i < 100 && !sockets.length; i++) await sleep(20);
   assert.ok(sockets.length);
