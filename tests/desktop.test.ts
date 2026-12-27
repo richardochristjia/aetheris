@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -1850,6 +1851,39 @@ test("desktop: a refused folder gives one reason everywhere, and Start Git Here 
   await page.waitForFunction(async () =>
     (await window.aetheris.listRepositories()).some((r) => r.branch === "development"),
   );
+  await app.close();
+});
+
+test("desktop: New task opens on a repository whose remote is still asked, and keeps a typed base", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => sockets.push(socket));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  git(project, "remote", "add", "origin", `http://127.0.0.1:${port}/x.git`);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  const form = page.getByRole("form", { name: "New task" });
+  const repository = form.getByLabel("Repository");
+  const base = form.getByLabel("Base branch, tag or commit");
+  await button("New task by hand").click();
+  await button("Register…").click();
+  // The remote has not answered yet, and the repository can already be picked.
+  await repository.selectOption({ label: "Sample project" });
+  await base.fill("baseline");
+  await button("Discard").click();
+  await button("New task").click();
+  await repository
+    .locator("option:checked", { hasText: "Sample project" })
+    .waitFor({ state: "attached" });
+  // The same while the form that registers stays open.
+  await button("Register…").click();
+  await base.fill("baseline");
+  for (let i = 0; i < 100 && sockets.length < 2; i++) await page.waitForTimeout(50);
+  assert.equal(sockets.length, 2);
+  for (const socket of sockets) socket.destroy();
+  await page.waitForTimeout(1500);
+  assert.equal(await base.inputValue(), "baseline");
   await app.close();
 });
 

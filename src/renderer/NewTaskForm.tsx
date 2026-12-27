@@ -98,6 +98,8 @@ export function NewTaskForm({
                   ? tooLong(over)
                   : undefined;
 
+  const chosen = useRef(project);
+  chosen.current = project;
   const report = useRef(onChange);
   report.current = onChange;
   // Before the paint, so Home stores the words with the keystroke: the window can close any time.
@@ -190,7 +192,8 @@ export function NewTaskForm({
     try {
       const added = await window.aetheris.registerRepository();
       if (added) {
-        setBase(undefined);
+        // It is listed while its remote is still asked, so a base may already be typed for it.
+        if (chosen.current !== added.id) setBase(undefined);
         await reload(added.id);
       }
     } catch (reason) {
