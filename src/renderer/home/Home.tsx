@@ -32,6 +32,7 @@ import {
   hideEntry,
   type NewTaskDraft,
   openDraft,
+  preferredRepository,
   openRecord,
   removeEntry,
   type StackEntry,
@@ -103,6 +104,8 @@ export function Home({
   const [cardDrafts, setCardDrafts] = useState(saved.cards);
   const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
   const [current, setCurrent] = useState<string>();
+  // The draft New task just opened: its Brief takes the cursor, once.
+  const [briefFocus, setBriefFocus] = useState<string>();
   // New-task drafts and task records, in front of the cards.
   const [entries, setEntries] = useState<StackEntry[]>(saved.entries);
   const [view, setView] = useState<CardView>("stack");
@@ -336,9 +339,23 @@ export function Home({
   }
   function newTask(draft?: NewTaskDraft) {
     if (closed) setDisplay("compact");
-    const next = openDraft(entries, draft);
-    setEntries(next);
-    setCurrent(next[0].id);
+    const [opened, ...rest] = openDraft(entries, draft);
+    // A blank draft opens on a repository; a choice it already holds stays.
+    const blank =
+      opened.kind === "draft" && !opened.draft?.brief && !opened.draft?.repositoryId
+        ? preferredRepository(repositories, focusRepo?.id, tasks ?? [])
+        : undefined;
+    setEntries([
+      blank && opened.kind === "draft"
+        ? {
+            ...opened,
+            draft: { brief: "", mode: "ordinary", ...opened.draft, repositoryId: blank },
+          }
+        : opened,
+      ...rest,
+    ]);
+    setBriefFocus(opened.id);
+    setCurrent(opened.id);
     setView("stack");
   }
   // A card keeps the flag in the store; a proposal keeps its own.
@@ -483,6 +500,8 @@ export function Home({
             )
           }
           close={() => setEntries((all) => removeEntry(all, id))}
+          focusBrief={briefFocus === id}
+          onFocused={() => setBriefFocus(undefined)}
         />
       );
     }
