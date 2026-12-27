@@ -196,3 +196,26 @@ test("a silent remote is given up at the limit or on abort, with nothing left ru
   await assert.rejects(fetching, { name: "AbortError" });
   await gone();
 });
+
+test("a helper that ignores the first signal is gone when an aborted call returns", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const pid = join(profile, "pid");
+  const ssh = join(profile, "ssh.sh");
+  writeFileSync(ssh, `#!/bin/sh\ntrap "" TERM\necho $$ > '${pid}'\nwhile :; do sleep 1; done\n`, {
+    mode: 0o755,
+  });
+  git(project, "config", "core.sshCommand", `'${ssh}'`);
+  git(project, "remote", "add", "origin", "ssh://git@127.0.0.1:1/x.git");
+  const quit = new AbortController();
+  const fetching = remoteGit(project, ["ls-remote", "origin"], { signal: quit.signal });
+  const refused = assert.rejects(fetching, { name: "AbortError" });
+  const started = () => existsSync(pid) && readFileSync(pid, "utf8").trim();
+  for (let i = 0; i < 100 && !started(); i++) await new Promise((done) => setTimeout(done, 20));
+  const helper = Number(started());
+  assert.ok(helper);
+  quit.abort();
+  await refused;
+  // The kernel may need a moment, but less than the one second the call used to leave behind.
+  await new Promise((done) => setTimeout(done, 100));
+  assert.throws(() => process.kill(helper, 0), { code: "ESRCH" });
+});
