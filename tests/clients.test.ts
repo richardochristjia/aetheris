@@ -27,6 +27,7 @@ import {
   WORKER_DELIVERY_RULE,
   deliveryRule,
 } from "../src/main/session/manager";
+import { longTicket } from "../.harness/fixture";
 import { resolveCommands, workflowResources } from "../src/main/skills";
 import type { SessionEvent } from "../src/shared/session";
 
@@ -70,6 +71,10 @@ function mockClaude(profile = "/fixture") {
               prompts.push(text);
               if (text === "disconnect") throw new Error("private error");
               if (text === "hold") continue;
+              if (text.includes(longTicket)) {
+                yield { type: "result", session_id, subtype: "success" } as SDKMessage;
+                continue;
+              }
               if (text === "events" || text === "fail" || text.startsWith("You are Xenon")) {
                 for (const frame of frames)
                   yield {
@@ -541,6 +546,8 @@ test("Claude sends ordinary prompts as written and names the target, also after 
   assert.equal(f.calls.at(-1)?.verbatimPrompts, true);
   assert.equal(appended(), `${deliveryRule(delivery)}\n\n${WORKER_CARD_RULE}`);
   await manager.prompt(key, "allow");
+  await manager.prompt(key, longTicket);
+  assert.equal(f.prompts.at(-1), longTicket);
   await manager.close(key);
   await manager.close(await manager.resume({ ...spec, delivery, generation: 2 }, refs[0]));
   assert.equal(appended(), `${deliveryRule(delivery)}\n\n${WORKER_CARD_RULE}`);
@@ -682,6 +689,8 @@ test("Claude stages only selected skills and supporting files until the session 
   const key = await manager.open({ ...spec, workflow });
   // `/forge` is a command.
   assert.equal(f.calls.at(-1)?.verbatimPrompts, false);
+  await manager.invokeWorkflow(key, { kind: "forge", brief: longTicket });
+  assert.equal(f.prompts.at(-1), `/workflow:forge ${longTicket}`);
   const plugin = f.calls.at(-1)?.plugins?.[0];
   assert.ok(plugin?.skipMcpDiscovery);
   assert.deepEqual((await readdir(plugin.path)).sort(), [".claude-plugin", "skills"]);

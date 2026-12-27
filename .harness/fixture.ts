@@ -17,6 +17,15 @@ export function git(cwd: string, ...args: string[]) {
   }).trimEnd();
 }
 
+/** A multi-line ticket of over 5,000 characters, with a link and an absolute path. */
+export const longTicket = [
+  "/src/api/client.ts returns 500 for <button>",
+  "See https://tickets.example.com/browse/PAY-1204 and @src/export.ts",
+  "",
+  ...Array.from({ length: 120 }, (_, i) => `Step ${i}: open the report and export it.`),
+  "The last line.",
+].join("\n");
+
 export function gitFixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "aetheris-fixture-")));
   // Hooks run in order, so a runner's Git can still write here: retry a folder that fills up again.
