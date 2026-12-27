@@ -1655,6 +1655,72 @@ test("desktop: with the remote gone, New task says it started from the last fetc
   await app.close();
 });
 
+// A paste as the system would deliver it: the box reads it from the event.
+const pasteInto = (box: Locator, text: string) =>
+  box.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  }, text);
+
+test("desktop: a pasted ticket is a chip that survives a relaunch and reaches the worker whole", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const ticket = [
+    "Fix the export <button>",
+    "https://tickets.example.com/browse/PAY-1204",
+    "/Users/someone/work/payroll/src/export.ts",
+    ...Array.from({ length: 40 }, (_, i) => `Step ${i}: open the report and export it.`),
+  ].join("\n");
+  const first = await launchWorkflow(t, project, profile);
+  await first.button(/^Register a repository/).click();
+  let box = first.page.getByLabel("Message Xenon");
+  await first.page.locator(".hm-input:enabled").waitFor();
+  // Shift+Enter adds a line and sends nothing.
+  await box.fill("one");
+  await box.press("Shift+Enter");
+  assert.equal(await box.inputValue(), "one\n");
+  assert.equal(await first.page.locator(".hm-turn").count(), 0);
+  await box.fill("");
+
+  await pasteInto(box, "x".repeat(40_001));
+  await first.page
+    .getByRole("alert")
+    .getByText("Too long by 1 characters. The limit is 40,000. Nothing was sent.")
+    .waitFor();
+  assert.ok(await first.button("Send").isDisabled());
+  await box.press("Enter");
+  assert.equal(await first.page.locator(".hm-turn").count(), 0);
+  await first.button("Remove paste 1").click();
+  await first.page.getByText("Too long by").waitFor({ state: "hidden" });
+
+  // CRLF from another system becomes plain line breaks.
+  await pasteInto(box, ticket.replaceAll("\n", "\r\n"));
+  await first.page
+    .getByText(`43 lines, ${ticket.length.toLocaleString("en-US")} characters`)
+    .waitFor();
+  assert.equal(await box.inputValue(), "");
+  await box.fill("add the export");
+  await first.app.close();
+
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  box = page.getByLabel("Message Xenon");
+  await page.locator(".hm-input:enabled").waitFor();
+  await button("Remove paste 1").waitFor();
+  assert.equal(await box.inputValue(), "add the export");
+  await box.press("Enter");
+  const card = page.getByRole("article", { name: "Proposal from Xenon" });
+  await card.getByRole("button", { name: "Start" }).click();
+  await until(page, (all) => all.length === 1);
+  const [started] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(
+    started.brief,
+    `Add what the message asks in ${started.repository}.\n\nThe user's own message:\n\nadd the export\n\n${ticket}`,
+  );
+  await app.close();
+});
+
 test("desktop: first run shows the register step and registering leaves it", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page } = await launchWorkflow(t, project, profile);
@@ -1687,7 +1753,7 @@ test("desktop: first run shows the register step and registering leaves it", asy
       if (i) assert.ok(rect.top >= children[i - 1].bottom);
     }
     assert.ok(
-      await page.locator("input.hm-input").evaluate((input: HTMLInputElement) => {
+      await page.locator("textarea.hm-input").evaluate((input: HTMLTextAreaElement) => {
         const context = document.createElement("canvas").getContext("2d");
         if (!context) return false;
         context.font = getComputedStyle(input).font;
@@ -3613,7 +3679,12 @@ test("desktop: workerModel blocks missing, unreadable and Forge-incompatible cho
       .map((task) => [task.backend, task.mode, task.brief]),
     [
       ["claude", "forge", "Keep the edited Forge brief"],
-      ["pi", "ordinary", "Add unreadable default recovery"],
+      [
+        "pi",
+        "ordinary",
+        // The brief carries the earlier message of the chat too.
+        "Add unreadable default recovery\n\nThe user's own messages, oldest first. The last one is the request:\n\nAdd notes with Forge\n\nAdd unreadable default recovery",
+      ],
     ],
   );
 });
