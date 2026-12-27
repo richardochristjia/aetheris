@@ -111,7 +111,7 @@ test("only structured, masked evidence reaches a tool-free session, with local c
 test("malformed, stale, oversized and fabricated citations never reach the renderer", async () => {
   for (const text of [
     "not JSON",
-    "x".repeat(20_000),
+    "x".repeat(5000),
     '{"answer":"wrong","citations":["decisions"]}',
     '{"answer":"wrong","citations":["__proto__"]}',
     '{"answer":"wrong","citations":[]}',
@@ -124,7 +124,7 @@ test("malformed, stale, oversized and fabricated citations never reach the rende
     });
     await assert.rejects(
       askFirstMate(task, request, [adapter], new AbortController().signal),
-      text.length > 16_384 ? /too long/ : /could not verify/,
+      text.length > 4096 ? /too long/ : /could not verify/,
     );
   }
 });
