@@ -11,7 +11,7 @@ import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
 import { EndTask } from "../Session";
-import { errorText } from "../task-labels";
+import { errorText, staleStartNote } from "../task-labels";
 import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
@@ -574,6 +574,7 @@ export function CardBody({
     }
   }
 
+  const stale = staleStartNote(card.task);
   // A refused Continue can remount the card before it shows its own error.
   const saidBefore = card.kind === "failure" || cause !== undefined;
   const problem =
@@ -715,6 +716,7 @@ export function CardBody({
           )
         }
       >
+        {stale && <p className="hm-card-crew">{stale}</p>}
         {api.sent ? <p role="status">Sent · {name} is working</p> : body}
       </CardFrame>
     </article>

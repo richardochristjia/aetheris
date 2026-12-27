@@ -28,6 +28,7 @@ import {
   hasStoredAnswer,
   openFor,
   overlapFiles,
+  staleStartNote,
   stateWord,
   waitsOnUser,
 } from "../task-labels";
@@ -411,6 +412,8 @@ export interface ActivityLine {
   waiting: boolean;
   /** Repository name, for focus dimming. */
   repository: string;
+  /** Shown in full: cut to one row it would lose what went wrong. */
+  wrap?: true;
 }
 
 const offerText = {
@@ -444,7 +447,11 @@ export function activityFrom(
   for (const task of next) {
     const old = before.get(task.id);
     if (!old) {
-      add(task, "started", "started");
+      // A running task has no card yet, so its first line says that the fetch failed.
+      const stale = staleStartNote(task);
+      add(task, "started", stale ? `started. ${stale}` : "started");
+      const line = lines.at(-1);
+      if (stale && line) line.wrap = true;
       continue;
     }
     const seen = new Set(old.conversation?.offers.map((o) => `${o.id}:${o.revision}`));

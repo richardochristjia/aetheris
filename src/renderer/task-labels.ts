@@ -77,6 +77,19 @@ export const errorText = (reason: unknown, fallback: string) =>
 export const overlapFiles = ({ files, more }: TaskOverlap) =>
   `${files.join(", ")}${more ? ` and ${more} more` : ""}`;
 
+/** Where the task started. Absent for a base the user typed. */
+export function startNote({ start }: TaskSummary) {
+  if (!start) return;
+  // Not "unreachable": an expired sign-in ends here too.
+  if (start.from === "last-fetched")
+    return `Could not fetch from the remote. Started from the last fetched ${start.branch}.`;
+  return `Started from ${start.from === "local" ? "your local " : ""}${start.branch}.`;
+}
+
+/** The note a running task must not leave to its record: the fetch failed. */
+export const staleStartNote = (task: TaskSummary) =>
+  task.start?.from === "last-fetched" ? startNote(task) : undefined;
+
 type Helper = NonNullable<TaskSummary["workflow"]>["helpers"][number];
 export interface HelperNode {
   helper: Helper;
