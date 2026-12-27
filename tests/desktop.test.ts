@@ -3892,9 +3892,9 @@ test("desktop: a refused Continue says its reason once and keeps the words", asy
   await reply(page).fill("Please carry on");
   await cut.getByRole("button", { name: "Continue" }).click();
   await cut.getByRole("alert").getByText("Original worktree unavailable.").waitFor();
-  // The refusal reaches the stored card after the alert.
-  await until(page, (all) => !!all[0]?.issue?.startsWith("Original worktree unavailable."));
-  await cut.getByText("This turn was cut off").waitFor({ state: "hidden" });
+  // The refusal reaches the task after the alert, and the cause stays beside it.
+  await until(page, (all) => !!all[0]?.refusal?.startsWith("Original worktree unavailable."));
+  await cut.getByText("This turn was cut off").waitFor();
   assert.equal(await cut.getByText("Original worktree unavailable.").count(), 1);
   assert.equal(await reply(page).inputValue(), "Please carry on");
   await app.close();

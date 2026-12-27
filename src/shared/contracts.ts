@@ -288,6 +288,8 @@ export interface TaskSummary {
   generation: number;
   state: TaskState;
   issue?: string;
+  /** Why the last Continue was refused, beside `issue`. Gone after a restart. */
+  refusal?: string;
 }
 
 export const findingsSource = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });

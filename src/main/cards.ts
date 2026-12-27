@@ -180,12 +180,12 @@ export class CardStore {
       if (
         this.db.prepare("SELECT 1 FROM cards WHERE taskId = ? AND closedAt IS NULL").get(taskId)
       ) {
+        // Only this run's card: a refused Continue must not replace why the task failed before.
         if (cause)
           this.db
-            .prepare(
-              "UPDATE cards SET text = ? WHERE taskId = ? AND kind = 'end' AND closedAt IS NULL",
-            )
-            .run(cause, taskId);
+            .prepare(`UPDATE cards SET text = ? WHERE taskId = ? AND generation = ?
+              AND kind = 'end' AND closedAt IS NULL`)
+            .run(cause, taskId, generation);
         return;
       }
       let text = cause ?? (state === "failed" ? workerFailed : cutOff);

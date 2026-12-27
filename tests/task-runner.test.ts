@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import sharp from "sharp";
@@ -516,7 +517,7 @@ test("recovery rejects wrong references, missing history and a substituted workt
   await assert.rejects(missing.resume(request), /history is missing/);
   const [failed] = missing.list();
   assert.equal(failed.state, "interrupted");
-  assert.equal(failed.issue, "Pi history is missing.");
+  assert.equal(failed.refusal, "Pi history is missing.");
   assert.ok(!JSON.stringify(failed).includes("/fixture/"));
   const { mkdir, rename, symlink, unlink } = await import("node:fs/promises");
   await rename(row.worktree, `${row.worktree}-saved`);
@@ -1494,7 +1495,7 @@ test("a turn cut off by a quit leaves one card that waits", async (t) => {
   assert.equal(taskOf(second, id).issue, undefined);
 });
 
-test("a failure keeps its cause, and a refused Continue keeps the card", async (t) => {
+test("a failure keeps its cause and its card through a refused Continue", async (t) => {
   const fx = cardFixture(t);
   const key = `sk-${"a1".repeat(10)}`;
   fx.scenario(async () => {
@@ -1518,10 +1519,44 @@ test("a failure keeps its cause, and a refused Continue keeps the card", async (
     /unavailable/,
   );
   const refused = taskOf(second, id);
-  assert.equal(refused.state, "interrupted");
+  assert.equal(refused.state, "failed");
+  assert.equal(refused.issue, cause);
+  assert.match(refused.refusal ?? "", /unavailable/);
   assert.deepEqual(history(second, id), [["end:1", "end", null]]);
-  assert.match(second.listCards(id)[0].text, /unavailable/);
+  assert.equal(second.listCards(id)[0].text, cause);
+
+  const third = await fx.relaunch();
+  const reopened = taskOf(third, id);
+  assert.deepEqual(
+    [reopened.state, reopened.issue, reopened.refusal],
+    ["failed", cause, undefined],
+  );
+  await assert.rejects(third.resume({ taskId: id, generation: 2, text: "Go on" }), /unavailable/);
+  assert.ok(taskOf(third, id).refusal);
   fx.adapter.discover = discover;
+  fx.scenario(async () => undefined);
+  await third.resume({ taskId: id, generation: 3, text: "Go on", card: "end:1" });
+  assert.equal(taskOf(third, id).refusal, undefined);
+  assert.deepEqual(history(third, id)[0], ["end:1", "end", "Go on"]);
+});
+
+test("a refused Continue on a task without a card gives it one with the reason", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(forever);
+  await fx.launch();
+  const id = await fx.start();
+  const second = await fx.relaunch();
+  // Tasks from before cards existed have none.
+  const db = new DatabaseSync(join(fx.profile, "tasks", "state.sqlite"));
+  db.exec("DELETE FROM cards");
+  db.close();
+  fx.adapter.discover = async () => ({ backend: "pi", options: [] });
+  await assert.rejects(second.resume({ taskId: id, generation: 1, text: "Go on" }), /unavailable/);
+  const task = taskOf(second, id);
+  assert.equal(task.state, "interrupted");
+  assert.match(task.issue ?? "", /unavailable/);
+  assert.equal(task.refusal, undefined);
+  assert.deepEqual(history(second, id), [["end:2", "end", null]]);
 });
 
 test("a refused Continue keeps a delivered report and adds no card", async (t) => {
@@ -1536,9 +1571,12 @@ test("a refused Continue keeps a delivered report and adds no card", async (t) =
     second.resume({ taskId: id, generation: 1, text: "Go on", card }),
     /unavailable/,
   );
-  assert.equal(taskOf(second, id).state, "interrupted");
+  const refused = taskOf(second, id);
+  assert.equal(refused.state, "interrupted");
+  assert.equal(refused.issue, undefined);
+  assert.match(refused.refusal ?? "", /unavailable/);
   assert.deepEqual(history(second, id), [["chat:1", "reply", null]]);
-  assert.equal(taskOf(second, id).saved?.text, "Report");
+  assert.equal(refused.saved?.text, "Report");
 });
 
 test("continuing without words closes the old cards unanswered", async (t) => {

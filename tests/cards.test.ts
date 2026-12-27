@@ -139,7 +139,7 @@ test("settle closes what the way a run ended leaves no answer for", (t) => {
   assert.equal(open(active).length, 2);
 });
 
-test("the cause replaces an end card's words under the same ref", (t) => {
+test("the cause replaces the default words of its own run's end card only", (t) => {
   const { cards, task } = store(t);
   const id = task();
   cards.sync(id, 1, view({ offers: [question] }));
@@ -150,14 +150,13 @@ test("the cause replaces an end card's words under the same ref", (t) => {
   assert.deepEqual([end.ref, end.text], ["end:1", "The usage limit was reached."]);
   // A refused Continue ends its own generation: the older card stays, under its own ref.
   cards.settle(id, 2, "failed");
-  assert.equal(cards.open().get(id)?.[0].text, "The usage limit was reached.");
-  cards.settle(id, 2, "interrupted", "Original worktree unavailable.");
+  cards.settle(id, 2, "failed", "Original worktree unavailable.");
   assert.deepEqual(
     cards
       .open()
       .get(id)
       ?.map((c) => [c.ref, c.text]),
-    [["end:1", "Original worktree unavailable."]],
+    [["end:1", "The usage limit was reached."]],
   );
 });
 
