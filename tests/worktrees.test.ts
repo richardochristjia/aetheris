@@ -616,10 +616,15 @@ test("Start Git Here commits only in an empty folder, with no identity or signin
   });
   process.env.HOME = home;
   delete process.env.XDG_CONFIG_HOME;
-  assert.equal(await initRepository(empty), true);
+  assert.equal(await initRepository(empty), undefined);
   assert.equal(git(empty, "log", "--format=%an %s"), "Aetheris Initial commit");
   assert.equal(git(empty, "ls-files"), "");
-  assert.equal(await initRepository(full), false);
+  assert.match((await initRepository(full)) ?? "", /^Commit your files/);
   assert.equal(git(full, "status", "--porcelain"), "?? secret.txt");
   assert.equal(git(full, "for-each-ref"), "");
+  // An empty folder has no files to commit, so a failed first commit says something else.
+  writeFileSync(join(home, ".gitconfig"), "[commit]\ncleanup = nonsense\n");
+  const failed = join(dirname(profile), "failed");
+  mkdirSync(failed);
+  assert.match((await initRepository(failed)) ?? "", /^The first commit failed/);
 });
