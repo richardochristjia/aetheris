@@ -839,6 +839,9 @@ export function preferredRepository(
 export const tooLong = (over: number) =>
   `The brief is ${over.toLocaleString("en-US")} characters too long.`;
 
+/** Ends the user's own words in a findings draft. */
+export const FINDINGS_MARK = "\n\nQuestion:\n";
+
 export function findingsDraft(
   task: TaskSummary,
   displayedAnswer: string,
@@ -850,7 +853,7 @@ export function findingsDraft(
   const full = task.brief.trim();
   const cap = taskBriefLimit / 2;
   const question = full.slice(0, cap).trimEnd();
-  const intro = `\n\nQuestion:\n${question}\n\nFindings (reference only):\n`;
+  const intro = `${FINDINGS_MARK}${question}\n\nFindings (reference only):\n`;
   const limit = taskBriefLimit - intro.length - 1000;
   return {
     ...findings,
@@ -911,8 +914,7 @@ export function openRecord(
   return [entry, ...entries.filter((e) => e.id !== id)];
 }
 
-/** Ends the user's own words in a findings draft. */
-const FINDINGS_MARK = "\n\nQuestion:\n";
+type DraftEntry = Extract<StackEntry, { kind: "draft" }>;
 
 /**
  * With a draft (More options, Use findings) a new entry goes first; findings of a task that already
@@ -927,7 +929,7 @@ export function openDraft(
   if (draft) {
     const source = draft.origin?.source.taskId;
     const old = entries.find(
-      (e): e is Extract<StackEntry, { kind: "draft" }> =>
+      (e): e is DraftEntry =>
         e.kind === "draft" && !!source && e.draft?.origin?.source.taskId === source,
     );
     if (!old?.draft)
@@ -941,9 +943,7 @@ export function openDraft(
       ...entries.filter((e) => e !== old),
     ];
   }
-  const found = entries.find(
-    (e): e is Extract<StackEntry, { kind: "draft" }> => e.kind === "draft" && !e.draft?.origin,
-  );
+  const found = entries.find((e): e is DraftEntry => e.kind === "draft" && !e.draft?.origin);
   if (!found) return [{ ...base, id }, ...entries];
   return [{ ...found, parked: false }, ...entries.filter((e) => e !== found)];
 }

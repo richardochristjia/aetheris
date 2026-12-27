@@ -353,8 +353,9 @@ export function ChatBar({
       {question.pastes.length > 0 && (
         <ul className="hm-pastes" aria-label="Pasted text">
           {question.pastes.map((text, at) => {
-            const first = text.split("\n").find((line) => line.trim()) ?? "";
-            const lines = text.split("\n").length;
+            const rows = text.split("\n");
+            const first = rows.find((line) => line.trim()) ?? "";
+            const lines = rows.length;
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: equal pastes differ only by place
               <li key={at} className="hm-paste">
