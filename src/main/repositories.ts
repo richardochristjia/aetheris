@@ -5,9 +5,12 @@ const alphanumerics = `${letters}0123456789`;
 
 export const folderOf = (path: string) => basename(path) || path;
 
-// shortcut: a remote name with a slash leaves its tail in the branch name; look the remote up if
-// someone has one.
-export const shortBranch = (ref: string) => ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, "");
+// shortcut: without `remotes`, a remote name with a slash leaves its tail in the branch name, as in
+// a card's start note; store the remote with the task if someone has one.
+export function shortBranch(ref: string, remotes: readonly string[] = []) {
+  const known = remotes.map((name) => `refs/remotes/${name}/`).find((p) => ref.startsWith(p));
+  return known ? ref.slice(known.length) : ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, "");
+}
 
 /** A three-character task-key prefix for a repository name, distinct from every prefix in `taken`. */
 export function prefixFor(name: string, taken: ReadonlySet<string>): string {
