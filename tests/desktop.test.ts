@@ -1504,6 +1504,29 @@ test("desktop: Use findings opens an editable draft, then Pi Forge waits for app
     await form.getByRole("button", { name: "Refresh connections" }).click();
     await forge.waitFor();
     assert.ok(await forge.isChecked());
+    // Findings alone cannot start, and the cursor waits above them.
+    await form
+      .getByRole("status")
+      .filter({ hasText: "Write what to change above the findings." })
+      .waitFor();
+    assert.ok(await start.isDisabled());
+    assert.equal(await body.evaluate((el: HTMLTextAreaElement) => el.selectionStart), 0);
+    // New task opens blank beside the findings draft, with the cursor in Brief.
+    await body.fill(`Keep the dates${prefilling}`);
+    await button("Hide").click();
+    await button("New task").click();
+    await form.getByRole("heading", { name: "New task" }).waitFor();
+    assert.equal(await body.inputValue(), "");
+    assert.ok(await body.evaluate((el) => el === document.activeElement));
+    await page.waitForFunction(
+      () => document.querySelector<HTMLSelectElement>(".new-task select")?.value,
+    );
+    await form.getByRole("status").filter({ hasText: "Write a brief." }).waitFor();
+    await discard.click();
+    // Use findings again brings the same draft back with the words kept.
+    await useFindings.click();
+    await form.getByRole("heading", { name: `Continue ${key}` }).waitFor();
+    assert.equal(await body.inputValue(), `Keep the dates${prefilling}`);
     await body.fill("Preserve the note dates\n\nFindings (reference only):\nEdited reference");
     await start.click();
     await form.waitFor({ state: "hidden" });
@@ -1717,6 +1740,110 @@ test("desktop: a pasted ticket is a chip that survives a relaunch and reaches th
   assert.equal(
     started.brief,
     `Add what the message asks in ${started.repository}.\n\nThe user's own message:\n\nadd the export\n\n${ticket}`,
+  );
+  await app.close();
+});
+
+test("desktop: a refused folder gives one reason everywhere, and Start Git Here starts it", {
+  timeout: 45000,
+}, async (t) => {
+  const { profile, project } = gitFixture(t);
+  git(project, "branch", "development");
+  const [home, plain, full] = ["home", "plain", "full"].map((name) => {
+    const path = join(dirname(profile), name);
+    mkdirSync(path);
+    return path;
+  });
+  writeFileSync(join(full, "notes.txt"), "mine");
+  // A home of its own, so no Git setting of this machine takes part.
+  const { app, page, button } = await launchWorkflow(t, plain, profile, { HOME: home });
+  type Box = { message: string; detail?: string; buttons?: string[]; defaultId?: number };
+  await app.evaluate(({ dialog }) => {
+    const seen = { boxes: [] as unknown[], response: 1 };
+    Object.assign(globalThis, { seen });
+    dialog.showMessageBox = async (...args: unknown[]) => {
+      seen.boxes.push(args.at(-1));
+      return { response: seen.response, checkboxChecked: false };
+    };
+  });
+  const boxes = async (count: number) => {
+    for (let i = 0; i < 100; i++) {
+      const all = await app.evaluate(
+        () => (globalThis as unknown as { seen: { boxes: unknown[] } }).seen.boxes,
+      );
+      if (all.length >= count) return all as Box[];
+      await page.waitForTimeout(50);
+    }
+    assert.fail("The box never came.");
+  };
+  const choose = (path: string, response: number) =>
+    app.evaluate(
+      ({ dialog }, [path, response]) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path as string] });
+        (globalThis as unknown as { seen: { response: number } }).seen.response =
+          response as number;
+      },
+      [path, response],
+    );
+  const registered = () => page.evaluate(() => window.aetheris.listRepositories());
+
+  // First run, Settings and New task.
+  await button(/^Register a repository/).click();
+  await boxes(1);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Repositories" }).click();
+  await button("Register…").click();
+  await boxes(2);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.keyboard.press("Escape");
+  await button("New task by hand").click();
+  await button("Register…").click();
+  const [first, ...others] = await boxes(3);
+  assert.equal(first.message, 'Can\'t register "plain"');
+  assert.equal(first.detail, "This folder is not a Git repository.");
+  assert.deepEqual(first.buttons, ["Start Git Here", "Cancel"]);
+  assert.equal(first.defaultId, 1);
+  assert.deepEqual(others, [first, first]);
+  assert.deepEqual(await registered(), []);
+
+  // An empty folder gets an empty commit and no second box.
+  await choose(plain, 0);
+  await button("Register…").click();
+  await page.waitForFunction(
+    () => document.querySelector<HTMLSelectElement>(".new-task select")?.value,
+  );
+  assert.equal((await boxes(4)).length, 4);
+  assert.equal(git(plain, "log", "--format=%s"), "Initial commit");
+
+  // A folder with files gets no commit, and is told so.
+  await choose(full, 0);
+  await button("Register…").click();
+  const said = (await boxes(6))[5];
+  assert.equal(said.message, 'Git is started in "full".');
+  assert.match(said.detail ?? "", /^Commit your files before you start a task\./);
+  await until(page, () => true);
+  assert.equal(git(full, "status", "--porcelain"), "?? notes.txt");
+
+  // The working branch is set in Settings.
+  await choose(project, 1);
+  await button("Register…").click();
+  await page.waitForFunction(async () => (await window.aetheris.listRepositories()).length === 3);
+  await button("Discard").click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Repositories" }).click();
+  const field = page.getByLabel("Working branch of Sample project");
+  const save = button("Save branch of Sample project");
+  assert.ok(await save.isDisabled());
+  await field.fill("nowhere");
+  await save.click();
+  await page
+    .getByRole("alert")
+    .getByText('There is no branch "nowhere" in this repository.', { exact: true })
+    .waitFor();
+  await field.fill("development");
+  await field.press("Enter");
+  await page.waitForFunction(async () =>
+    (await window.aetheris.listRepositories()).some((r) => r.branch === "development"),
   );
   await app.close();
 });
