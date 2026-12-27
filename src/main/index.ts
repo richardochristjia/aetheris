@@ -158,7 +158,10 @@ function start() {
         defaultId: buttons.length - 1,
         cancelId: buttons.length - 1,
       });
-    let outcome = await worker.request({ type: "register-repository", path });
+    let outcome: Results["init-repository"] = await worker.request({
+      type: "register-repository",
+      path,
+    });
     if ("refusal" in outcome) {
       const { reason, canInit } = outcome.refusal;
       const { response } = await refuse(reason, canInit ? ["Start Git Here", "Cancel"] : ["OK"]);
@@ -169,11 +172,11 @@ function start() {
         await refuse(outcome.refusal.reason);
         return null;
       }
-      if ("committed" in outcome && !outcome.committed)
+      if (outcome.note)
         await dialog.showMessageBox(window, {
           type: "info",
           message: `Git is started in "${name}".`,
-          detail: "Commit your files before you start a task. A task only sees committed files.",
+          detail: outcome.note,
           buttons: ["OK"],
         });
     }

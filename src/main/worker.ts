@@ -81,7 +81,7 @@ export type Results = {
   start: TaskSummary;
   repositories: Repository[];
   "register-repository": { repository: Repository } | { refusal: Refusal };
-  "init-repository": { repository: Repository; committed: boolean } | { refusal: Refusal };
+  "init-repository": { repository: Repository; note?: string } | { refusal: Refusal };
   "set-repository-branch": undefined;
   "rename-prefix": undefined;
   "set-repository-action-permission": undefined;

@@ -780,12 +780,12 @@ export class TaskRunner {
   /** "Start Git Here": only for a folder Git still knows nothing about. */
   async initRepository(path: string) {
     const found = await checkRepository(path);
-    let committed = true;
+    let note: string | undefined;
     if (!("project" in found)) {
       if (!found.canInit) throw new RepositoryRefusal(found);
-      committed = await initRepository(await realpath(path));
+      note = await initRepository(await realpath(path));
     }
-    return { repository: await this.registerRepository(path), committed };
+    return { repository: await this.registerRepository(path), note };
   }
 
   /** Null detects the remote's default again. */

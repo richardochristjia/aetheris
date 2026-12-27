@@ -248,12 +248,13 @@ export async function checkRepository(path: string): Promise<{ project: string }
 
 /**
  * `git init`, with an empty first commit only in an empty folder: the user's files are never added.
- * Answers whether there is a commit.
+ * Answers what the user has to do before a task can start, or nothing when there is a commit.
  */
-export async function initRepository(project: string) {
+export async function initRepository(project: string): Promise<string | undefined> {
   const empty = (await readdir(project)).every((name) => name === ".DS_Store");
   await git(project, "init");
-  if (!empty) return false;
+  if (!empty)
+    return "Commit your files before you start a task. A task only sees committed files.";
   // No signing key is used or asked for.
   const commit = ["-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "Initial commit"];
   const named = ["-c", "user.name=Aetheris", "-c", "user.email=aetheris@localhost"];
@@ -264,8 +265,8 @@ export async function initRepository(project: string) {
       return git(project, ...named, ...commit);
     })
     .then(
-      () => true,
-      () => false,
+      () => undefined,
+      () => "The first commit failed. Make a commit in this folder before you start a task.",
     );
 }
 
