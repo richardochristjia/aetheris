@@ -13,7 +13,7 @@ import {
 } from "../shared/contracts";
 import { cardRef, type SessionKey } from "../shared/session";
 import { SessionError, SessionManager, type SessionAdapter } from "./session/manager";
-import { maskCredentialFields } from "./masking";
+import { mask } from "./masking";
 import { stepNames } from "./workflow";
 
 // Allowlist structured observations. Never send a brief, path, helper name,
@@ -55,21 +55,6 @@ export function factsFor(task: TaskSummary) {
   if (steps.length) facts.checks = steps.map((s) => `${s.name}: ${s.status}`).join(". ");
   if (delivery) facts.delivery = `Delivery: ${delivery.mode}, ${delivery.status}.`;
   return facts;
-}
-
-function mask(text: string) {
-  const safe = text.replace(/-----BEGIN [^-]+-----[\s\S]*/gi, "[masked]");
-  return maskCredentialFields(safe)
-    .replace(
-      /\b(?:[\w.-]*(?:password|token|api[_-]?key|secret)|authorization)\s*[:=]\s*[^\n]*/gi,
-      "[masked]",
-    )
-    .replace(
-      /\b(?:bearer\s+\S+|sk-[\w-]+|gh[pousr]_\w+|github_pat_\w+|AKIA[A-Z0-9]+|[\w-]{32,})/gi,
-      "[masked]",
-    )
-    .replace(/(?:[a-z][\w+.-]*:\/\/|www\.|(?:^|\s)[~/])\S+/gi, "[masked]")
-    .replace(/\S+@\S+\.\S+/g, "[masked]");
 }
 
 const reply = z.strictObject({
