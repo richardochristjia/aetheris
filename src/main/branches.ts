@@ -8,6 +8,7 @@ import {
   gitWith,
   noPrompt,
   PreparationError,
+  symbolicRef,
 } from "./worktrees";
 
 export interface RemoteOptions {
@@ -103,11 +104,6 @@ async function hasCommit(project: string, ref: string, signal?: AbortSignal) {
     "-q",
     `${ref}^{commit}`,
   ).catch(allowExit1));
-}
-
-// The full ref, or empty: `--short` answers `heads/<name>` when a tag has the branch's name.
-function symbolicRef(project: string, name: string, signal?: AbortSignal) {
-  return gitWith({ signal }, project, "symbolic-ref", "-q", name).catch(allowExit1);
 }
 
 /**

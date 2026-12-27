@@ -278,10 +278,10 @@ export async function assertHasCommits(project: string) {
   );
 }
 
-/** The full ref of the checked-out branch, or empty when detached. */
-export function headRef(worktree: string, signal?: AbortSignal) {
+/** The full ref a symbolic ref points at, or empty: for `HEAD`, the checked-out branch. */
+export function symbolicRef(cwd: string, name: string, signal?: AbortSignal) {
   // Full: `--short` answers `heads/<name>` when a tag has the branch's name.
-  return gitWith({ signal }, worktree, "symbolic-ref", "-q", "HEAD").catch(allowExit1);
+  return gitWith({ signal }, cwd, "symbolic-ref", "-q", name).catch(allowExit1);
 }
 
 // Masked, because branch names get pushed.
