@@ -981,12 +981,14 @@ export class TaskRunner {
 
   // No base, or the working branch's name, starts from that branch as the remote has it now.
   private async prepare(input: StartInput) {
+    const { signal } = this.cancelReads;
     const project = await assertRepositoryRoot(input.project);
     const row = this.store.repositories().find((r) => r.path === project);
     const stored = row?.branch;
     if (input.base && input.base !== stored)
-      return { task: await prepareTask(this.profile, { ...input, project, base: input.base }) };
-    const { signal } = this.cancelReads;
+      return {
+        task: await prepareTask(this.profile, { ...input, project, base: input.base }, signal),
+      };
     const branch = stored ?? (await detectBranch(project, { signal }));
     if (!branch) {
       await assertHasCommits(project);
@@ -996,7 +998,11 @@ export class TaskRunner {
     }
     const start = await this.startPoint(project, branch);
     if (this.closing) throw new SessionError("Aetheris is shutting down.");
-    const task = await prepareTask(this.profile, { ...input, project, base: start.ref, start });
+    const task = await prepareTask(
+      this.profile,
+      { ...input, project, base: start.ref, start },
+      signal,
+    );
     return { task, branch };
   }
 

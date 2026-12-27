@@ -1904,6 +1904,26 @@ test("a quit stops a running fetch and stores no task", async (t) => {
   assert.deepEqual(store.list(), []);
 });
 
+test("a quit stops a worktree that is loading files from a silent remote", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const partial = `${project} partial`;
+  git(project, "config", "uploadpack.allowFilter", "true");
+  git(profile, "clone", "-q", "--filter=blob:none", "--no-checkout", `file://${project}`, partial);
+  const runner = new TaskRunner(profile, [offlineAdapter("pi")]);
+  await runner.discover();
+  const { id: repositoryId } = await runner.registerRepository(partial);
+  const { url, sockets } = await silentRemote(t);
+  git(partial, "remote", "set-url", "origin", url);
+  const request = { ...selection, repositoryId, base: "heads/main", brief: "Late" };
+  const refused = assert.rejects(runner.startTask(request), /shutting down/);
+  for (let i = 0; i < 200 && !sockets.length; i++) await sleep(20);
+  assert.ok(sockets.length);
+  await runner.shutdown();
+  await refused;
+  const running = execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf8" });
+  assert.ok(!running.includes(url) && !running.includes(join(profile, "worktrees")));
+});
+
 test("startup stores missing working branches and skips a folder that is gone", async (t) => {
   const { profile, projects } = threeRepositories(t);
   const store = new TaskStore(profile);

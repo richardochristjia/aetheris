@@ -480,6 +480,15 @@ test("a partial clone loads the files a worktree needs, and an empty repository 
   const task = await prepareTask(profile, { ...input, project: partial, base: "main" });
   assert.equal(readFileSync(join(task.worktree, "notes.txt"), "utf8"), "committed");
 
+  // Without its remote, the reason names more than the disk.
+  const offline = join(root, "offline");
+  git(root, "clone", "-q", "--filter=blob:none", "--no-checkout", `file://${project}`, offline);
+  git(offline, "remote", "set-url", "origin", `file://${root}/gone`);
+  await assert.rejects(
+    prepareTask(profile, { ...input, project: offline, base: "main" }),
+    /A partial clone also needs its remote: connect and try again\./,
+  );
+
   const empty = join(root, "empty");
   git(root, "init", "-q", "-b", "main", empty);
   await assert.rejects(prepareTask(profile, { ...input, project: empty, base: "main" }), {
