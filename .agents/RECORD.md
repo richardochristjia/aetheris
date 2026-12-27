@@ -107,3 +107,7 @@ Entries are added or amended **only with human approval**.
 - (home) Home's Done list covers tasks that ended in the last seven days.
 - (home) Home's search reaches every task regardless of age.
 - (tasks) A failed task keeps an open card with its latest failure cause until the user continues or ends it.
+- (repositories) Each registered repository has a working branch that new tasks start from and deliver to unless the user picks another base.
+- (tasks) A new task starts from a freshly fetched working branch, or from the last fetched commit when the fetch fails.
+- (tasks) An ordinary editing task starts on its own named branch, while a Forge run names its own.
+- (briefing) A task proposed by First Mate carries the user's own messages unmasked, while First Mate's model sees them masked.
