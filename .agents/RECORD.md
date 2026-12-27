@@ -80,10 +80,10 @@ Entries are added or amended **only with human approval**.
 - (home) A manually resized Home card returns to its default size when another card is selected.
 - (home) The main actions of an actionable Home card stay visible while its content scrolls.
 - (home) Chat shares the card’s content area when the Home stack lacks room for a side-by-side thread.
-- (home) An answered read-only question stays waiting on the user until they press Finish task.
+- (home) An answered read-only question stays open until the user presses Finish task.
 - (tasks) Each task's cards persist to the task store as masked text with the user's answers.
 - (tasks) Close as done and Drop task end a task and keep its worktree.
-- (tasks) Continue resumes an interrupted task's session with the user's reply as its next prompt.
+- (tasks) Continue resumes an interrupted task's session with the user's reply as its next prompt, quoting a saved option or step question it answers.
 - (home) A follow-up reply revises the task's existing answer card.
 - (home) Home's chat line follows a question task until the crewmate answers.
 - (briefing) First Mate passes the user's question to a read-only task without adding sub-questions.
@@ -106,3 +106,4 @@ Entries are added or amended **only with human approval**.
 - (home) A task waits on the user while it has an open decision, or a result, failure or cut-off turn whose card is not hidden.
 - (home) Home's Done list covers tasks that ended in the last seven days.
 - (home) Home's search reaches every task regardless of age.
+- (tasks) A failed task keeps an open card with its latest failure cause until the user continues or ends it.
