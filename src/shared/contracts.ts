@@ -46,13 +46,16 @@ export interface Briefing {
   citations: { id: string; fact: string }[];
 }
 
+/** The longest chat message: a pasted ticket goes whole. */
+export const messageLimit = 40_000;
+
 export const homeAsk = z.strictObject({
   selection: selection.extend({ backend: z.enum(["pi", "claude"]) }),
-  question: z.string().trim().min(1).max(1000),
+  question: z.string().trim().min(1).max(messageLimit),
   // The chat bar's project chip; absent means "Any".
   repositoryId: z.uuid().optional(),
   history: z
-    .array(z.strictObject({ ask: z.string().max(1000), answer: z.string().max(1600) }))
+    .array(z.strictObject({ ask: z.string().max(messageLimit), answer: z.string().max(1600) }))
     .max(2),
 });
 export type HomeAsk = z.infer<typeof homeAsk>;
@@ -249,7 +252,7 @@ export const draftWrite = z.strictObject({
     .max(700)
     .regex(/^(entries|proposals|turns|ask|card:.+)$/),
   // null deletes the draft.
-  value: z.json().refine((value) => JSON.stringify(value).length <= 1_000_000),
+  value: z.json().refine((value) => JSON.stringify(value).length <= 10_000_000),
 });
 export type DraftWrite = z.infer<typeof draftWrite>;
 
@@ -298,7 +301,8 @@ export interface TaskSummary {
 
 export const findingsSource = z.strictObject({ taskId: z.uuid(), generation: z.int().positive() });
 export type FindingsSource = z.infer<typeof findingsSource>;
-export const taskBriefLimit = 8000;
+/** Three whole messages and a summary. */
+export const taskBriefLimit = 130_000;
 
 export const newTask = selection.extend({
   mode: taskMode.optional(),

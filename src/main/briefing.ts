@@ -102,7 +102,7 @@ async function oneTurn<T>(input: {
     if (data.type === "end" && data.state !== "completed")
       invalid.abort(new SessionError("The model session ended before it could answer. Try again."));
     if (data.type !== "text") return;
-    if (text.length + data.text.length > 4096)
+    if (text.length + data.text.length > 16_384)
       invalid.abort(new SessionError("The reply was too long. Try a narrower question."));
     else text += data.text;
   });
@@ -178,17 +178,33 @@ const homeAnswer = homeEnvelope.extend({
   answer: reply.shape.answer,
   citations: z.array(z.string().max(24)).max(4),
 });
+// A summary never sinks a ticket: any `brief` passes, and `summaryOf` cleans it.
 const homeProposal = z.strictObject({
   repository: z.string().min(1).max(200),
-  brief: z
-    .string()
-    .trim()
-    .min(1)
-    .max(2000)
-    .regex(/^[^<>]+$/),
+  brief: z.unknown().optional(),
   mode: proposalMode,
 });
 const questionRoute = z.object({ mode: z.literal("question") });
+
+// `<` and `>` go, as markup never reaches a title or a card.
+const summaryOf = (text: string) => mask(text.replace(/[<>]/g, "")).slice(0, 600).trim();
+
+/**
+ * The brief the worker gets: Xenon's summary and then the user's own messages, word for word. Code
+ * carries them, so a model that copies, shortens or refuses text cannot damage a ticket.
+ */
+export function composeBrief(summary: unknown, question: string, earlier: string[] = []) {
+  const messages = [...new Set(earlier.filter((m) => m !== question)), question];
+  const short = typeof summary === "string" ? summaryOf(summary) : "";
+  if (messages.length === 1 && (!short || short === summaryOf(question))) return question;
+  // Without a summary the first line is the title and the branch name, so it is masked.
+  const title = short || summaryOf(question).split("\n", 1)[0] || "Task";
+  const lead =
+    messages.length === 1
+      ? "The user's own message:"
+      : "The user's own messages, oldest first. The last one is the request:";
+  return [title, lead, ...messages].join("\n\n");
+}
 
 function homeRecovery(reason: HomeReplyFailure): HomeReply {
   console.warn("Home First Mate reply rejected:", reason);
@@ -230,6 +246,7 @@ export async function askHome(
     'Return only JSON {"answer":"plain text","citations":["AET-7"],"proposal":{"repository":"<registered name>","brief":"what to do","mode":"ordinary"}}.',
     'The facts cover tasks only. Never answer that the facts lack an app\'s screens, fields, options, behaviour, code, files or history: route the question instead. If no single repository fits, ask which one and cite "repositories".',
     'For questions requiring repository code, files or history, include a "question" proposal. Its brief is the user\'s question, restated only enough to stand alone: name the repository and resolve words like "it". Never add sub-questions, scope or an answer format. Set "answer" to one short line. This starts a read-only worker immediately.',
+    "A proposal's brief is a summary of at most 300 characters. The worker also receives the user's own messages word for word, so never copy them.",
     'For changes or other work use "ordinary" (or "forge" for a Forge workflow), never "question". For task facts, answer directly without a proposal.',
     "Cite 0 to 4 fact keys. A proposal's repository must be one of the registered names" +
       (focus ? ", and must be the focus repository." : "."),
@@ -264,7 +281,11 @@ export async function askHome(
       (!focus || repository.id === focus.id) && {
         repositoryId: repository.id,
         repository: repository.name,
-        brief: mask(proposal.brief),
+        brief: composeBrief(
+          proposal.brief,
+          request.question,
+          request.history.map((h) => h.ask),
+        ),
         mode: proposal.mode,
       };
     // A reader checks the code independently. Never display the model's answer on this path.

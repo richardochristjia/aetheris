@@ -36,7 +36,8 @@ function homeReply(question: string, facts: Record<string, string>) {
       citations: [],
       proposal: {
         repository,
-        brief: question,
+        // Like the real prompt asks: a long question gets a short summary, never a copy.
+        brief: question.length > 300 ? `Add what the message asks in ${repository}.` : question,
         mode: /\bforge\b/i.test(question) ? "forge" : "ordinary",
       },
     };

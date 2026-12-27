@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { gitFixture } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
-import { askFirstMate, askHome, factsFor } from "../src/main/briefing";
+import { askFirstMate, askHome, composeBrief, factsFor } from "../src/main/briefing";
 import { TaskRunner } from "../src/main/task-runner";
 import type { SessionContext } from "../src/main/session/manager";
 import {
@@ -111,7 +111,7 @@ test("only structured, masked evidence reaches a tool-free session, with local c
 test("malformed, stale, oversized and fabricated citations never reach the renderer", async () => {
   for (const text of [
     "not JSON",
-    "x".repeat(5000),
+    "x".repeat(20_000),
     '{"answer":"wrong","citations":["decisions"]}',
     '{"answer":"wrong","citations":["__proto__"]}',
     '{"answer":"wrong","citations":[]}',
@@ -124,7 +124,7 @@ test("malformed, stale, oversized and fabricated citations never reach the rende
     });
     await assert.rejects(
       askFirstMate(task, request, [adapter], new AbortController().signal),
-      text.length > 4096 ? /too long/ : /could not verify/,
+      text.length > 16_384 ? /too long/ : /could not verify/,
     );
   }
 });
@@ -280,12 +280,12 @@ test("a Home question is bounded, strict and carries no facts or paths", () => {
   assert.ok(homeAsk.safeParse({ ...home, repositoryId: alpha.id, history: [turn, turn] }).success);
   for (const field of [
     { question: " " },
-    { question: "x".repeat(1001) },
+    { question: "x".repeat(40_001) },
     { repositoryId: "alpha" },
     { history: [turn, turn, turn] },
     { history: [{ ask: "q" }] },
     { history: [{ ...turn, extra: 1 }] },
-    { history: [{ ask: "x".repeat(1001), answer: "a" }] },
+    { history: [{ ask: "x".repeat(40_001), answer: "a" }] },
     { history: [{ ask: "q", answer: "x".repeat(1601) }] },
     { selection: { ...selection, backend: "antigravity" } },
     { facts: { session: "completed" } },
@@ -360,10 +360,12 @@ test("Home facts hold names, keys and observations: no path, no brief, at most 1
 
 test("Home replies cite real facts and may propose only registered work", async () => {
   const good = { answer: "Added.", citations: [], proposal };
+  // Xenon's summary, then the user's own words.
+  const brief = `Add CSV export\n\nThe user's own message:\n\n${home.question}`;
   assert.deepEqual(await ask(good), {
     answer: "Added.",
     citations: [],
-    proposal: { ...proposal, repositoryId: alpha.id },
+    proposal: { ...proposal, brief, repositoryId: alpha.id },
   });
   // Zero citations are fine with no task keys, never with tasks and no proposal.
   assert.deepEqual(await ask({ answer: "Nothing yet.", citations: [] }, { tasks: [] }), {
@@ -387,12 +389,8 @@ test("Home replies cite real facts and may propose only registered work", async 
   // An invalid proposal is dropped; the cited answer still arrives.
   const cited = { answer: "Running.", citations: ["ALP-1"] };
   for (const invalid of [
-    { ...proposal, brief: "Fail when rows > 1000" },
     { ...proposal, repository: "gamma" },
     { ...proposal, repository: "/Users/hidden/alpha" },
-    { ...proposal, brief: "  " },
-    { ...proposal, brief: "x".repeat(2001) },
-    { ...proposal, brief: "<b>open</b>" },
     { ...proposal, mode: "ship" },
     { ...proposal, repositoryId: alpha.id },
   ]) {
@@ -402,10 +400,9 @@ test("Home replies cite real facts and may propose only registered work", async 
     assert.equal(result.proposal, undefined);
   }
   // Shortcut: a dropped proposal leaves an uncited reply with no evidence while tasks run.
-  assert.deepEqual(
-    await ask({ ...good, proposal: { ...proposal, brief: "Fail when rows > 1000" } }),
-    { recovery: "invalid-route" },
-  );
+  assert.deepEqual(await ask({ ...good, proposal: { ...proposal, mode: "ship" } }), {
+    recovery: "invalid-route",
+  });
   // The chip pins the proposal to its repository; one for another repository is dropped.
   const stale = await ask({ ...cited, proposal }, { request: { ...home, repositoryId: beta.id } });
   assert.ok(!("recovery" in stale));
@@ -416,7 +413,7 @@ test("Home replies cite real facts and may propose only registered work", async 
   const forge = { ...proposal, mode: "forge" };
   assert.deepEqual(await ask({ ...good, proposal: forge }), {
     ...good,
-    proposal: { ...forge, repositoryId: alpha.id },
+    proposal: { ...forge, brief, repositoryId: alpha.id },
   });
   await assert.rejects(
     ask(good, { request: { ...home, repositoryId: crypto.randomUUID() } }),
@@ -445,7 +442,7 @@ test("Home validates the read route separately from enclosed JSON display fields
   ])
     assert.deepEqual(await ask(output, { request }), acceptedRead);
   await assert.rejects(
-    ask(fence({ ...readReply, answer: "x".repeat(4096) }), { request }),
+    ask(fence({ ...readReply, answer: "x".repeat(16_384) }), { request }),
     /reply was too long/,
   );
 });
@@ -461,12 +458,7 @@ test("Home refuses malformed read routes, prose and unresolved repository scopes
     { ...readReply, extra: "not part of the envelope" },
   ])
     assert.deepEqual(await ask(output, { request }), { recovery: "invalid-reply" });
-  for (const patch of [
-    { brief: " " },
-    { brief: "x".repeat(2001) },
-    { brief: "<prompt>" },
-    { repository: undefined },
-  ])
+  for (const patch of [{ repository: "" }, { repository: undefined }])
     assert.deepEqual(
       await ask({ ...readReply, proposal: { ...readProposal, ...patch } }, { request }),
       {
@@ -497,7 +489,7 @@ test("Home logs only fixed reply-validation categories", async (t) => {
   const repos = [{ ...alpha, name: sentinel }];
   for (const [output, recovery] of [
     [`raw ${sentinel}`, "invalid-reply"],
-    [{ ...readReply, proposal: { ...readProposal, brief: `<${sentinel}>` } }, "invalid-route"],
+    [{ ...readReply, proposal: { ...readProposal, repository: "" } }, "invalid-route"],
     [readReply, "unresolved-repository"],
     [{ answer: sentinel, citations: [sentinel] }, "unknown-citation"],
     [{ answer: sentinel, citations: [] }, "missing-evidence"],
@@ -540,8 +532,75 @@ test("Home masks the proposed brief and the history it sends back", async () => 
   assert.doesNotMatch(prompt, /sensitive|ghp_|user@test|sk-abc|\/Users|hidden/);
   assert.match(prompt, /\[masked\]/);
   assert.ok(!("recovery" in result));
-  assert.match(result.proposal?.brief ?? "", /^Add export\nuse \[masked\] and\s*\[masked\]$/);
-  assert.doesNotMatch(result.proposal?.brief ?? "", /sk-abc|Users/);
+  // Only the summary is masked: the worker reads what the user wrote.
+  const [summary, own] = (result.proposal?.brief ?? "").split("\n\nThe user's own messages");
+  assert.match(summary, /^Add export\nuse \[masked\] and\s*\[masked\]$/);
+  assert.match(own ?? "", /token=sensitive in \/Users\/hidden\n\nWhat is running\?$/);
+});
+
+const ticket = [
+  "Fix the export button <div>",
+  "https://tickets.example.com/browse/PAY-1204",
+  "/Users/someone/work/payroll/src/export/CsvExportButton.tsx",
+  "a".repeat(40),
+  ...Array.from({ length: 100 }, (_, i) => `Step ${i}: open the report and export it.`),
+].join("\n");
+
+test("T1: a long ticket reaches the worker unchanged while Xenon's model gets it masked", async () => {
+  assert.ok(ticket.length > 4000);
+  let prompt = "";
+  const result = await askHome(
+    [],
+    [alpha],
+    { ...home, question: ticket },
+    [
+      homeAdapter(
+        { answer: "Drafted.", citations: [], proposal: { ...proposal, brief: "Fix the export" } },
+        (text) => (prompt = text),
+      ),
+    ],
+    new AbortController().signal,
+  );
+  assert.doesNotMatch(prompt, /tickets\.example|\/Users\/someone|a{40}/);
+  assert.ok(!("recovery" in result));
+  assert.equal(result.proposal?.brief, `Fix the export\n\nThe user's own message:\n\n${ticket}`);
+});
+
+test("T7: after a failed turn the brief holds the ticket and the last message", async () => {
+  const result = await ask(
+    { answer: "Drafted.", citations: [], proposal: { ...proposal, brief: "start it in alpha" } },
+    {
+      request: {
+        ...home,
+        question: "ok, start it in alpha",
+        history: [{ ask: ticket, answer: "(no answer)" }],
+      },
+    },
+  );
+  assert.ok(!("recovery" in result));
+  assert.equal(
+    result.proposal?.brief,
+    `start it in alpha\n\nThe user's own messages, oldest first. The last one is the request:\n\n${ticket}\n\nok, start it in alpha`,
+  );
+});
+
+test("a summary never sinks a proposal, and code carries the message", () => {
+  const question = `Make the export work\n${"detail ".repeat(100)}`;
+  const own = `\n\nThe user's own message:\n\n${question}`;
+  assert.equal(composeBrief("rows > <b>1000</b>", question), `rows  b1000/b${own}`);
+  assert.equal(composeBrief("go ".repeat(1000), question), `${"go ".repeat(200).trim()}${own}`);
+  // Without a summary the question's masked first line is the title.
+  for (const summary of ["", "  <> ", undefined, 7]) {
+    assert.equal(composeBrief(summary, question), question);
+    assert.equal(
+      composeBrief(summary, "go", ["see /Users/hidden/x\nmore"]),
+      "go\n\nThe user's own messages, oldest first. The last one is the request:\n\nsee /Users/hidden/x\nmore\n\ngo",
+    );
+  }
+  assert.ok(composeBrief("", "Do it", [question]).startsWith("Do it\n\n"));
+  // A copy of the question, or a repeat of an earlier message, adds nothing.
+  assert.equal(composeBrief("Add export", "Add export"), "Add export");
+  assert.equal(composeBrief("Add export", "Add export", ["Add export"]), "Add export");
 });
 
 test("a new Home ask supersedes the old one and shutdown cancels it", async (t) => {
