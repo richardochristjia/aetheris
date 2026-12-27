@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import sharp from "sharp";
-import { git, gitFixture, threeRepositories } from "../.harness/fixture";
+import { git, gitFixture, localRemote, threeRepositories } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
 import { SessionError, type SessionContext, type SessionSpec } from "../src/main/session/manager";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
@@ -1751,4 +1761,156 @@ test("a quit stops a diff read in flight and leaves no copied index", async (t) 
   await second.shutdown();
   assert.ok(Date.now() - from < 2000, `the quit took ${Date.now() - from} ms`);
   assert.deepEqual(readdirSync(temp), []);
+});
+
+// A registered repository with a bare `origin`, and a runner whose worker does `work`.
+async function onWorkingBranch(t: Parameters<typeof gitFixture>[0], work?: Scenario) {
+  const fixture = gitFixture(t);
+  const remote = localRemote(fixture.project);
+  const runner = new TaskRunner(fixture.profile, [offlineAdapter("pi", work ?? (async () => {}))]);
+  await runner.discover();
+  const repository = await runner.registerRepository(fixture.project);
+  const request = { ...selection, repositoryId: repository.id, brief: "Own work" };
+  const head = (id: string) =>
+    git(join(fixture.profile, "worktrees", id), "rev-parse", "--verify", "HEAD");
+  return { ...fixture, ...remote, runner, repository, request, head };
+}
+
+test("T3: a task starts from the fetched working branch, not from the open checkout", async (t) => {
+  const { project, teammate, runner, repository, request, head } = await onWorkingBranch(t);
+  assert.equal(repository.branch, "main");
+  git(project, "switch", "-qc", "wip/other-ticket");
+  git(project, "commit", "-q", "--allow-empty", "-m", "Other ticket");
+  git(teammate, "commit", "-q", "--allow-empty", "-m", "Theirs");
+  git(teammate, "push", "-q", "origin", "main");
+
+  const task = await runner.startTask(request);
+  assert.equal(head(task.id), git(teammate, "rev-parse", "HEAD"));
+  assert.deepEqual(task.start, { branch: "main", from: "fetched" });
+  // The branch's own name means the same; `heads/<name>` picks the local one, with no start note.
+  const named = await runner.startTask({ ...request, base: "main", brief: "Named" });
+  assert.equal(head(named.id), head(task.id));
+  const local = await runner.startTask({ ...request, base: "heads/main", brief: "Local" });
+  assert.equal(head(local.id), git(project, "rev-parse", "refs/heads/main"));
+  assert.equal(local.start, undefined);
+  await runner.shutdown();
+});
+
+test("T4: an unreachable remote starts from the last fetched commit, and no remote from the local branch", async (t) => {
+  const { remote, runner, request, head, project } = await onWorkingBranch(t);
+  const fetched = git(project, "rev-parse", "refs/remotes/origin/main");
+  renameSync(remote, `${remote}.off`);
+  const offline = await runner.startTask(request);
+  assert.equal(head(offline.id), fetched);
+  assert.deepEqual(offline.start, { branch: "main", from: "last-fetched" });
+  git(project, "remote", "remove", "origin");
+  const alone = await runner.startTask({ ...request, brief: "Alone" });
+  assert.deepEqual(alone.start, { branch: "main", from: "local" });
+  await runner.shutdown();
+});
+
+test("two starts at once share one fetch", async (t) => {
+  const { profile, runner, request } = await onWorkingBranch(t);
+  const bin = join(profile, "bin");
+  const log = join(profile, "fetches");
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" fetch "*) echo fetch >> '${log}'; sleep 1;; esac
+exec '${real}' "$@"
+`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+  });
+  await Promise.all([runner.startTask(request), runner.startTask({ ...request, brief: "Second" })]);
+  assert.equal(readFileSync(log, "utf8"), "fetch\n");
+  await runner.shutdown();
+});
+
+test("a quit stops a running fetch and stores no task", async (t) => {
+  const { project, profile, runner, request } = await onWorkingBranch(t);
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => sockets.push(socket));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  git(project, "remote", "set-url", "origin", `http://127.0.0.1:${port}/x.git`);
+  const refused = assert.rejects(runner.startTask(request), /shutting down/);
+  for (let i = 0; i < 100 && !sockets.length; i++) await sleep(20);
+  assert.ok(sockets.length);
+  await runner.shutdown();
+  await refused;
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  assert.deepEqual(store.list(), []);
+});
+
+test("startup stores missing working branches and skips a folder that is gone", async (t) => {
+  const { profile, projects } = threeRepositories(t);
+  const store = new TaskStore(profile);
+  for (const project of projects) store.registerRepository(project);
+  store.close();
+  rmSync(projects[0], { recursive: true, force: true });
+  let changes = 0;
+  const runner = new TaskRunner(profile, [], () => changes++);
+  for (let i = 0; i < 100 && changes < 2; i++) await sleep(20);
+  assert.deepEqual(
+    runner.repositories().map((r) => r.branch),
+    [null, "main", "main"],
+  );
+  await runner.shutdown();
+});
+
+test("a start that finds no working branch says where to set one", async (t) => {
+  const { project, profile } = gitFixture(t);
+  git(project, "branch", "-m", "main", "trunk");
+  git(project, "checkout", "-q", "--detach");
+  const runner = new TaskRunner(profile, [offlineAdapter("pi", async () => {})]);
+  await runner.discover();
+  const { id: repositoryId, name } = await runner.registerRepository(project);
+  await assert.rejects(runner.startTask({ ...selection, repositoryId, brief: "Edit" }), {
+    message: `Set a working branch for ${name} in Settings → Repositories.`,
+  });
+  // Once one can be found, the start stores it.
+  git(project, "switch", "-q", "trunk");
+  await runner.startTask({ ...selection, repositoryId, brief: "Edit" });
+  assert.equal(runner.repositories()[0].branch, "trunk");
+  await runner.shutdown();
+});
+
+test("T6: a merge of the task keeps the totals from before it", async (t) => {
+  let context: SessionContext | undefined;
+  let worktree = "";
+  const { teammate, runner, request } = await onWorkingBranch(t, async (spec, session) => {
+    assert.ok(spec.worktree);
+    worktree = spec.worktree;
+    context = session;
+    writeFileSync(join(worktree, "own.txt"), "a\nb\n");
+    git(worktree, "add", "own.txt");
+    git(worktree, "commit", "-qm", "Own");
+  });
+  await runner.startTask(request);
+  const added = () => runner.list()[0].diff?.added;
+  for (let i = 0; i < 100 && added() !== 2; i++) await sleep(20);
+  assert.equal(added(), 2);
+  git(worktree, "push", "-q", "origin", "HEAD:refs/heads/work");
+  git(teammate, "fetch", "-q", "origin");
+  git(teammate, "merge", "-q", "--no-ff", "--no-edit", "origin/work");
+  git(teammate, "push", "-q", "origin", "main");
+  git(worktree, "fetch", "-q", "origin", "main");
+  git(worktree, "merge", "-q", "--ff-only", "origin/main");
+  context?.emit({ type: "end", state: "completed" });
+  // Nothing should change, so there is no state to wait for.
+  await sleep(1500);
+  assert.equal(added(), 2);
+  await runner.shutdown();
 });
