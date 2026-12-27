@@ -8,7 +8,7 @@ import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
-import { git, gitFixture, threeRepositories } from "../.harness/fixture";
+import { git, gitFixture, localRemote, threeRepositories } from "../.harness/fixture";
 import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
 import { modelKey } from "../src/renderer/home/panels";
 import { crewNames, type TaskSummary } from "../src/shared/contracts";
@@ -756,7 +756,10 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   writeFileSync(join(payroll, "export.txt"), "rows");
   git(payroll, "add", "export.txt");
   git(payroll, "commit", "-qm", "Initial");
-  const { app, page, button } = await launchWorkflow(t, payroll, profile);
+  const branches = join(dirname(profile), "branches");
+  const { app, page, button } = await launchWorkflow(t, payroll, profile, {
+    AETHERIS_FIXTURE_BRANCH_TRACE: branches,
+  });
   await page.getByRole("button", { name: "New task" }).waitFor();
   const repository = await page.evaluate(() => window.aetheris.registerRepository());
   assert.ok(repository);
@@ -785,6 +788,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   await card.getByRole("heading", { name: `Start ${key}: ${ask}?` }).waitFor();
   await card.getByText(`${crewNames.ne} takes it`).waitFor();
   await card.getByText(`You asked: “${ask}”`).waitFor();
+  await card.getByText("Starts from and delivers to main").waitFor();
   const proposed = card.getByLabel("Proposed work");
   assert.equal(await proposed.inputValue(), ask);
   await checkTextarea(proposed);
@@ -824,6 +828,11 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
     ],
   );
   assert.equal(git(payroll, "worktree", "list").split("\n").length, 3);
+  // Both ordinary tasks were on their own branch when the worker opened.
+  assert.deepEqual((await readFile(branches, "utf8")).trim().split("\n"), [
+    "earlier-work",
+    "add-csv-to-the-payroll-export",
+  ]);
   await app.close();
 });
 
@@ -1613,6 +1622,37 @@ test("desktop: Home keeps the chat at the window centre with one rail", async (t
       assert.ok(Math.abs(pill.x + pill.width / 2 - size.width / 2) <= 1);
     }
   }
+});
+
+test("desktop: with the remote gone, New task says it started from the last fetched commit", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { remote } = localRemote(project);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  await button("New task").click();
+  await button("Register…").click();
+  const base = page.getByLabel("Base branch, tag or commit");
+  await page.waitForFunction(
+    () => document.querySelector<HTMLInputElement>(".new-task input")?.value === "main",
+  );
+  assert.equal(await base.getAttribute("placeholder"), "main");
+  // The network goes away only now: the working branch was found at registration.
+  renameSync(remote, `${remote} gone`);
+  await page.getByLabel("Brief").fill("Check the notes");
+  await page.getByLabel("Worker").selectOption("antigravity");
+  await button("Start task").click();
+  const note = "Could not fetch from the remote. Started from the last fetched main.";
+  await until(page, (all) => all.length === 1);
+  const [started] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.deepEqual(started.start, { branch: "main", from: "last-fetched" });
+  const card = page.getByRole("article", { name: `${started.key} check-in` });
+  await card.getByText(note).waitFor();
+  await page
+    .getByRole("region", { name: "Activity" })
+    .getByText(`started. ${note}`, { exact: false })
+    .waitFor();
+  await card.getByRole("button", { name: `Open ${started.key}` }).click();
+  await recordOf(page).getByText(note).waitFor();
+  await app.close();
 });
 
 test("desktop: first run shows the register step and registering leaves it", async (t) => {
