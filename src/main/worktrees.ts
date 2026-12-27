@@ -15,6 +15,9 @@ function git(cwd: string, ...args: string[]) {
   return gitWith({}, cwd, ...args);
 }
 
+/** For Git that may reach a remote. `GIT_ASKPASS` is empty, not unset, or `core.askPass` runs. */
+export const noPrompt = { GIT_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", GCM_INTERACTIVE: "never" };
+
 // A GUI launched from a Git hook or another worktree may inherit its index and repository, so no
 // `GIT_*` variable reaches Git, and no repository hook runs.
 export function gitCommand(args: string[], extra?: NodeJS.ProcessEnv) {
@@ -181,6 +184,15 @@ export async function assertRepositoryRoot(path: string): Promise<string> {
   return project;
 }
 
+/** Throws the reason when the repository has no commit at all. */
+export async function assertHasCommits(project: string) {
+  if (await git(project, "rev-parse", "--verify", "-q", "HEAD").catch(allowExit1)) return;
+  if (await git(project, "for-each-ref", "--count=1")) return;
+  throw new PreparationError(
+    "This repository has no commits yet. Commit your files, then start the task.",
+  );
+}
+
 // The branch a typed base names. A commit, a tag or a detached `HEAD` has none.
 async function branchOf(project: string, base: string) {
   const name = await git(
@@ -203,7 +215,8 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
     "--verify",
     "--end-of-options",
     `${from}^{commit}`,
-  ).catch(() => {
+  ).catch(async () => {
+    await assertHasCommits(project);
     throw new PreparationError("Choose a branch, tag or commit available in the local repository.");
   });
   const target = input.start?.ref ?? (await branchOf(project, input.base));
@@ -220,7 +233,17 @@ export async function prepareTask(profile: string, input: Preparation): Promise<
   const worktree = join(root, id);
   await mkdir(worktree, { mode: 0o700 });
   // Use a pinned commit and leave branching to the selected workflow. Never clean a failed checkout.
-  await git(project, "worktree", "add", "--detach", "--", worktree, base).catch(() => {
+  // A partial clone has to load the files it lacks, so this one command may reach the remote.
+  await gitWith(
+    { extra: { ...noPrompt, GIT_NO_LAZY_FETCH: "0" } },
+    project,
+    "worktree",
+    "add",
+    "--detach",
+    "--",
+    worktree,
+    base,
+  ).catch(() => {
     throw new PreparationError(
       "Could not create the worktree. Check disk space and inspect git worktree list.",
     );
