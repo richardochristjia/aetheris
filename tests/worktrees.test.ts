@@ -12,9 +12,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { git, gitFixture } from "../.harness/fixture";
+import { startPoint } from "../src/main/branches";
 import {
   diffSummary,
   hasOriginalWorktree,
@@ -465,4 +466,22 @@ test("T5: a taken branch name gets a number, and the name comes from the masked 
   assert.equal(long, "word-word-word-word-word-word-word-word-word-word");
   const twins = await Promise.all([start("Same words"), start("Same words")]);
   assert.deepEqual(twins.sort(), ["same-words", "same-words-2"]);
+});
+
+test("a partial clone loads the files a worktree needs, and an empty repository says why", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const root = dirname(project);
+  const partial = join(root, "partial");
+  git(project, "config", "uploadpack.allowFilter", "true");
+  git(root, "clone", "-q", "--filter=blob:none", "--no-checkout", `file://${project}`, partial);
+  const input = { ...model, backend: "pi" as const, brief: "Read", readOnly: true };
+  const task = await prepareTask(profile, { ...input, project: partial, base: "main" });
+  assert.equal(readFileSync(join(task.worktree, "notes.txt"), "utf8"), "committed");
+
+  const empty = join(root, "empty");
+  git(root, "init", "-q", "-b", "main", empty);
+  await assert.rejects(prepareTask(profile, { ...input, project: empty, base: "main" }), {
+    message: "This repository has no commits yet. Commit your files, then start the task.",
+  });
+  await assert.rejects(startPoint(empty, "main"), /no commits yet/);
 });
