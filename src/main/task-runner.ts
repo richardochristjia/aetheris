@@ -67,6 +67,7 @@ import { folderOf } from "./repositories";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, type Task, TaskStore } from "./storage";
 import {
+  assertHasCommits,
   assertRepositoryRoot,
   type Preparation,
   PreparationError,
@@ -891,6 +892,7 @@ export class TaskRunner {
     const { signal } = this.cancelReads;
     const branch = stored ?? (await detectBranch(project, { signal }));
     if (!branch) {
+      await assertHasCommits(project);
       throw new SessionError(
         `Set a working branch for ${row?.name ?? folderOf(project)} in Settings → Repositories.`,
       );

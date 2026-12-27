@@ -1,7 +1,14 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { allowExit1, gitCommand, gitWith, PreparationError } from "./worktrees";
+import {
+  allowExit1,
+  assertHasCommits,
+  gitCommand,
+  gitWith,
+  noPrompt,
+  PreparationError,
+} from "./worktrees";
 
 export interface RemoteOptions {
   signal?: AbortSignal;
@@ -32,13 +39,7 @@ export async function remoteGit(
   { signal, timeout = 15_000 }: RemoteOptions = {},
 ): Promise<string> {
   signal?.throwIfAborted();
-  const command = gitCommand(args, {
-    // Empty, not unset: an unset value lets `core.askPass` run.
-    GIT_ASKPASS: "",
-    SSH_ASKPASS_REQUIRE: "never",
-    GCM_INTERACTIVE: "never",
-    LC_ALL: "C",
-  });
+  const command = gitCommand(args, { ...noPrompt, LC_ALL: "C" });
   // A new session has no terminal, so `ssh` fails instead of asking.
   const child = spawn("git", command.args, {
     cwd: project,
@@ -194,6 +195,7 @@ export async function startPoint(
   const choose = "Choose another working branch in Settings → Repositories.";
   if (!remote) {
     if (await hasCommit(project, local, signal)) return { ref: local, from: "local" };
+    await assertHasCommits(project);
     throw new PreparationError(`There is no branch "${branch}" in this repository. ${choose}`);
   }
   const tracking = `refs/remotes/${remote}/${branch}`;
@@ -223,6 +225,7 @@ export async function startPoint(
       // Never pushed, so the local branch is all there is.
       if (!tracked && (await hasCommit(project, local, signal)))
         return { ref: local, from: "local" };
+      await assertHasCommits(project);
       throw new PreparationError(`The branch "${branch}" no longer exists on ${remote}. ${choose}`);
     }
     if (tracked) return { ref: tracking, from: "last-fetched" };
