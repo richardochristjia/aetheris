@@ -79,9 +79,12 @@ import {
   diffSummary,
   prepareTask,
   hasOriginalWorktree,
-  headRef,
+  symbolicRef,
   nameBranch,
 } from "./worktrees";
+
+/** A start before its base is settled: none means the working branch. */
+type StartInput = Omit<Preparation, "base"> & Pick<NewTask, "base">;
 
 function failure(error: unknown) {
   return error instanceof SessionError ? error.message : workerFailed;
@@ -723,7 +726,7 @@ export class TaskRunner {
           generation: next,
           worktree,
           readOnly: task.readOnly,
-          ...(delivery && { delivery }),
+          delivery,
           workflow,
           selection: { backend, provider, account, model },
         },
@@ -888,7 +891,7 @@ export class TaskRunner {
   // Read at each launch: the worker may have left the branch it started on.
   private async delivery({ target, readOnly, mode, worktree }: Task) {
     if (!target || readOnly) return;
-    const branch = mode === "ordinary" ? await headRef(worktree).catch(() => "") : "";
+    const branch = mode === "ordinary" ? await symbolicRef(worktree, "HEAD").catch(() => "") : "";
     return {
       target: shortBranch(target),
       remote: target.startsWith("refs/remotes/"),
@@ -911,7 +914,7 @@ export class TaskRunner {
         generation: task.generation,
         worktree: task.worktree,
         readOnly: task.readOnly,
-        ...(delivery && { delivery }),
+        delivery,
         workflow: workflow && { ...workflow, baseline },
         selection: { backend, provider, account, model },
       });
@@ -932,10 +935,7 @@ export class TaskRunner {
     return launched;
   }
 
-  async start(
-    input: Omit<Preparation, "base"> & Pick<NewTask, "base">,
-    draftId?: NewTask["draftId"],
-  ) {
+  async start(input: StartInput, draftId?: NewTask["draftId"]) {
     this.preparing++;
     try {
       const workflow = await this.validateWorker(input);
@@ -957,7 +957,7 @@ export class TaskRunner {
   }
 
   // No base, or the working branch's name, starts from that branch as the remote has it now.
-  private async prepare(input: Omit<Preparation, "base"> & Pick<NewTask, "base">) {
+  private async prepare(input: StartInput) {
     const project = await assertRepositoryRoot(input.project);
     const row = this.store.repositories().find((r) => r.path === project);
     const stored = row?.branch;
@@ -990,7 +990,7 @@ export class TaskRunner {
 
   // Turns an answered question task into an editing task in place: same id, key and worktree.
   private async promote(
-    input: Omit<Preparation, "base"> & Pick<NewTask, "base">,
+    input: StartInput,
     repositoryId: string,
     source: FindingsSource,
     draftId: NewTask["draftId"],
@@ -1011,7 +1011,7 @@ export class TaskRunner {
       if (!(await hasOriginalWorktree(this.profile, task)))
         throw new SessionError("Original worktree unavailable. Check git worktree list.");
       // Before the question closes, so a failure leaves it and its card as they are.
-      if ((input.mode ?? "ordinary") === "ordinary" && !(await headRef(task.worktree)))
+      if ((input.mode ?? "ordinary") === "ordinary" && !(await symbolicRef(task.worktree, "HEAD")))
         await nameBranch(task.worktree, input.brief);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       // The awaits above let the turn change: a follow-up or offer may have arrived.

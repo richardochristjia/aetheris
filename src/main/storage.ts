@@ -25,6 +25,7 @@ import { displayName, folderOf, prefixFor, shortBranch } from "./repositories";
 
 import { sessionResume } from "./session/manager";
 
+const startSource = z.enum(["fetched", "last-fetched", "local"]);
 const task = z.strictObject({
   id: z.uuid(),
   brief: z.string().min(1),
@@ -42,7 +43,7 @@ const task = z.strictObject({
   state: taskState,
   /** The full ref the work is delivered to; absent on tasks made before store v11. */
   target: z.string().min(1).nullish(),
-  startedFrom: z.enum(["fetched", "last-fetched", "local"]).nullish(),
+  startedFrom: startSource.nullish(),
 });
 export type Task = z.infer<typeof task>;
 const storedTask = task.extend({ readOnly: z.literal([0, 1]).transform(Boolean) });
@@ -567,7 +568,7 @@ export class TaskStore {
           if (typeof target === "string" && typeof startedFrom === "string")
             result.start = {
               branch: shortBranch(target),
-              from: task.shape.startedFrom.unwrap().unwrap().parse(startedFrom),
+              from: startSource.parse(startedFrom),
             };
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
