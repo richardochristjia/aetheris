@@ -1,12 +1,24 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  utimes,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { NewTask, TaskDiff } from "../shared/contracts";
 import type { StartPoint } from "./branches";
 import { mask } from "./masking";
+import { folderOf } from "./repositories";
 import type { Task } from "./storage";
 
 const execute = promisify(execFile);
@@ -199,6 +211,62 @@ export async function assertRepositoryRoot(path: string): Promise<string> {
     throw new PreparationError("Select the root folder of the repository.");
   }
   return project;
+}
+
+export interface Refusal {
+  reason: string;
+  /** Git has nothing here yet, so `git init` is safe to offer. */
+  canInit: boolean;
+}
+
+/** The resolved root of a repository, or why the folder cannot be registered. */
+export async function checkRepository(path: string): Promise<{ project: string } | Refusal> {
+  const refuse = (reason: string, canInit = false) => ({ reason, canInit });
+  const project = await realpath(path).catch(() => undefined);
+  if (!project) return refuse("This folder no longer exists.");
+  try {
+    const top = await gitWith({ extra: { LC_ALL: "C" } }, project, "rev-parse", "--show-toplevel");
+    const root = await realpath(top);
+    if (root === project) return { project };
+    return refuse(
+      `This folder is inside the repository "${folderOf(root)}". Choose that folder instead.`,
+    );
+  } catch (error) {
+    const { code, stderr = "" } = error as { code?: unknown; stderr?: string };
+    if (code === "ENOENT" || /xcode-select|xcrun/.test(stderr))
+      return refuse("Git is not installed. Install Apple's command line tools, then try again.");
+    if (stderr.includes("dubious ownership"))
+      return refuse("Git does not trust this folder, because another user owns it.");
+    if (stderr.includes("must be run in a work tree"))
+      return refuse("This repository has no files checked out. Choose a normal clone.");
+    // A broken `.git` says the same words; `git init` there could write somewhere else.
+    if (stderr.includes("not a git repository") && !existsSync(join(project, ".git")))
+      return refuse("This folder is not a Git repository.", true);
+    return refuse("Git could not read this folder.");
+  }
+}
+
+/**
+ * `git init`, with an empty first commit only in an empty folder: the user's files are never added.
+ * Answers whether there is a commit.
+ */
+export async function initRepository(project: string) {
+  const empty = (await readdir(project)).every((name) => name === ".DS_Store");
+  await git(project, "init");
+  if (!empty) return false;
+  // No signing key is used or asked for.
+  const commit = ["-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "Initial commit"];
+  const named = ["-c", "user.name=Aetheris", "-c", "user.email=aetheris@localhost"];
+  return gitWith({ extra: { LC_ALL: "C" } }, project, ...commit)
+    .catch((error: { stderr?: string }) => {
+      // Git has no identity of its own on this machine.
+      if (!/tell me who you are|empty ident|auto-detect/.test(error.stderr ?? "")) throw error;
+      return git(project, ...named, ...commit);
+    })
+    .then(
+      () => true,
+      () => false,
+    );
 }
 
 /** Throws the reason when the repository has no commit at all. */

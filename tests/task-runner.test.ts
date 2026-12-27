@@ -742,7 +742,7 @@ test("registering a folder that is not a repository root is refused", async (t) 
   mkdirSync(plain);
   mkdirSync(nested);
   await assert.rejects(runner.registerRepository(plain), SessionError);
-  await assert.rejects(runner.registerRepository(nested), /root folder/);
+  await assert.rejects(runner.registerRepository(nested), /inside the repository/);
   assert.equal(runner.repositories().length, 0);
   await runner.shutdown();
 });

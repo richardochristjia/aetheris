@@ -25,8 +25,8 @@ import type {
 } from "../shared/contracts";
 import type { Connection } from "../shared/session";
 import { type SessionAdapter, SessionError } from "./session/manager";
-import { TaskRunner } from "./task-runner";
-import { PreparationError } from "./worktrees";
+import { RepositoryRefusal, TaskRunner } from "./task-runner";
+import { PreparationError, type Refusal } from "./worktrees";
 
 export type Command =
   | { type: "briefing-models" }
@@ -50,6 +50,7 @@ export type Command =
   | { type: "start"; details: NewTask }
   | { type: "repositories" }
   | { type: "register-repository"; path: string }
+  | { type: "init-repository"; path: string }
   | { type: "rename-prefix"; input: RenamePrefixRequest }
   | { type: "set-repository-action-permission"; input: RepositoryActionPermissionWrite }
   | { type: "remove-repository"; id: string }
@@ -77,7 +78,8 @@ export type Results = {
   discover: Connection[];
   start: TaskSummary;
   repositories: Repository[];
-  "register-repository": Repository;
+  "register-repository": { repository: Repository } | { refusal: Refusal };
+  "init-repository": { repository: Repository; committed: boolean } | { refusal: Refusal };
   "rename-prefix": undefined;
   "set-repository-action-permission": undefined;
   "remove-repository": undefined;
@@ -87,6 +89,12 @@ export type Results = {
 };
 export type Request = { id: number; command: Command };
 export type Reply = { id: number; result: Results[keyof Results] } | { id: number; error: string };
+
+// A refused folder is an answer: the main process shows its own box for it.
+function refused(error: unknown) {
+  if (!(error instanceof RepositoryRefusal)) throw error;
+  return { refusal: { reason: error.message, canInit: error.canInit } };
+}
 
 export function runWorker(profile: string, adapters: SessionAdapter[]) {
   const runner = new TaskRunner(profile, adapters, () => process.parentPort.postMessage("changed"));
@@ -104,7 +112,11 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
       case "repositories":
         return runner.repositories();
       case "register-repository":
-        return runner.registerRepository(command.path);
+        return runner
+          .registerRepository(command.path)
+          .then((repository) => ({ repository }), refused);
+      case "init-repository":
+        return runner.initRepository(command.path).catch(refused);
       case "rename-prefix":
         return runner.renamePrefix(command.input);
       case "set-repository-action-permission":

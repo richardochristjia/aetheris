@@ -10,6 +10,7 @@ import {
 import type { Repository, TaskSummary } from "../../shared/contracts";
 import type { SettingsSection } from "../Settings";
 import { NewTaskForm } from "../NewTaskForm";
+import { errorText } from "../task-labels";
 import { TaskDetail } from "../TaskDetail";
 import { ActivityPanel } from "./ActivityPanel";
 import { Backdrop } from "./Backdrop";
@@ -181,12 +182,17 @@ export function Home({
   }, [panels, onPanels]);
 
   const firstRun = registryLoaded && repositories.length === 0 && tasks?.length === 0 && !failed;
+  const [registerError, setRegisterError] = useState<string>();
   const register = useCallback(() => {
+    setRegisterError(undefined);
     window.aetheris
       .registerRepository()
       .then(() => window.aetheris.listRepositories())
       .then(setRepositories)
-      .catch(() => {});
+      // A refused folder is said by its own box; this is for what else can fail.
+      .catch((reason) =>
+        setRegisterError(errorText(reason, "Could not register the repository. Try again.")),
+      );
   }, []);
 
   useEffect(() => {
@@ -595,6 +601,7 @@ export function Home({
                     New task by hand
                   </button>
                 </div>
+                {registerError && <p role="alert">{registerError}</p>}
               </div>
             ) : (
               <div

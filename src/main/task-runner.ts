@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -69,8 +70,10 @@ import { canRecover, reference, type Task, TaskStore } from "./storage";
 import {
   assertHasCommits,
   assertRepositoryRoot,
+  checkRepository,
+  initRepository,
+  type Refusal,
   type Preparation,
-  PreparationError,
   diffSummary,
   prepareTask,
   hasOriginalWorktree,
@@ -125,6 +128,15 @@ function resumedPrompt(cards: CardRecord[], ref: string | undefined, words: stri
   const last = quote(card.text, words);
   // `respond()` takes 8,000 characters at most.
   return [[...earlier, last].join("\n"), last].find((text) => text.length <= 8000) ?? words;
+}
+
+/** A folder that cannot be registered: the main process shows the reason in its own box. */
+export class RepositoryRefusal extends SessionError {
+  readonly canInit: boolean;
+  constructor({ reason, canInit }: Refusal) {
+    super(reason);
+    this.canInit = canInit;
+  }
 }
 
 const draftName = (id: string | number, brief: string) => JSON.stringify([id, brief.trim()]);
@@ -745,13 +757,23 @@ export class TaskRunner {
 
   // The same root check as `prepareTask`, so a symlinked folder registers the path a task stores.
   async registerRepository(path: string): Promise<Repository> {
-    const resolved = await assertRepositoryRoot(path).catch((error) => {
-      throw error instanceof PreparationError ? new SessionError(error.message) : error;
-    });
-    const repository = this.store.registerRepository(resolved);
+    const found = await checkRepository(path);
+    if (!("project" in found)) throw new RepositoryRefusal(found);
+    const repository = this.store.registerRepository(found.project);
     // The folder is registered even when its default branch can't be told.
     if (!(await this.findBranch(repository, true).catch(() => false))) return repository;
     return this.store.repositories().find((r) => r.id === repository.id) ?? repository;
+  }
+
+  /** "Start Git Here": only for a folder Git still knows nothing about. */
+  async initRepository(path: string) {
+    const found = await checkRepository(path);
+    let committed = true;
+    if (!("project" in found)) {
+      if (!found.canInit) throw new RepositoryRefusal(found);
+      committed = await initRepository(await realpath(path));
+    }
+    return { repository: await this.registerRepository(path), committed };
   }
 
   renamePrefix(input: RenamePrefixRequest) {

@@ -17,8 +17,10 @@ import test, { type TestContext } from "node:test";
 import { git, gitFixture, localRemote } from "../.harness/fixture";
 import { startPoint } from "../src/main/branches";
 import {
+  checkRepository,
   diffSummary,
   hasOriginalWorktree,
+  initRepository,
   prepareTask,
   verifyLocalBranch,
 } from "../src/main/worktrees";
@@ -561,4 +563,63 @@ test("T6: after a fast-forward only uncommitted edits count, and a clean one sho
   writeFileSync(join(worktree, "notes.txt"), "committed\nmine\n");
   const dirty = await read();
   assert.deepEqual([dirty.added, dirty.git.ahead, dirty.merged], [2, false, undefined]);
+});
+
+test("a refused folder says why, and only a folder Git knows nothing about can be started", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const folder = (name: string) => {
+    const path = join(dirname(profile), name);
+    mkdirSync(path);
+    return path;
+  };
+  const refusal = async (path: string) => {
+    const found = await checkRepository(path);
+    assert.ok(!("project" in found));
+    return [found.reason, found.canInit];
+  };
+  assert.deepEqual(await checkRepository(project), { project });
+  assert.deepEqual(await refusal(join(profile, "gone")), ["This folder no longer exists.", false]);
+  assert.deepEqual(await refusal(folder("plain")), ["This folder is not a Git repository.", true]);
+  const nested = join(project, "nested");
+  mkdirSync(nested);
+  assert.deepEqual(await refusal(nested), [
+    'This folder is inside the repository "Sample project". Choose that folder instead.',
+    false,
+  ]);
+  const bare = folder("bare");
+  git(bare, "init", "-q", "--bare");
+  assert.deepEqual(await refusal(bare), [
+    "This repository has no files checked out. Choose a normal clone.",
+    false,
+  ]);
+  const broken = folder("broken");
+  writeFileSync(join(broken, ".git"), "gitdir: /nowhere/at/all\n");
+  assert.deepEqual(await refusal(broken), ["Git could not read this folder.", false]);
+});
+
+test("Start Git Here commits only in an empty folder, with no identity or signing key", async (t) => {
+  const { profile } = gitFixture(t);
+  const home = join(dirname(profile), "home");
+  const empty = join(dirname(profile), "empty");
+  const full = join(dirname(profile), "full");
+  for (const path of [home, empty, full]) mkdirSync(path);
+  writeFileSync(
+    join(home, ".gitconfig"),
+    "[user]\nuseConfigOnly = true\n[commit]\ngpgSign = true\n",
+  );
+  writeFileSync(join(empty, ".DS_Store"), "");
+  writeFileSync(join(full, "secret.txt"), "not committed");
+  const { HOME, XDG_CONFIG_HOME } = process.env;
+  t.after(() => {
+    process.env.HOME = HOME;
+    if (XDG_CONFIG_HOME !== undefined) process.env.XDG_CONFIG_HOME = XDG_CONFIG_HOME;
+  });
+  process.env.HOME = home;
+  delete process.env.XDG_CONFIG_HOME;
+  assert.equal(await initRepository(empty), true);
+  assert.equal(git(empty, "log", "--format=%an %s"), "Aetheris Initial commit");
+  assert.equal(git(empty, "ls-files"), "");
+  assert.equal(await initRepository(full), false);
+  assert.equal(git(full, "status", "--porcelain"), "?? secret.txt");
+  assert.equal(git(full, "for-each-ref"), "");
 });
