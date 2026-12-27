@@ -74,6 +74,8 @@ import {
   diffSummary,
   prepareTask,
   hasOriginalWorktree,
+  headRef,
+  nameBranch,
 } from "./worktrees";
 
 function failure(error: unknown) {
@@ -936,6 +938,9 @@ export class TaskRunner {
       const workflow = await this.validateWorker(input);
       if (!(await hasOriginalWorktree(this.profile, task)))
         throw new SessionError("Original worktree unavailable. Check git worktree list.");
+      // Before the question closes, so a failure leaves it and its card as they are.
+      if ((input.mode ?? "ordinary") === "ordinary" && !(await headRef(task.worktree)))
+        await nameBranch(task.worktree, input.brief);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       // The awaits above let the turn change: a follow-up or offer may have arrived.
       available();
