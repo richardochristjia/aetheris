@@ -65,7 +65,8 @@ export function localRemote(project: string) {
 /** Three small repositories (alpha, beta, gamma) for tests that need a populated Home. */
 export function threeRepositories(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "aetheris-fixture-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // As in gitFixture: the app is still open when this hook runs.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const profile = join(root, "profile");
   mkdirSync(profile);
   const projects = ["alpha", "beta", "gamma"].map((name) => {
