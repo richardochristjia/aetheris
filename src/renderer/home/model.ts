@@ -821,6 +821,21 @@ export function chatHistory(turns: readonly Turn[], answer: (turn: Turn) => stri
     }));
 }
 
+/** Where a blank New task opens: the focused repository, the only one, or the newest task's. */
+export function preferredRepository(
+  repositories: readonly Repository[],
+  focusId: string | undefined,
+  /** Newest first. */
+  tasks: readonly TaskSummary[],
+) {
+  if (focusId) return focusId;
+  if (repositories.length === 1) return repositories[0]?.id;
+  for (const task of tasks) {
+    const found = repositories.find((r) => r.name === task.repository);
+    if (found) return found.id;
+  }
+}
+
 export const tooLong = (over: number) =>
   `The brief is ${over.toLocaleString("en-US")} characters too long.`;
 

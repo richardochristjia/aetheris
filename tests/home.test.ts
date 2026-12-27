@@ -46,6 +46,7 @@ import {
   nextKey,
   nextSpeed,
   openDraft,
+  preferredRepository,
   openRecord,
   type Proposal,
   parseWorkerPreference,
@@ -95,6 +96,7 @@ import {
   settingKey,
   settingWrite,
   taskBriefLimit,
+  type Repository,
   type TaskState,
   type TaskSummary,
 } from "../src/shared/contracts";
@@ -1587,6 +1589,16 @@ test("findings reopen their draft with the user's words, and New task stays away
   const own = [{ ...typed, draft: { ...typed.draft, brief: "All mine" } }];
   const [kept] = openDraft(own, findings("new", "b"), "draft:5");
   assert.equal(kept?.kind === "draft" && kept.draft?.brief, "All mine");
+});
+
+test("a blank New task opens on the focused, the only or the newest task's repository", () => {
+  const repo = (id: string) => ({ id, name: id }) as Repository;
+  const two = [repo("a"), repo("b")];
+  const tasks = [summary({ repository: "gone" }), summary({ repository: "b" })];
+  assert.equal(preferredRepository(two, "a", tasks), "a");
+  assert.equal(preferredRepository([repo("a")], undefined, tasks), "a");
+  assert.equal(preferredRepository(two, undefined, tasks), "b");
+  assert.equal(preferredRepository(two, undefined, []), undefined);
 });
 
 test("the chat history holds the last two answered turns, failed ones too", () => {

@@ -24,12 +24,17 @@ export function NewTaskForm({
   close,
   draft,
   onChange,
+  focusBrief,
+  onFocused,
 }: {
   /** The entry it edits, which the worker drops when the task is stored. */
   id: string;
   close(): void;
   draft?: NewTaskDraft;
   onChange?(draft: NewTaskDraft): void;
+  /** New task just opened this draft. */
+  focusBrief?: boolean;
+  onFocused?(): void;
 }) {
   const origin = draft?.origin;
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -67,11 +72,14 @@ export function NewTaskForm({
         : (connection?.workflowIssue ?? "Choose a Forge-capable worker or switch to Ordinary.")
       : undefined;
   const over = brief.trim().length - taskBriefLimit;
+  // Findings alone are not an instruction.
+  const unwritten = origin && brief.trim().startsWith("Question:\n");
   const canStart =
     !loading &&
     selectedModel &&
     repository &&
     brief.trim() &&
+    !unwritten &&
     over <= 0 &&
     (mode === "ordinary" || selectedModel.workflow);
 
@@ -95,6 +103,14 @@ export function NewTaskForm({
       briefField.current.setSelectionRange(0, 0);
     }
   }, [origin]);
+  // Before CardStack's own focus effect, which leaves focus alone inside the stack.
+  useEffect(() => {
+    if (!focusBrief) return;
+    briefField.current?.focus();
+    // Findings are written above, not below.
+    if (origin) briefField.current?.setSelectionRange(0, 0);
+    onFocused?.();
+  }, [focusBrief, onFocused, origin]);
 
   // A draft keeps its preference snapshot and selection when it is hidden or refreshed.
   useEffect(() => {
@@ -198,23 +214,32 @@ export function NewTaskForm({
     }
   }
 
+  // Why Start is disabled, the first thing missing.
+  const missing = loading
+    ? "Checking worker connections…"
+    : selection && !selectedModel
+      ? isDefault
+        ? unavailableWorkerPreference
+        : "Selected account or model unavailable. Choose a replacement."
+      : !selectedModel
+        ? workerPreference === "unreadable"
+          ? unreadableWorkerPreference
+          : "Connect a worker to start a task."
+        : (blocked ?? (mode === "forge" ? unavailable : undefined))
+          ? (blocked ?? unavailable)
+          : !repository
+            ? "Choose a repository."
+            : !brief.trim()
+              ? "Write a brief."
+              : unwritten
+                ? "Write what to change above the findings."
+                : over > 0
+                  ? tooLong(over)
+                  : undefined;
   const status = busy
     ? "Creating worktree and starting session…"
-    : over > 0
-      ? tooLong(over)
-      : loading
-        ? "Checking worker connections…"
-        : selection && !selectedModel
-          ? isDefault
-            ? unavailableWorkerPreference
-            : "Selected account or model unavailable. Choose a replacement."
-          : !selectedModel
-            ? workerPreference === "unreadable"
-              ? unreadableWorkerPreference
-              : "Connect a worker to start a task."
-            : blocked || (mode === "forge" && unavailable)
-              ? (blocked ?? unavailable)
-              : `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel.label} in ${origin ? `${origin.key}'s` : "a separate"} worktree. The provider may charge for usage.`;
+    : (missing ??
+      `Start ${mode === "forge" ? "Forge with " : ""}${selectedModel?.label} in ${origin ? `${origin.key}'s` : "a separate"} worktree. The provider may charge for usage.`);
 
   return (
     <form className="new-task fx hm-frame-form" aria-label="New task" onSubmit={start}>
