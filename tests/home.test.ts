@@ -1119,6 +1119,7 @@ test("proposed rows carry the next key and crewmate and skip a repository that l
     path: "/x",
     prefix: "PAY",
     tasks: 2,
+    branch: null,
     actionPermissionMode: "ask",
   } as const;
   const proposal = (id: number, repositoryId: string, brief: string): Proposal => ({

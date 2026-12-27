@@ -40,6 +40,9 @@ const task = z.strictObject({
   generation: z.int().positive(),
   sessionRef: z.string().min(1).nullable(),
   state: taskState,
+  /** The full ref the work is delivered to; absent on tasks made before store v11. */
+  target: z.string().min(1).nullish(),
+  startedFrom: z.enum(["fetched", "last-fetched", "local"]).nullish(),
 });
 export type Task = z.infer<typeof task>;
 const storedTask = task.extend({ readOnly: z.literal([0, 1]).transform(Boolean) });
@@ -107,7 +110,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 10) {
+      } else if (version > 11) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -176,6 +179,19 @@ export class TaskStore {
           PRAGMA user_version = 10;
         `),
         );
+      // A stored `HEAD` base was the old default, so those drafts now follow the working branch.
+      // Quotes inside a brief are stored escaped, so the replace cannot reach one.
+      if (version <= 10)
+        this.transaction(() =>
+          this.db.exec(`
+          ALTER TABLE repositories ADD COLUMN branch TEXT;
+          ALTER TABLE tasks ADD COLUMN target TEXT;
+          ALTER TABLE tasks ADD COLUMN startedFrom TEXT
+            CHECK (startedFrom IN ('fetched','last-fetched','local'));
+          UPDATE drafts SET value = replace(value, ',"base":"HEAD"', '') WHERE key = 'entries';
+          PRAGMA user_version = 11;
+        `),
+        );
     } catch (error) {
       this.db.close();
       throw error;
@@ -223,7 +239,7 @@ export class TaskStore {
       "UPDATE tasks SET repositoryId = ?, number = ?, crew = ? WHERE rowid = ?",
     );
     rows.forEach(({ rowid, project }, index) => {
-      const { id } = this.ensureRepository(project);
+      const id = this.ensureRepository(project);
       const number = (counts.get(id) ?? 0) + 1;
       counts.set(id, number);
       update.run(id, number, index % 5, rowid);
@@ -234,9 +250,10 @@ export class TaskStore {
   }
 
   // `qualify` forces parent/folder when another folder shares this basename.
-  private ensureRepository(path: string, qualify = false): Repository {
-    const found = this.findRepository("path", path);
-    if (found) return found;
+  // Returns only the id: the v4 migration calls this before later columns exist.
+  private ensureRepository(path: string, qualify = false): string {
+    const found = this.db.prepare("SELECT id FROM repositories WHERE path = ?").get(path)?.id;
+    if (typeof found === "string") return found;
     const rows = z
       .array(z.object({ name: z.string(), prefix: z.string() }))
       .parse(this.db.prepare("SELECT name, prefix FROM repositories").all());
@@ -244,12 +261,11 @@ export class TaskStore {
     if (qualify) names.add(folderOf(path));
     const name = displayName(path, names);
     const prefix = prefixFor(name, new Set(rows.map((row) => row.prefix)));
+    const id = randomUUID();
     this.db
       .prepare("INSERT INTO repositories (id, name, path, prefix, next) VALUES (?, ?, ?, ?, 1)")
-      .run(randomUUID(), name, path, prefix);
-    const created = this.findRepository("path", path);
-    if (!created) throw new Error("Repository was not saved");
-    return created;
+      .run(id, name, path, prefix);
+    return id;
   }
 
   private projectRepository(row: unknown): Repository {
@@ -257,8 +273,8 @@ export class TaskStore {
     return { ...result, actionPermissionMode: this.actionPermissionMode(result.id) };
   }
 
-  private findRepository(column: "id" | "path", value: string): Repository | undefined {
-    const row = this.db.prepare(`${repositorySelect} WHERE r.${column} = ?`).get(value);
+  private findRepository(id: string): Repository | undefined {
+    const row = this.db.prepare(`${repositorySelect} WHERE r.id = ?`).get(id);
     return row && this.projectRepository(row);
   }
 
@@ -270,12 +286,22 @@ export class TaskStore {
   }
 
   registerRepository(path: string): Repository {
-    return this.transaction(() => this.ensureRepository(path));
+    const found = this.transaction(() => this.findRepository(this.ensureRepository(path)));
+    if (!found) throw new Error("Repository was not saved");
+    return found;
+  }
+
+  /** The short name new tasks start from, or null to have it detected again. */
+  setRepositoryBranch(id: string, branch: string | null) {
+    const result = this.db
+      .prepare("UPDATE repositories SET branch = ? WHERE id = ?")
+      .run(branch, id);
+    if (result.changes !== 1) throw new Error("Unknown repository");
   }
 
   // Keys stay stable: a repository with tasks keeps its prefix and cannot be removed.
   private idleRepository(id: string) {
-    const found = this.findRepository("id", id);
+    const found = this.findRepository(id);
     if (!found) throw new Error("Unknown repository");
     if (found.tasks > 0) throw new Error("Repository has tasks");
   }
@@ -355,7 +381,7 @@ export class TaskStore {
     const row = task.parse(record);
     // One transaction: a failed insert burns no number and registers no repository.
     this.transaction(() => {
-      const { id: repositoryId } = this.ensureRepository(row.project);
+      const repositoryId = this.ensureRepository(row.project);
       const number = z
         .int()
         .parse(
@@ -366,15 +392,17 @@ export class TaskStore {
       this.db
         .prepare(`INSERT INTO tasks
       (id, brief, project, base, worktree, backend, provider, model, account, generation, sessionRef, state, mode,
-       repositoryId, number, crew, readOnly, createdAt)
+       repositoryId, number, crew, readOnly, createdAt, target, startedFrom)
       VALUES ($id, $brief, $project, $base, $worktree, $backend, $provider, $model, $account, $generation, $sessionRef, $state, $mode,
-       $repositoryId, $number, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5, $readOnly, $createdAt)`)
+       $repositoryId, $number, (SELECT COUNT(*) FROM tasks WHERE originTaskId IS NULL) % 5, $readOnly, $createdAt, $target, $startedFrom)`)
         .run({
           ...row,
           readOnly: Number(row.readOnly),
           repositoryId,
           number,
           createdAt: Date.now(),
+          target: row.target ?? null,
+          startedFrom: row.startedFrom ?? null,
         });
     });
   }
@@ -419,9 +447,16 @@ export class TaskStore {
   get(id: string): Task | undefined {
     const row = this.db
       .prepare(`SELECT id, brief, project, base, worktree, backend, provider,
-      model, account, generation, sessionRef, state, mode, readOnly FROM tasks WHERE id = ?`)
+      model, account, generation, sessionRef, state, mode, readOnly, target, startedFrom
+      FROM tasks WHERE id = ?`)
       .get(id);
-    return row && storedTask.parse(row);
+    if (!row) return;
+    const { target, startedFrom, ...rest } = row;
+    return storedTask.parse({
+      ...rest,
+      ...(target && { target }),
+      ...(startedFrom && { startedFrom }),
+    });
   }
 
   saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
@@ -488,7 +523,7 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
-        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId,
+        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId, t.target, t.startedFrom,
         (SELECT json_group_array(json(a.metadata) ORDER BY a.position)
           FROM attachments a WHERE a.taskId = t.id) AS attachments,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
@@ -506,6 +541,8 @@ export class TaskStore {
           attachments,
           answerAttachmentId,
           originTaskId,
+          target,
+          startedFrom,
           ...row
         }) => {
           const result: TaskSummary = summary.parse(row);
@@ -526,6 +563,14 @@ export class TaskStore {
           if (typeof answeredAt === "number" && (result.answer || result.answerHasAttachments))
             result.answeredAt = answeredAt;
           if (typeof endedAt === "number") result.endedAt = endedAt;
+          // A typed base has a target but no start to report.
+          if (typeof target === "string" && typeof startedFrom === "string")
+            result.start = {
+              // shortcut: a remote name with a slash leaves its tail in the branch name; look the
+              // remote up if someone has one.
+              branch: target.replace(/^refs\/(heads|remotes\/[^/]+)\//, ""),
+              from: task.shape.startedFrom.unwrap().unwrap().parse(startedFrom),
+            };
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
           return result;
@@ -573,13 +618,14 @@ export class TaskStore {
 }
 
 const repositorySelect = `SELECT r.id, r.name, r.path, r.prefix,
-  (SELECT COUNT(*) FROM tasks t WHERE t.repositoryId = r.id) AS tasks FROM repositories r`;
+  (SELECT COUNT(*) FROM tasks t WHERE t.repositoryId = r.id) AS tasks, r.branch FROM repositories r`;
 const repositoryRow = z.strictObject({
   id: z.string(),
   name: z.string(),
   path: z.string(),
   prefix: z.string(),
   tasks: z.int(),
+  branch: z.string().nullable(),
 });
 
 const unavailable = "Findings source is no longer available.";
