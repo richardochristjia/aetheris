@@ -100,8 +100,9 @@ function record(project: string, worktree: string): Task {
   };
 }
 
-// Undoes version 10; every older store is built from the latest one.
-const beforeCards = "DROP TABLE cards; DROP TABLE drafts; ALTER TABLE tasks DROP COLUMN endedAt; ";
+// Undoes versions 10 and 11; every older store is built from the latest one.
+const beforeCards =
+  "DROP TABLE cards; DROP TABLE drafts; ALTER TABLE tasks DROP COLUMN endedAt; ALTER TABLE tasks DROP COLUMN target; ALTER TABLE tasks DROP COLUMN startedFrom; ALTER TABLE repositories DROP COLUMN branch; ";
 
 // TaskStore always migrates to the latest schema, so older stores are built by hand.
 function oldStore(profile: string, version: number, projects: string[] = []) {
@@ -181,7 +182,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -195,7 +196,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   }
 });
 
-test("a v5 store upgrades to v10 with tasks intact and saves one answer", (t) => {
+test("a v5 store upgrades to v11 with tasks intact and saves one answer", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -209,7 +210,7 @@ test("a v5 store upgrades to v10 with tasks intact and saves one answer", (t) =>
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
   assert.equal(upgraded.list().length, 1);
   assert.equal(upgraded.list()[0].answer, undefined);
   // A task made before v7 has no start time; nothing invents one.
@@ -256,7 +257,7 @@ test("a new task records when it was created", (t) => {
 test("a store from a newer version is rejected untouched", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-version-future-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 11);
+  oldStore(profile, 12);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);
@@ -588,7 +589,7 @@ test("a v9 store keeps its tasks and settings, and no old task waits on the user
   const store = new TaskStore(profile);
   t.after(() => store.close());
   store.interruptRunning();
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
   assert.equal(store.getSetting("focus"), '{"kept":true}');
   assert.deepEqual(
     store.list().map(({ endedAt, state, recovery, ...task }) => task),
@@ -628,4 +629,48 @@ test("endedAt is set while a task is closed and cleared when it continues", (t) 
   assert.equal(typeof endedAt(), "number");
   store.update(task.id, 2, { state: "interrupted" });
   assert.equal(endedAt(), undefined);
+});
+
+test("a v10 store keeps its records, and its HEAD drafts follow the working branch", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v10-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const original = new TaskStore(profile);
+  const row = record("/repo", "/w1");
+  original.insert(row);
+  const brief = 'keep ,"base":"HEAD" as typed';
+  original.cards.saveDraft(
+    "entries",
+    JSON.stringify([
+      { brief, base: "HEAD" },
+      { brief: "pinned", base: "baseline" },
+    ]),
+  );
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  t.after(() => db.close());
+  db.exec(
+    "ALTER TABLE tasks DROP COLUMN target; ALTER TABLE tasks DROP COLUMN startedFrom; ALTER TABLE repositories DROP COLUMN branch; PRAGMA user_version = 10",
+  );
+
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
+  assert.deepEqual(store.get(row.id), row);
+  assert.equal(store.list()[0].start, undefined);
+  assert.deepEqual(store.cards.drafts().entries, [
+    { brief },
+    { brief: "pinned", base: "baseline" },
+  ]);
+
+  const [repository] = store.repositories();
+  assert.equal(repository.branch, null);
+  store.setRepositoryBranch(repository.id, "development");
+  assert.equal(store.repositories()[0].branch, "development");
+  assert.throws(() => store.setRepositoryBranch(randomUUID(), "main"), /Unknown/);
+  store.insert({
+    ...record("/repo", "/w2"),
+    target: "refs/remotes/origin/feature/x",
+    startedFrom: "last-fetched",
+  });
+  assert.deepEqual(store.list()[0].start, { branch: "feature/x", from: "last-fetched" });
 });

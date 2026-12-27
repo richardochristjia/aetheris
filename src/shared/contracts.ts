@@ -175,6 +175,8 @@ export interface Repository {
   path: string;
   prefix: string;
   tasks: number;
+  /** Where new tasks start from and deliver to; null when it could not be found yet. */
+  branch: string | null;
   actionPermissionMode: ActionPermissionMode;
 }
 
@@ -271,6 +273,8 @@ export interface TaskSummary {
   diff?: TaskDiff;
   cards?: OpenCard[];
   saved?: SavedView;
+  /** The branch it started from, and how fresh that was. Absent for a base the user typed. */
+  start?: { branch: string; from: "fetched" | "last-fetched" | "local" };
   /** When the task was closed as done or dropped. */
   endedAt?: number;
   overlaps?: TaskOverlap[];
