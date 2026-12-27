@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs";
+import { git } from "./fixture";
 import { resolveCommands } from "../src/main/skills";
 import type { SessionBackend } from "../src/shared/contracts";
 import type { SessionAdapter, SessionContext, SessionSpec } from "../src/main/session/manager";
@@ -142,6 +143,10 @@ export function offlineAdapter(
         })
       : undefined,
     async open(spec, context, resume) {
+      // The worktree's branch before the worker says anything.
+      const branches = process.env.AETHERIS_FIXTURE_BRANCH_TRACE;
+      if (branches && spec.role === "worker")
+        appendFileSync(branches, `${git(spec.worktree, "branch", "--show-current")}\n`);
       if (spec.role === "worker")
         context.reference(
           resume ??
