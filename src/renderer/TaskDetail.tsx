@@ -12,6 +12,7 @@ import {
   type HelperNode,
   helperTree,
   overlapFiles,
+  startNote,
   stateWord,
   waitsOnUser,
 } from "./task-labels";
@@ -136,6 +137,7 @@ export function TaskDetail({
           Also changed in {task.overlaps.map((o) => `${o.key}: ${overlapFiles(o)}`).join("; ")}
         </p>
       )}
+      {task.start && <p className="muted">{startNote(task)}</p>}
       {task.issue && <p role="alert">{task.issue}</p>}
       {task.workflow?.issue && view !== "Workflow" && <p role="status">{task.workflow.issue}</p>}
     </>

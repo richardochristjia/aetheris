@@ -24,7 +24,10 @@ export function ActivityPanel({
             }}
           >
             <span className="hm-activity-time">{clockTime(line.at)}</span>
-            <span className={line.waiting ? "hm-activity-text hm-amber" : "hm-activity-text"}>
+            <span
+              className={line.waiting ? "hm-activity-text hm-amber" : "hm-activity-text"}
+              data-wrap={line.wrap}
+            >
               <span className="hm-activity-key">{line.key}</span> {line.text}
             </span>
           </li>

@@ -85,10 +85,12 @@ import {
   attention,
   openFor,
   overlapFiles,
+  startNote,
   stateWord,
   waitsOnUser,
 } from "../src/renderer/task-labels";
 import {
+  crewNames,
   settingKey,
   settingWrite,
   type TaskState,
@@ -2116,4 +2118,22 @@ test("a hidden delivered task with a live session shows no live strip", () => {
   };
   assert.equal(groupOf(hidden), "aside");
   assert.doesNotMatch(show(hidden), /rec-live/);
+});
+
+test("a task says where it started, and a failed fetch is in its first activity line", () => {
+  const stale = summary({ start: { branch: "development", from: "last-fetched" } });
+  const note = "Could not fetch from the remote. Started from the last fetched development.";
+  assert.equal(startNote(stale), note);
+  assert.equal(
+    startNote(summary({ start: { branch: "development", from: "fetched" } })),
+    "Started from development.",
+  );
+  assert.equal(
+    startNote(summary({ start: { branch: "main", from: "local" } })),
+    "Started from your local main.",
+  );
+  assert.equal(startNote(summary()), undefined);
+  const [line] = activityFrom([], [stale], 1);
+  assert.equal(line.text, `${crewNames[stale.crew]} started. ${note}`);
+  assert.equal(line.wrap, true);
 });

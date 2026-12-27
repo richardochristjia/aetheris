@@ -1196,6 +1196,9 @@ main.hm-home {
   white-space: nowrap;
   font-size: 12px;
 }
+.hm-activity-text[data-wrap] {
+  white-space: normal;
+}
 .hm-activity-key {
   font: 11px var(--mono);
   color: var(--text-2);
