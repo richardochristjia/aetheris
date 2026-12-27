@@ -599,7 +599,6 @@ export function questionTask(
     model,
     repositoryId: proposal.repositoryId,
     brief: proposal.brief,
-    base: "HEAD",
     readOnly: true,
   };
 }

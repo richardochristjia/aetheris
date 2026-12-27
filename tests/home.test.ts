@@ -848,7 +848,7 @@ test("questions prefer the exact selected worker then fall back only to eligible
     { ...selected, provider: "other" },
     { ...selected, model: "other" },
   ];
-  const expected = { ...proposal, ...selection, base: "HEAD", readOnly: true };
+  const expected = { ...proposal, ...selection, readOnly: true };
   assert.deepEqual(choose(...workers, selected), expected);
   assert.equal(choose(...workers).backend, "pi");
 });
