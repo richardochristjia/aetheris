@@ -1914,3 +1914,33 @@ test("T6: a merge of the task keeps the totals from before it", async (t) => {
   assert.equal(added(), 2);
   await runner.shutdown();
 });
+
+test("a worker is told its target and own branch, on launch and on resume", async (t) => {
+  const { project, profile } = gitFixture(t);
+  localRemote(project);
+  const specs: SessionSpec[] = [];
+  const adapter = offlineAdapter("pi", async (spec, context) => {
+    specs.push(spec);
+    context.reference({ backend: "pi", sessionFile: "/fixture/session" });
+  });
+  const open = adapter.open;
+  const opened: SessionSpec[] = [];
+  adapter.open = (spec, ...rest) => {
+    opened.push(spec);
+    return open.call(adapter, spec, ...rest);
+  };
+  const runner = new TaskRunner(profile, [adapter]);
+  await runner.discover();
+  const { id: repositoryId } = await runner.registerRepository(project);
+  const task = await runner.startTask({ ...selection, repositoryId, brief: "Fix login" });
+  const delivery = { target: "main", remote: true, branch: "fix-login" };
+  const told = () => opened.map((spec) => spec.role === "worker" && spec.delivery);
+  assert.deepEqual(told(), [delivery]);
+  await runner.shutdown();
+
+  const again = new TaskRunner(profile, [adapter]);
+  await again.discover();
+  await again.resume({ taskId: task.id, generation: 1 });
+  assert.deepEqual(told(), [delivery, delivery]);
+  await again.shutdown();
+});

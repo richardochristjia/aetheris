@@ -32,7 +32,7 @@ import {
   type WorkflowInvocation,
   PI_WORKER_CARD_RULE,
   WORKER_ATTACHMENT_RULE,
-  WORKER_DELIVERY_RULE,
+  deliveryRule,
 } from "./manager";
 import { piReadTools } from "./pi-read-tools";
 import { piWorkflowCommands, PiWorkflow } from "./pi-workflow";
@@ -173,7 +173,7 @@ async function resources(
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [
       ...(spec.role === "worker" && !spec.readOnly
-        ? [WORKER_DELIVERY_RULE, PI_WORKER_CARD_RULE]
+        ? [deliveryRule(spec.delivery), PI_WORKER_CARD_RULE]
         : []),
       ...(canAttach ? [WORKER_ATTACHMENT_RULE] : []),
     ],

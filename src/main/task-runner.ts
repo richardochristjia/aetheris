@@ -63,7 +63,7 @@ import { detectBranch, startPoint, type StartPoint } from "./branches";
 import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { overlapsFor } from "./overlap";
-import { folderOf } from "./repositories";
+import { folderOf, shortBranch } from "./repositories";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, type Task, TaskStore } from "./storage";
 import {
@@ -700,6 +700,7 @@ export class TaskRunner {
         task.mode === "forge"
           ? { ...(await this.sessions.preflightWorkflow(backend)), baseline }
           : undefined;
+      const delivery = await this.delivery(task);
       if (this.closing) return;
       const key = await this.sessions.resume(
         {
@@ -708,6 +709,7 @@ export class TaskRunner {
           generation: next,
           worktree,
           readOnly: task.readOnly,
+          ...(delivery && { delivery }),
           workflow,
           selection: { backend, provider, account, model },
         },
@@ -841,10 +843,22 @@ export class TaskRunner {
     return forge ? await this.sessions.preflightWorkflow(backend) : undefined;
   }
 
+  // Read at each launch: the worker may have left the branch it started on.
+  private async delivery({ target, readOnly, mode, worktree }: Task) {
+    if (!target || readOnly) return;
+    const branch = mode === "ordinary" ? await headRef(worktree).catch(() => "") : "";
+    return {
+      target: shortBranch(target),
+      remote: target.startsWith("refs/remotes/"),
+      ...(branch && { branch: shortBranch(branch) }),
+    };
+  }
+
   // Opens a fresh worker session for a stored task and sends its first prompt.
   private async launch(task: Task, workflow: Awaited<ReturnType<TaskRunner["validateWorker"]>>) {
     try {
       const baseline = workflow ? await evidenceBaseline(task.worktree) : undefined;
+      const delivery = await this.delivery(task);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       if (baseline) this.store.saveBaseline(task.id, task.generation, baseline);
       const { backend, provider, account, model } = task;
@@ -855,6 +869,7 @@ export class TaskRunner {
         generation: task.generation,
         worktree: task.worktree,
         readOnly: task.readOnly,
+        ...(delivery && { delivery }),
         workflow: workflow && { ...workflow, baseline },
         selection: { backend, provider, account, model },
       });

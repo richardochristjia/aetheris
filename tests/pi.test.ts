@@ -27,6 +27,7 @@ import {
   type SessionResume,
   type SessionSpec,
   WORKER_DELIVERY_RULE,
+  deliveryRule,
 } from "../src/main/session/manager";
 import { PiAdapter } from "../src/main/session/pi";
 import { workflowResources } from "../src/main/skills";
@@ -421,7 +422,7 @@ test("First Mate classifies Pi failures without displaying provider details", as
 
 test("Pi gives the delivery and card rules to editing workers only", async (t) => {
   const { manager, client, spec } = await fixture(t);
-  const sent = async (open: Parameters<typeof manager.open>[0]) => {
+  const sent = async (open: Parameters<typeof manager.open>[0], rule?: string) => {
     let input = "";
     client.setResponses([
       (context) => {
@@ -432,11 +433,13 @@ test("Pi gives the delivery and card rules to editing workers only", async (t) =
     const key = await manager.open(open);
     await manager.prompt(key, "go");
     await manager.close(key);
-    return [WORKER_DELIVERY_RULE, PI_WORKER_CARD_RULE].map((rule) =>
-      input.includes(JSON.stringify(rule).slice(1, -1)),
-    );
+    const has = (text: string) => input.includes(JSON.stringify(text).slice(1, -1));
+    if (rule) assert.ok(has(rule));
+    return [WORKER_DELIVERY_RULE, PI_WORKER_CARD_RULE].map(has);
   };
   assert.deepEqual(await sent(spec), [true, true]);
+  const delivery = { target: "development", remote: true };
+  await sent({ ...spec, taskId: "aimed", delivery }, deliveryRule(delivery));
   assert.deepEqual(await sent({ ...spec, taskId: "ro", readOnly: true }), [false, false]);
   assert.deepEqual(
     await sent({ role: "first-mate", taskId: "mate", generation: 1, selection: spec.selection }),
