@@ -758,7 +758,7 @@ export class TaskRunner {
   }
 
   // Checks the selected worker, then returns the Forge workflow when the mode asks for one.
-  private async validateWorker(input: Preparation) {
+  private async validateWorker(input: Omit<Preparation, "base">) {
     const { backend, provider, model, account } = input;
     if (input.readOnly && (input.mode === "forge" || backend === "antigravity"))
       throw new SessionError("Read-only tasks require an ordinary Pi or Claude worker.");
@@ -826,12 +826,18 @@ export class TaskRunner {
     return launched;
   }
 
-  async start(input: Preparation, draftId?: NewTask["draftId"]) {
+  async start(
+    input: Omit<Preparation, "base"> & Pick<NewTask, "base">,
+    draftId?: NewTask["draftId"],
+  ) {
+    const { base } = input;
+    // Every form still sends a base; starting from the working branch replaces this.
+    if (!base) throw new SessionError("Choose a branch, tag or commit to start from.");
     this.preparing++;
     try {
       const workflow = await this.validateWorker(input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      const task = await prepareTask(this.profile, input);
+      const task = await prepareTask(this.profile, { ...input, base });
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       this.store.insert(task);
       this.spend(draftId, task.brief);
@@ -843,7 +849,7 @@ export class TaskRunner {
 
   // Turns an answered question task into an editing task in place: same id, key and worktree.
   private async promote(
-    input: Preparation,
+    input: Omit<Preparation, "base"> & Pick<NewTask, "base">,
     repositoryId: string,
     source: FindingsSource,
     draftId: NewTask["draftId"],

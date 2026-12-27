@@ -309,7 +309,9 @@ export const newTask = selection.extend({
     .min(1)
     .max(512)
     .regex(/^[^-\s][^\s]*$/)
-    .refine((value) => !value.includes("\0")),
+    .refine((value) => !value.includes("\0"))
+    // Absent means the repository's working branch.
+    .optional(),
   brief: z.string().trim().min(1).max(taskBriefLimit),
 });
 export type NewTask = z.infer<typeof newTask>;
