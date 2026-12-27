@@ -7,6 +7,7 @@ import {
   CREW_NAMES,
   forgeUnavailable,
   forgeWorkerPreference,
+  FINDINGS_MARK,
   initialWorkerSelection,
   type NewTaskDraft,
   readWorkerPreference,
@@ -73,15 +74,29 @@ export function NewTaskForm({
       : undefined;
   const over = brief.trim().length - taskBriefLimit;
   // Findings alone are not an instruction.
-  const unwritten = origin && brief.trim().startsWith("Question:\n");
-  const canStart =
-    !loading &&
-    selectedModel &&
-    repository &&
-    brief.trim() &&
-    !unwritten &&
-    over <= 0 &&
-    (mode === "ordinary" || selectedModel.workflow);
+  const unwritten = origin && brief.trim().startsWith(FINDINGS_MARK.trimStart());
+  // Why Start is disabled, the first thing missing.
+  const missing = loading
+    ? "Checking worker connections…"
+    : selection && !selectedModel
+      ? isDefault
+        ? unavailableWorkerPreference
+        : "Selected account or model unavailable. Choose a replacement."
+      : !selectedModel
+        ? workerPreference === "unreadable"
+          ? unreadableWorkerPreference
+          : "Connect a worker to start a task."
+        : blocked
+          ? blocked
+          : !repository
+            ? "Choose a repository."
+            : !brief.trim()
+              ? "Write a brief."
+              : unwritten
+                ? "Write what to change above the findings."
+                : over > 0
+                  ? tooLong(over)
+                  : undefined;
 
   const report = useRef(onChange);
   report.current = onChange;
@@ -185,7 +200,7 @@ export function NewTaskForm({
 
   async function start(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current || !canStart || !selectedModel || !repository) return;
+    if (submitting.current || missing || !selectedModel || !repository) return;
     submitting.current = true;
     setBusy(true);
     setError(undefined);
@@ -214,28 +229,6 @@ export function NewTaskForm({
     }
   }
 
-  // Why Start is disabled, the first thing missing.
-  const missing = loading
-    ? "Checking worker connections…"
-    : selection && !selectedModel
-      ? isDefault
-        ? unavailableWorkerPreference
-        : "Selected account or model unavailable. Choose a replacement."
-      : !selectedModel
-        ? workerPreference === "unreadable"
-          ? unreadableWorkerPreference
-          : "Connect a worker to start a task."
-        : (blocked ?? (mode === "forge" ? unavailable : undefined))
-          ? (blocked ?? unavailable)
-          : !repository
-            ? "Choose a repository."
-            : !brief.trim()
-              ? "Write a brief."
-              : unwritten
-                ? "Write what to change above the findings."
-                : over > 0
-                  ? tooLong(over)
-                  : undefined;
   const status = busy
     ? "Creating worktree and starting session…"
     : (missing ??
@@ -280,7 +273,7 @@ export function NewTaskForm({
               >
                 Refresh
               </button>
-              <button className="hm-cbtn hm-cbtn-primary" type="submit" disabled={!canStart}>
+              <button className="hm-cbtn hm-cbtn-primary" type="submit" disabled={!!missing}>
                 Start task
               </button>
             </CardFooter>

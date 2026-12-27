@@ -339,21 +339,18 @@ export function Home({
   }
   function newTask(draft?: NewTaskDraft) {
     if (closed) setDisplay("compact");
-    const [opened, ...rest] = openDraft(entries, draft);
+    const next = openDraft(entries, draft);
+    const [opened] = next;
     // A blank draft opens on a repository; a choice it already holds stays.
-    const blank =
-      opened.kind === "draft" && !opened.draft?.brief && !opened.draft?.repositoryId
-        ? preferredRepository(repositories, focusRepo?.id, tasks ?? [])
-        : undefined;
-    setEntries([
-      blank && opened.kind === "draft"
-        ? {
-            ...opened,
-            draft: { brief: "", mode: "ordinary", ...opened.draft, repositoryId: blank },
-          }
-        : opened,
-      ...rest,
-    ]);
+    if (opened.kind === "draft" && !opened.draft?.brief && !opened.draft?.repositoryId) {
+      const repositoryId = preferredRepository(repositories, focusRepo?.id, tasks ?? []);
+      if (repositoryId)
+        next[0] = {
+          ...opened,
+          draft: { brief: "", mode: "ordinary", ...opened.draft, repositoryId },
+        };
+    }
+    setEntries(next);
     setBriefFocus(opened.id);
     setCurrent(opened.id);
     setView("stack");
