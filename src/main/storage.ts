@@ -21,7 +21,7 @@ import { attachmentLimits, attachmentSet } from "../shared/session";
 import type { ImageSnapshot } from "./attachments";
 import { CardStore } from "./cards";
 import type { EvidenceBaseline } from "./evidence";
-import { displayName, folderOf, prefixFor } from "./repositories";
+import { displayName, folderOf, prefixFor, shortBranch } from "./repositories";
 
 import { sessionResume } from "./session/manager";
 
@@ -566,9 +566,7 @@ export class TaskStore {
           // A typed base has a target but no start to report.
           if (typeof target === "string" && typeof startedFrom === "string")
             result.start = {
-              // shortcut: a remote name with a slash leaves its tail in the branch name; look the
-              // remote up if someone has one.
-              branch: target.replace(/^refs\/(heads|remotes\/[^/]+)\//, ""),
+              branch: shortBranch(target),
               from: task.shape.startedFrom.unwrap().unwrap().parse(startedFrom),
             };
           if (typeof workflow === "string")

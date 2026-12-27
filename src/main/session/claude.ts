@@ -34,7 +34,7 @@ import {
   type SessionSpec,
   WORKER_ATTACHMENT_RULE,
   WORKER_CARD_RULE,
-  WORKER_DELIVERY_RULE,
+  deliveryRule,
 } from "./manager";
 import { checkGlob, grepGlob, worktreeScope } from "./worktree-scope";
 
@@ -690,7 +690,7 @@ export class ClaudeAdapter implements SessionAdapter {
               type: "preset",
               preset: "claude_code",
               append: [
-                WORKER_DELIVERY_RULE,
+                deliveryRule(spec.delivery),
                 WORKER_CARD_RULE,
                 ...(attach ? [WORKER_ATTACHMENT_RULE] : []),
               ].join("\n\n"),

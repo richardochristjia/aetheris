@@ -35,6 +35,15 @@ export const sessionResume = z.discriminatedUnion("backend", [
 ]);
 export type SessionResume = z.infer<typeof sessionResume>;
 
+/** What an editing worker is told about where its work goes. */
+export interface Delivery {
+  /** The short name of the target branch. */
+  target: string;
+  remote: boolean;
+  /** The worktree's own branch, for ordinary tasks. */
+  branch?: string;
+}
+
 export type SessionSpec = {
   taskId: string;
   generation: number;
@@ -44,6 +53,7 @@ export type SessionSpec = {
       role: "worker";
       worktree: string;
       readOnly?: boolean;
+      delivery?: Delivery;
       workflow?: {
         skillRoots: readonly string[];
         commands?: Workflow["commands"];
@@ -73,6 +83,18 @@ export function attachmentReceiptText(receipt: AttachmentReceipt) {
 // Appended to editing workers' system prompts so a delivery catches up with its target branch.
 export const WORKER_DELIVERY_RULE =
   "Before you push or open a pull request, fetch the branch it targets, merge it into your work, rerun the project's tests and resolve any conflicts. Merge; never rebase or force-push a branch that is already pushed. If a conflict is not yours to settle, stop and name the files.";
+export function deliveryRule(delivery?: Delivery) {
+  if (!delivery) return WORKER_DELIVERY_RULE;
+  const { target, remote, branch } = delivery;
+  // Conditional, so it never reads as an order to push or to open a pull request.
+  const aim = remote
+    ? `This task's target branch is "${target}". If you push or open a pull request, target it, and use it wherever a workflow asks for a base branch.`
+    : `This task's target branch is the local branch "${target}". Use it wherever a workflow asks for a base branch.`;
+  const own = branch
+    ? `You are already on the branch "${branch}", made for this task. Use it and do not create another one.`
+    : "";
+  return [aim, own, WORKER_DELIVERY_RULE].filter(Boolean).join(" ");
+}
 // Appended to editing workers' system prompts so questions and plans land on Aetheris cards, not Lavish pages.
 export const WORKER_CARD_RULE =
   "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user with AskUserQuestion and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";

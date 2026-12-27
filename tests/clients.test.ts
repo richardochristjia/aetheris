@@ -25,6 +25,7 @@ import {
   type SessionResume,
   WORKER_CARD_RULE,
   WORKER_DELIVERY_RULE,
+  deliveryRule,
 } from "../src/main/session/manager";
 import { resolveCommands, workflowResources } from "../src/main/skills";
 import type { SessionEvent } from "../src/shared/session";
@@ -526,6 +527,32 @@ test("Antigravity refuses persistent grants, unsupported roles, workflow and una
     /First Mate/,
   );
   assert.equal(f.loads(), 0);
+});
+
+test("Claude sends ordinary prompts as written and names the target, also after a resume", async () => {
+  const f = mockClaude();
+  const { manager, spec, refs } = await setup(f.adapter);
+  const delivery = { target: "development", remote: true, branch: "fix-login" };
+  const appended = () => {
+    const prompt = f.calls.at(-1)?.systemPrompt;
+    return typeof prompt === "object" && "append" in prompt ? prompt.append : undefined;
+  };
+  const key = await manager.open({ ...spec, delivery });
+  assert.equal(appended(), `${deliveryRule(delivery)}\n\n${WORKER_CARD_RULE}`);
+  await manager.prompt(key, "allow");
+  await manager.close(key);
+  await manager.close(await manager.resume({ ...spec, delivery, generation: 2 }, refs[0]));
+  assert.equal(appended(), `${deliveryRule(delivery)}\n\n${WORKER_CARD_RULE}`);
+
+  assert.match(
+    deliveryRule(delivery),
+    /^This task's target branch is "development"\. If you push .* asks for a base branch\. You are already on the branch "fix-login"/,
+  );
+  assert.match(
+    deliveryRule({ target: "main", remote: false }),
+    /^This task's target branch is the local branch "main"\. Use it wherever a workflow asks for a base branch\. Before you push/,
+  );
+  assert.equal(deliveryRule(), WORKER_DELIVERY_RULE);
 });
 
 test("Claude scopes tools, forwards questions and helpers, and isolates First Mate", async () => {
