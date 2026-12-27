@@ -208,7 +208,9 @@ export function ProposalCard({
             <Avatar agent={crew} size={18} />
             <span>
               {CREW_NAMES[crew]} takes it ·{" "}
-              <span role="status">{over > 0 ? tooLong(over) : status}</span>
+              <span role="status">
+                {over > 0 ? tooLong(over) : worker && !brief ? "Write a brief." : status}
+              </span>
             </span>
           </p>
           <p className="hm-card-crew">

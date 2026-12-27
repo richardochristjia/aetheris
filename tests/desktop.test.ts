@@ -792,6 +792,10 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
   const proposed = card.getByLabel("Proposed work");
   assert.equal(await proposed.inputValue(), ask);
   await checkTextarea(proposed);
+  // An emptied proposal says why Start is disabled.
+  await proposed.fill("");
+  await card.getByRole("status").filter({ hasText: "Write a brief." }).waitFor();
+  await proposed.fill(ask);
   await proposed.fill("Keep these proposal edits");
   await button("Expand cards").click();
   await button("Close cards").click();
