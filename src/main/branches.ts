@@ -64,13 +64,11 @@ export async function remoteGit(
       // The whole group has already gone.
     }
   };
-  let stopping = false;
+  let force: NodeJS.Timeout | undefined;
   const stop = () => {
-    if (stopping) return;
-    stopping = true;
+    if (force) return;
     kill("SIGTERM");
-    // Also after `git` itself has gone: a child of it may ignore the first signal.
-    setTimeout(kill, 1000, "SIGKILL").unref();
+    force = setTimeout(kill, 1000, "SIGKILL");
   };
   const limit = setTimeout(stop, timeout);
   signal?.addEventListener("abort", stop);
@@ -78,11 +76,14 @@ export async function remoteGit(
     // `exit`, not `close`: a background `ssh` master can hold the pipes open for minutes.
     const [code] = await once(child, "exit");
     await Promise.race([closed, delay(500, undefined, { ref: false })]);
+    // What is left of the group ignored the first signal. Now, because a quit ends this process.
+    if (force) kill("SIGKILL");
     signal?.throwIfAborted();
     if (code !== 0) throw new RemoteError(stderr);
     return stdout;
   } finally {
     clearTimeout(limit);
+    clearTimeout(force);
     signal?.removeEventListener("abort", stop);
     child.stdout.destroy();
     child.stderr.destroy();

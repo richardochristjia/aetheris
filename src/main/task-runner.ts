@@ -190,6 +190,8 @@ export class TaskRunner {
   private readonly spent = new Set<string>();
   // Two starts at once in one repository share one fetch.
   private readonly fetches = new Map<string, Promise<StartPoint>>();
+  // Git that may talk to a remote. A quit waits for it, so none of its processes stay behind.
+  private readonly remoteWork = new Set<Promise<unknown>>();
   private connections: Connection[] = [];
   private preparing = 0;
   private readonly preparingFindings = new Set<string>();
@@ -244,8 +246,19 @@ export class TaskRunner {
 
   private async findBranch({ path, branch }: Repository, network: boolean) {
     if (branch !== null) return false;
-    const found = await detectBranch(path, { network, signal: this.cancelReads.signal });
+    const found = await this.tracked(
+      detectBranch(path, { network, signal: this.cancelReads.signal }),
+    );
     return !this.closing && !!found && this.storeBranch(path, found);
+  }
+
+  private async tracked<T>(work: Promise<T>) {
+    this.remoteWork.add(work);
+    try {
+      return await work;
+    } finally {
+      this.remoteWork.delete(work);
+    }
   }
 
   // Only over an empty value: another detection or the user may have set it meanwhile.
@@ -794,10 +807,11 @@ export class TaskRunner {
     const repository = this.store.repositories().find((r) => r.id === id);
     if (!repository) throw new SessionError("Unknown repository");
     const signal = this.cancelReads.signal;
-    const name =
+    const name = await this.tracked(
       branch === null
-        ? await detectBranch(repository.path, { network: true, signal })
-        : await checkBranch(repository.path, branch, { signal });
+        ? detectBranch(repository.path, { network: true, signal })
+        : checkBranch(repository.path, branch, { signal }),
+    );
     // The remote was not reached or names no default: the stored branch stays.
     if (name === null)
       throw new SessionError(
@@ -949,7 +963,7 @@ export class TaskRunner {
     try {
       const workflow = await this.validateWorker(input);
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
-      const { task, branch } = await this.prepare(input);
+      const { task, branch } = await this.tracked(this.prepare(input));
       if (this.closing) throw new SessionError("Aetheris is shutting down.");
       this.store.insert(task);
       // Only now does an unregistered repository have a row.
@@ -1064,8 +1078,8 @@ export class TaskRunner {
     const keys = [...this.current.values()];
     await Promise.allSettled(keys.map((key) => this.sessions.close(key)));
     await Promise.allSettled(this.retiring.values());
-    // A stopped read still has its copied index to remove, and a fetch its processes to end.
-    await Promise.allSettled([...this.reads.values(), ...this.fetches.values()]);
+    // A stopped read still has its copied index to remove, and a call to a remote its processes to end.
+    await Promise.allSettled([...this.reads.values(), ...this.remoteWork]);
     this.store.interruptRunning();
     this.store.close();
   }
