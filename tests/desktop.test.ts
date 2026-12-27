@@ -831,6 +831,7 @@ test("desktop: Xenon proposes a task, nothing starts until Start, and Start crea
       [`${repository.prefix}-1`, "he", "Earlier work"],
     ],
   );
+  assert.deepEqual(tasks[0].start, { branch: "main", from: "local" });
   assert.equal(git(payroll, "worktree", "list").split("\n").length, 3);
   // Both ordinary tasks were on their own branch when the worker opened.
   assert.deepEqual((await readFile(branches, "utf8")).trim().split("\n"), [

@@ -1930,6 +1930,9 @@ test("T6: a merge of the task keeps the totals from before it", async (t) => {
   for (let i = 0; i < 100 && added() !== 2; i++) await sleep(20);
   assert.equal(added(), 2);
   git(worktree, "push", "-q", "origin", "HEAD:refs/heads/work");
+  writeFileSync(join(teammate, "theirs.txt"), "theirs\n");
+  git(teammate, "add", "theirs.txt");
+  git(teammate, "commit", "-qm", "Theirs");
   git(teammate, "fetch", "-q", "origin");
   git(teammate, "merge", "-q", "--no-ff", "--no-edit", "origin/work");
   git(teammate, "push", "-q", "origin", "main");
