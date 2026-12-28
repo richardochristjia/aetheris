@@ -18,7 +18,7 @@ export const hasStoredAnswer = (task: TaskSummary) =>
 /** What a task has open for the user. Decisions count as waiting even when their card is hidden. */
 export function openFor(
   task: TaskSummary,
-): { label: string; decision: boolean; hidden: boolean } | undefined {
+): { label: string; decision: boolean; hidden: boolean; ref?: string } | undefined {
   const live = task.conversation;
   // A Continue on its way still has its old cards in the store: the task is working.
   if (!live && task.state === "starting") return;
@@ -27,6 +27,7 @@ export function openFor(
   const found = (label: string, decision: boolean, ref?: string) => ({
     label,
     decision,
+    ref,
     hidden: !!task.cards?.find((card) => card.ref === ref)?.hidden,
   });
   if (live?.review) return found("Review in Lavish", true);
@@ -54,18 +55,13 @@ export interface Waiting {
   cards: string[];
 }
 
-// The cards behind `openFor`'s answer, in its order: an end card and a reply are one arrival.
+// Every open offer, else the one card behind `openFor`'s answer.
 function cardRefs(task: TaskSummary) {
   const live = task.conversation;
-  const view = live ?? task.saved;
-  const offers = view?.offers.map(cardRef) ?? [];
+  const offers = (live ?? task.saved)?.offers.map(cardRef) ?? [];
   // The review carries its own ref, so one that replaces it counts as new.
   if (live?.review) return [`review:${cardRef(live.review)}`, ...offers];
-  if (offers.length) return offers;
-  const end = endCard(task);
-  if (end && (hasStoredAnswer(task) || task.state === "failed" || task.state === "interrupted"))
-    return [end.ref];
-  return [view?.reply ? cardRef(view.reply) : "session"];
+  return offers.length ? offers : [openFor(task)?.ref ?? "session"];
 }
 
 export function waiting(tasks: readonly TaskSummary[]): Waiting {
