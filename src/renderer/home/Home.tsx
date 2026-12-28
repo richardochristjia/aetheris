@@ -561,6 +561,8 @@ export function Home({
     if (oldest) showCard(oldest.task.id);
     else if (last) open(last.id);
   }, [showWaiting, live, registryLoaded]);
+  const autoAllowed = (task: TaskSummary) =>
+    repositories.find((r) => r.name === task.repository)?.actionPermissionMode === "auto-allow";
   // A crewmate opens its record, as its Tasks row does.
   const openCrew = (taskId: string) => open(taskId);
 
@@ -593,6 +595,7 @@ export function Home({
           onShowCard={waits ? () => showCard(task.id) : undefined}
           draftOf={(ref) => draftOf(task.id, ref)}
           asked={card.asked}
+          autoAllowed={autoAllowed(task)}
           onAutoAllow={() => onSettings("repositories")}
         />
       );
@@ -633,6 +636,7 @@ export function Home({
           answered: (text) => markSent(card, text),
           open: () => open(card.task.id, card.id),
           autoAllow: () => onSettings("repositories"),
+          autoAllowed: autoAllowed(card.task),
           draftFromFindings: newTask,
         }}
       />

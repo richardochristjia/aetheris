@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { CardBody } from "../src/renderer/home/CardBody";
+import { AutoAllowNote } from "../src/renderer/home/PermissionCall";
 import { Session } from "../src/renderer/Session";
 import { TasksPanel } from "../src/renderer/home/TasksPanel";
 import { helperTree } from "../src/renderer/task-labels";
@@ -1271,6 +1272,13 @@ test("a permission card shows the command line, the complete call and the three 
   assert.match(html, /turn on <button type="button" class="hm-link">Auto-allow<\/button>/);
   assert.match(html, /every task in alpha/);
   assert.doesNotMatch(html, unconfirmed);
+});
+
+test("a card does not say to turn on Auto-allow when it is on", () => {
+  const note = { repository: "alpha", on: true, onAutoAllow() {} };
+  const html = renderToStaticMarkup(createElement(AutoAllowNote, note));
+  assert.match(html, /Auto-allow is on for alpha\. This request came before it/);
+  assert.doesNotMatch(html, /turn on/);
 });
 
 test("a path inside the worktree shows without it, only in the command line", () => {

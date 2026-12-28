@@ -60,6 +60,7 @@ export function Session({
   task,
   onShowCard,
   draftOf,
+  autoAllowed,
   onAutoAllow,
   header,
   notices,
@@ -67,6 +68,7 @@ export function Session({
   task: TaskSummary;
   onShowCard?: () => void;
   draftOf: (ref: string) => DraftHandle;
+  autoAllowed?: boolean;
   onAutoAllow: () => void;
   header: ReactNode;
   notices: ReactNode;
@@ -251,7 +253,11 @@ export function Session({
             }
             note={
               decision?.kind === "permission" && (
-                <AutoAllowNote repository={task.repository} onAutoAllow={onAutoAllow} />
+                <AutoAllowNote
+                  repository={task.repository}
+                  on={autoAllowed}
+                  onAutoAllow={onAutoAllow}
+                />
               )
             }
           >
