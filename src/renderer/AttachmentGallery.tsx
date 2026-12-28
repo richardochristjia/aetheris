@@ -95,6 +95,8 @@ function AttachmentViewer({
       trigger.focus();
     };
   }, [trigger]);
+  // A click on the menu-bar count opens a card, which this would cover.
+  useEffect(() => window.aetheris.onShowWaiting(close), [close]);
   // Portal keeps the viewer outside the scrolling card and the inert app root.
   return createPortal(
     <div className="attachment-layer">
