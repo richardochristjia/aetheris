@@ -598,7 +598,6 @@ export function CardBody({
   const saidBefore = card.kind === "failure" || cause !== undefined;
   const problem =
     error ?? card.task.refusal ?? (card.saved && !saidBefore ? card.task.issue : undefined);
-  const alert = problem && <p role="alert">{problem}</p>;
 
   return (
     <article
@@ -732,17 +731,8 @@ export function CardBody({
           api.sent ? undefined : (
             <CardFooter
               leading={leading}
-              // A fragment is always truthy: only a note may make one.
-              feedback={
-                note ? (
-                  <>
-                    {alert}
-                    {note}
-                  </>
-                ) : (
-                  alert
-                )
-              }
+              feedback={problem && <p role="alert">{problem}</p>}
+              note={note}
             >
               {next}
             </CardFooter>
