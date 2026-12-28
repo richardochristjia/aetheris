@@ -113,8 +113,9 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
     timer = undefined;
     try {
       const next = waiting(runner.list());
-      if (JSON.stringify(next) === sent) return;
-      sent = JSON.stringify(next);
+      const json = JSON.stringify(next);
+      if (json === sent) return;
+      sent = json;
       process.parentPort.postMessage({ waiting: next });
     } catch {
       // The count keeps its last value until the next change.
