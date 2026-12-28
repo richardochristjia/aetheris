@@ -100,8 +100,8 @@ export function NewTaskForm({
 
   const chosen = useRef(project);
   chosen.current = project;
-  /** Counts the user's own changes to the repository and base. */
-  const edits = useRef(0);
+  /** Counts the user's own repository choices, a started registration included. */
+  const picks = useRef(0);
   const report = useRef(onChange);
   report.current = onChange;
   // Before the paint, so Home stores the words with the keystroke: the window can close any time.
@@ -191,14 +191,14 @@ export function NewTaskForm({
 
   async function pick() {
     setError(undefined);
-    const edit = ++edits.current;
+    const turn = ++picks.current;
     try {
       const added = await window.aetheris.registerRepository();
       if (added) {
-        // The form stays usable while the remote is asked: what the user set meanwhile wins.
-        const edited = edits.current !== edit;
-        if (!edited && chosen.current !== added.id) setBase(undefined);
-        await reload(edited && chosen.current ? undefined : added.id);
+        // The form stays usable while the remote is asked, and a repository picked meanwhile wins.
+        const picked = picks.current !== turn && chosen.current;
+        if (!picked && chosen.current !== added.id) setBase(undefined);
+        await reload(picked ? undefined : added.id);
       }
     } catch (reason) {
       setError(errorText(reason, "Could not register the repository. Try again."));
@@ -294,7 +294,7 @@ export function NewTaskForm({
                 value={project ?? ""}
                 disabled={!!origin}
                 onChange={(event) => {
-                  edits.current++;
+                  picks.current++;
                   setProject(event.target.value || undefined);
                   setBase(undefined);
                 }}
@@ -316,10 +316,7 @@ export function NewTaskForm({
                 value={base ?? repository?.branch ?? ""}
                 placeholder={repository?.branch ?? "default branch"}
                 disabled={!!origin}
-                onChange={(event) => {
-                  edits.current++;
-                  setBase(event.target.value);
-                }}
+                onChange={(event) => setBase(event.target.value)}
               />
             </label>
           </div>
