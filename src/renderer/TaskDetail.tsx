@@ -51,6 +51,7 @@ export function TaskDetail({
   onShowCard,
   draftOf,
   asked,
+  autoAllowed,
   onAutoAllow,
 }: {
   task: TaskSummary;
@@ -59,6 +60,8 @@ export function TaskDetail({
   draftOf: (ref: string) => DraftHandle;
   /** When a search result last asked this record to show its cards. */
   asked?: number;
+  /** Auto-allow is on for the task's repository. */
+  autoAllowed?: boolean;
   /** Open Settings at the repositories, where Auto-allow is. */
   onAutoAllow: () => void;
 }) {
@@ -155,6 +158,7 @@ export function TaskDetail({
           task={task}
           onShowCard={onShowCard}
           draftOf={draftOf}
+          autoAllowed={autoAllowed}
           onAutoAllow={onAutoAllow}
           header={header}
           notices={notices}

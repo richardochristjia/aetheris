@@ -48,6 +48,8 @@ export interface CardApi extends DraftHandle {
   open(): void;
   /** Open Settings at the repositories, where Auto-allow is. */
   autoAllow(): void;
+  /** Auto-allow is on for the task's repository. */
+  autoAllowed?: boolean;
   draftFromFindings(draft: NewTaskDraft): void;
 }
 
@@ -448,7 +450,13 @@ export function CardBody({
           </button>
         </>
       );
-      note = <AutoAllowNote repository={card.task.repository} onAutoAllow={api.autoAllow} />;
+      note = (
+        <AutoAllowNote
+          repository={card.task.repository}
+          on={api.autoAllowed}
+          onAutoAllow={api.autoAllow}
+        />
+      );
       break;
     }
     case "check-in": {

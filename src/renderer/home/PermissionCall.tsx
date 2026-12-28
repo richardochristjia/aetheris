@@ -64,11 +64,21 @@ export function PermissionCall({
 /** The way out of repeated asking, on the card and in the record. */
 export function AutoAllowNote({
   repository,
+  on,
   onAutoAllow,
 }: {
   repository: string;
+  /** Auto-allow is on already: it answers later requests, not this one. */
+  on?: boolean;
   onAutoAllow: () => void;
 }) {
+  if (on)
+    return (
+      <p className="hm-allow-note">
+        Auto-allow is on for {repository}. This request came before it, so it still needs your
+        answer.
+      </p>
+    );
   return (
     <p className="hm-allow-note">
       Allow all lasts until this session ends. To stop asking for every task in {repository}, turn
