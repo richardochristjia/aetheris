@@ -64,6 +64,24 @@ export function App() {
     window.aetheris.setSetting({ key: "crewLabels", value: next }).catch(() => {});
   }
 
+  // A click on the menu-bar count: close Settings and let Home open the oldest waiting card.
+  const [showWaiting, setShowWaiting] = useState(false);
+  useEffect(() => {
+    const take = () =>
+      window.aetheris
+        .takeShowWaiting()
+        .then((asked) => {
+          if (!asked) return;
+          setSettings(undefined);
+          setRev((n) => n + 1);
+          setShowWaiting(true);
+        })
+        .catch(() => {});
+    const unsubscribe = window.aetheris.onShowWaiting(take);
+    void take();
+    return unsubscribe;
+  }, []);
+
   useEffect(() => {
     // Coalesce streaming updates. Never let a slow earlier snapshot replace a newer decision.
     let disposed = false;
@@ -116,6 +134,8 @@ export function App() {
             panels={panels}
             onPanels={changePanels}
             rev={rev}
+            showWaiting={showWaiting}
+            onWaitingShown={() => setShowWaiting(false)}
             onSettings={(section) => setSettings(section ?? "appearance")}
           />
         ) : (

@@ -23,6 +23,8 @@ import {
   settingKey,
   settingWrite,
 } from "../shared/contracts";
+import type { Waiting } from "../shared/waiting";
+import { bounce, comeForward, inFront, leave, showCount } from "./attention";
 import type { Command, Reply, Request, Results } from "./worker";
 
 const page = join(import.meta.dirname, "../renderer/index.html");
@@ -61,7 +63,7 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   "set-repository-branch": 45_000,
 };
 
-function startWorker(onChanged: () => void) {
+function startWorker(onChanged: () => void, onWaiting: (next: Waiting) => void) {
   const child = utilityProcess.fork(
     join(import.meta.dirname, "worker.js"),
     [app.getPath("userData")],
@@ -72,13 +74,15 @@ function startWorker(onChanged: () => void) {
   let nextId = 0;
   let exited = false;
   const pending = new Map<number, (reply: Reply) => void>();
-  child.on("message", (reply: Reply | "changed") => {
+  child.on("message", (reply: Reply | { waiting: Waiting } | "changed") => {
     if (reply === "changed") onChanged();
+    else if ("waiting" in reply) onWaiting(reply.waiting);
     else pending.get(reply.id)?.(reply);
   });
   child.on("exit", () => {
     exited = true;
     onChanged();
+    onWaiting({ tasks: 0, cards: [] });
     for (const [id, done] of pending) done({ id, error: "Local worker stopped." });
   });
 
@@ -108,12 +112,23 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else void app.whenReady().then(start);
 
 function start() {
-  const worker = startWorker(() => {
-    if (window && !window.isDestroyed()) window.webContents.send("tasks:changed");
-  });
   let quitting = false;
   let allowQuit = false;
   let window: BrowserWindow;
+  // A menu-bar click that no window has taken yet.
+  let showWaiting = false;
+  // The cards that waited before; absent until the first message, so nothing bounces at launch.
+  let waited: Set<string> | undefined;
+  const worker = startWorker(
+    () => {
+      if (window && !window.isDestroyed()) window.webContents.send("tasks:changed");
+    },
+    (next) => {
+      showCount(next.tasks, openWaiting);
+      if (waited && !inFront()) for (const card of next.cards) if (!waited.has(card)) bounce();
+      waited = new Set(next.cards);
+    },
+  );
 
   function validate(
     event: Electron.IpcMainInvokeEvent,
@@ -331,15 +346,35 @@ function start() {
     if (!input.success) throw new Error("Invalid draft.");
     return worker.request({ type: "save-draft", input: input.data });
   });
+  ipcMain.handle("waiting:take", (event, ...args) => {
+    validate(event, args.length, 0, true);
+    const asked = showWaiting;
+    showWaiting = false;
+    return asked;
+  });
   window = openWindow();
   app.on("window-all-closed", () => {
-    // The worker belongs to the app, independent of the window's lifetime.
+    // The worker belongs to the app, independent of the window's lifetime. The app hides, because
+    // macOS ignores a Dock bounce while it is active.
+    if (!quitting) leave();
   });
   function activate() {
     if (quitting) return;
+    comeForward();
     if (window.isDestroyed()) {
       window = openWindow();
-    } else window.focus();
+      return;
+    }
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+  // A click on the menu-bar count. A window still loading asks for it when it mounts.
+  function openWaiting() {
+    if (quitting) return;
+    showWaiting = true;
+    activate();
+    window.webContents.send("waiting:show");
   }
   app.on("activate", activate);
   app.on("second-instance", activate);
@@ -347,6 +382,8 @@ function start() {
   async function confirmQuit() {
     const active = await worker.request({ type: "busy" }).catch(() => null);
     if (active !== false) {
+      // A hidden app without a window would show this box to nobody.
+      comeForward();
       const choice = await dialog.showMessageBox({
         type: "warning",
         message: active
@@ -357,7 +394,10 @@ function start() {
         defaultId: 0,
         cancelId: 0,
       });
-      if (choice.response !== 1) return;
+      if (choice.response !== 1) {
+        if (window.isDestroyed()) leave();
+        return;
+      }
     }
     await worker.request({ type: "shutdown" }).catch(() => {
       // Recovery will reconcile stale rows if the worker is no longer responding.

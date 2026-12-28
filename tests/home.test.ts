@@ -8,6 +8,7 @@ import { CardBody } from "../src/renderer/home/CardBody";
 import { Session } from "../src/renderer/Session";
 import { TasksPanel } from "../src/renderer/home/TasksPanel";
 import { helperTree } from "../src/renderer/task-labels";
+import { waiting } from "../src/shared/waiting";
 import { parseReport } from "../src/renderer/home/result-report";
 import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
 import {
@@ -1577,6 +1578,48 @@ test("only another repository dims, and only while a focus is set", () => {
   assert.equal(isDimmed(null, "alpha"), false);
   assert.equal(isDimmed("alpha", "alpha"), false);
   assert.equal(isDimmed("alpha", "beta"), true);
+});
+
+test("what waits is what Home counts, one ref for each arrival", () => {
+  const reply = { id: "r", revision: 1 };
+  const cut = summary({
+    readOnly: true,
+    answer: "Saved",
+    state: "interrupted",
+    saved: { offers: [], reply, text: "Saved" },
+    cards: [{ ref: "end:1", kind: "end", hidden: false, at: 5 }],
+  });
+  const reviewing = (id: string) =>
+    summary({ conversation: { offers: [], review: { id, revision: 1 } } as never });
+  const review = reviewing("a");
+  const tasks = [
+    summary(),
+    summary({ state: "completed" }),
+    withOffers(summary(), offer("p", "permission"), offer("q", "question")),
+    summary({ state: "interrupted", saved: { offers: [offer("s", "question")], text: "" } }),
+    summary({
+      state: "starting",
+      saved: { offers: [offer("x", "question")], text: "" },
+    }),
+    summary({ state: "awaiting-input" }),
+    withReply(summary()),
+    delivered({}, true),
+    cut,
+    review,
+  ];
+  assert.equal(waiting(tasks).tasks, countTasks(tasks).waiting);
+  const refs = (task: TaskSummary) => waiting([task]).cards;
+  assert.deepEqual(refs(tasks[2]), [`${tasks[2].id}:p:1`, `${tasks[2].id}:q:1`]);
+  assert.deepEqual(refs(tasks[3]), [`${tasks[3].id}:s:1`]);
+  assert.deepEqual(refs(tasks[4]), []);
+  assert.deepEqual(refs(tasks[5]), [`${tasks[5].id}:session`]);
+  assert.deepEqual(refs(cut), [`${cut.id}:end:1`]);
+  assert.deepEqual(refs(review), [`${review.id}:review:a:1`]);
+  // A review that replaces another one is a new arrival.
+  assert.notDeepEqual(refs({ ...review, conversation: reviewing("b").conversation }), refs(review));
+  // A check-in that turns into its result keeps its ref: no second arrival.
+  const task = withReply(summary());
+  assert.deepEqual(refs({ ...task, diff }), refs(task));
 });
 
 test("countTasks splits waiting, working and idle", () => {

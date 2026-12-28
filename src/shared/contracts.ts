@@ -373,6 +373,10 @@ export interface DesktopBridge {
   askHome(input: HomeAsk): Promise<HomeReply>;
   startTask(details: NewTask): Promise<TaskSummary>;
   onTasksChanged(listener: () => void): () => void;
+  /** The menu-bar count was clicked. */
+  onShowWaiting(listener: () => void): () => void;
+  /** Whether a click waits to be shown; asking takes it. */
+  takeShowWaiting(): Promise<boolean>;
   listTasks(): Promise<TaskSummary[]>;
   readAttachment(input: AttachmentRequest): Promise<string | null>;
   resume(input: ResumeRequest): Promise<void>;
