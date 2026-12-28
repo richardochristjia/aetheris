@@ -4843,11 +4843,15 @@ async function launchPermissions(t: TestContext) {
   return launched;
 }
 
-/** Presses ⌘1 inside the page the moment `selector` shows, or is gone. Call it before the cause. */
-const pressOneWhen = (page: Page, selector: string, shows: boolean) =>
-  page.evaluate(
-    ([selector, shows]) =>
-      new Promise<void>((resolve) => {
+/**
+ * Makes the page press ⌘1 the moment `selector` shows, or is gone. Await it before the cause, then
+ * await what it returns: that settles once ⌘1 was pressed.
+ */
+async function armOne(page: Page, selector: string, shows: boolean) {
+  const armed = await page.evaluateHandle(
+    ([selector, shows]) => ({
+      pressed: new Promise<void>((resolve, reject) => {
+        setTimeout(() => reject(new Error(`${selector} did not change`)), 10_000);
         new MutationObserver((_, watch) => {
           if (!!document.querySelector(selector) !== shows) return;
           watch.disconnect();
@@ -4857,8 +4861,11 @@ const pressOneWhen = (page: Page, selector: string, shows: boolean) =>
           resolve();
         }).observe(document.body, { subtree: true, childList: true });
       }),
+    }),
     [selector, shows] as const,
   );
+  return () => armed.evaluate(({ pressed }) => pressed);
+}
 
 /**
  * Answers with Allow, then, in the page and `delay` after the next command shows with a button that
@@ -4952,7 +4959,8 @@ test("desktop: Enter in Why not? denies no command that just came to the front",
   // Inside the page: a round trip could take longer than the half second.
   await page.locator(".hm-stack").evaluate(
     (el) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
+        setTimeout(() => reject(new Error("no next command")), 10_000);
         const first = el.querySelector("pre.hm-command")?.textContent;
         new MutationObserver((_, watch) => {
           const now = el.querySelector("pre.hm-command")?.textContent;
@@ -4989,9 +4997,9 @@ test("desktop: ⌘1 answers nothing behind Search, nor as soon as Search closes"
   await page.waitForTimeout(600);
   assert.equal(await openOffers(page), 2);
 
-  const pressed = pressOneWhen(page, "dialog.hm-search", false);
+  const pressed = await armOne(page, "dialog.hm-search", false);
   await page.keyboard.press("Escape");
-  await pressed;
+  await pressed();
   await page.waitForTimeout(800);
   assert.equal(await openOffers(page), 2);
   await page.keyboard.press("Meta+1");
@@ -5009,9 +5017,9 @@ test("desktop: ⌘1 twice on Review answers does not send them unread", async (t
   await page.keyboard.press("Meta+1");
   await card.getByLabel("Answer to question 3").fill("keep it opaque");
 
-  const pressed = pressOneWhen(page, ".hm-review", true);
+  const pressed = await armOne(page, ".hm-review", true);
   await page.keyboard.press("Meta+1");
-  await pressed;
+  await pressed();
   await page.waitForTimeout(800);
   await card.getByText("Check your answers").waitFor();
   const text = () =>
