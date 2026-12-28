@@ -100,6 +100,8 @@ export function NewTaskForm({
 
   const chosen = useRef(project);
   chosen.current = project;
+  /** Counts the user's own changes to the repository and base. */
+  const edits = useRef(0);
   const report = useRef(onChange);
   report.current = onChange;
   // Before the paint, so Home stores the words with the keystroke: the window can close any time.
@@ -189,12 +191,14 @@ export function NewTaskForm({
 
   async function pick() {
     setError(undefined);
+    const edit = ++edits.current;
     try {
       const added = await window.aetheris.registerRepository();
       if (added) {
-        // It is listed while its remote is still asked, so a base may already be typed for it.
-        if (chosen.current !== added.id) setBase(undefined);
-        await reload(added.id);
+        // The form stays usable while the remote is asked: what the user set meanwhile wins.
+        const edited = edits.current !== edit;
+        if (!edited && chosen.current !== added.id) setBase(undefined);
+        await reload(edited && chosen.current ? undefined : added.id);
       }
     } catch (reason) {
       setError(errorText(reason, "Could not register the repository. Try again."));
@@ -290,6 +294,7 @@ export function NewTaskForm({
                 value={project ?? ""}
                 disabled={!!origin}
                 onChange={(event) => {
+                  edits.current++;
                   setProject(event.target.value || undefined);
                   setBase(undefined);
                 }}
@@ -311,7 +316,10 @@ export function NewTaskForm({
                 value={base ?? repository?.branch ?? ""}
                 placeholder={repository?.branch ?? "default branch"}
                 disabled={!!origin}
-                onChange={(event) => setBase(event.target.value)}
+                onChange={(event) => {
+                  edits.current++;
+                  setBase(event.target.value);
+                }}
               />
             </label>
           </div>

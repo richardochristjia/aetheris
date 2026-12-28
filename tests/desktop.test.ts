@@ -1884,6 +1884,41 @@ test("desktop: New task opens on a repository whose remote is still asked, and k
   for (const socket of sockets) socket.destroy();
   await page.waitForTimeout(1500);
   assert.equal(await base.inputValue(), "baseline");
+
+  // Another repository picked while the remote is asked is not replaced.
+  const other = join(profile, "other");
+  mkdirSync(other);
+  git(other, "init", "-q", "-b", "main");
+  git(other, "config", "user.name", "Fixture");
+  git(other, "config", "user.email", "fixture@example.invalid");
+  git(other, "commit", "-qm", "Initial", "--allow-empty");
+  git(other, "remote", "add", "origin", `http://127.0.0.1:${port}/x.git`);
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, other);
+  const picked = () => repository.locator("option:checked").textContent();
+  const registerOther = async (meanwhile: () => Promise<void>) => {
+    const asked = sockets.length;
+    await button("Register…").click();
+    await repository.locator("option", { hasText: "other" }).waitFor({ state: "attached" });
+    await meanwhile();
+    for (let i = 0; i < 100 && sockets.length === asked; i++) await page.waitForTimeout(50);
+    assert.equal(sockets.length, asked + 1);
+    for (const socket of sockets) socket.destroy();
+    await page.waitForTimeout(1500);
+  };
+  await registerOther(async () => {
+    await repository.selectOption({ label: "other" });
+    await repository.selectOption({ label: "Sample project" });
+  });
+  assert.equal(await picked(), "Sample project");
+  await registerOther(() => base.fill("baseline"));
+  assert.equal(await picked(), "Sample project");
+  assert.equal(await base.inputValue(), "baseline");
+  // Left alone, the form takes the registered one, without the base typed for the last one.
+  await registerOther(async () => {});
+  assert.equal(await picked(), "other");
+  assert.equal(await base.inputValue(), "");
   await app.close();
 });
 
