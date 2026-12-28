@@ -512,6 +512,7 @@ export function Home({
           onShowCard={waits ? () => showCard(task.id) : undefined}
           draftOf={(ref) => draftOf(task.id, ref)}
           asked={card.asked}
+          onAutoAllow={() => onSettings("repositories")}
         />
       );
     }
@@ -550,6 +551,7 @@ export function Home({
           thread: thread[card.task.id] ?? [],
           answered: (text) => markSent(card, text),
           open: () => open(card.task.id, card.id),
+          autoAllow: () => onSettings("repositories"),
           draftFromFindings: newTask,
         }}
       />

@@ -7,6 +7,7 @@ import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
 import { type DraftHandle, pickedWords } from "./home/drafts";
 import { CREW_NAMES, clockTime } from "./home/model";
+import { AutoAllowNote, PermissionCall, shown } from "./home/PermissionCall";
 import { endCard, errorText, openFor } from "./task-labels";
 
 function useRequest(activeDecision?: string) {
@@ -39,7 +40,7 @@ const offerKey = ({ id, revision }: Offer) => JSON.stringify([id, revision]);
 function decisionLabel(offer: Offer) {
   switch (offer.kind) {
     case "permission":
-      return `Allow ${offer.tool}?`;
+      return `Allow ${shown(offer.tool)}?`;
     case "plan":
       return "Review plan";
     case "question":
@@ -51,12 +52,14 @@ export function Session({
   task,
   onShowCard,
   draftOf,
+  onAutoAllow,
   header,
   notices,
 }: {
   task: TaskSummary;
   onShowCard?: () => void;
   draftOf: (ref: string) => DraftHandle;
+  onAutoAllow: () => void;
   header: ReactNode;
   notices: ReactNode;
 }) {
@@ -123,6 +126,15 @@ export function Session({
       setNotice(action === "steer" ? "Direction sent." : "Follow-up queued.");
     }
   }
+
+  function allow({ id, revision }: Offer, all?: true) {
+    return respond({ id, revision, kind: "permission", allow: true, ...(all && { all }) });
+  }
+
+  const status =
+    error ||
+    (task.refusal && <p role="alert">{task.refusal}</p>) ||
+    (notice && <p role="status">{notice}</p>);
 
   return (
     <section className="hm-frame-form" aria-label="Session" aria-busy={busy}>
@@ -225,10 +237,16 @@ export function Session({
                 </>
               )
             }
+            // A fragment is always truthy: only a permission may make one.
             feedback={
-              error ||
-              (task.refusal && <p role="alert">{task.refusal}</p>) ||
-              (notice && <p role="status">{notice}</p>)
+              decision?.kind === "permission" ? (
+                <>
+                  {status}
+                  <AutoAllowNote repository={task.repository} onAutoAllow={onAutoAllow} />
+                </>
+              ) : (
+                status
+              )
             }
           >
             {canShowCard && (
@@ -254,21 +272,24 @@ export function Session({
             )}
             {decision &&
               (decision.kind === "permission" ? (
-                <button
-                  type="button"
-                  className="hm-cbtn hm-cbtn-primary"
-                  disabled={busy}
-                  onClick={() =>
-                    respond({
-                      id: decision.id,
-                      revision: decision.revision,
-                      kind: "permission",
-                      allow: true,
-                    })
-                  }
-                >
-                  Allow once
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="hm-cbtn"
+                    disabled={busy}
+                    onClick={() => allow(decision, true)}
+                  >
+                    Allow all for this task
+                  </button>
+                  <button
+                    type="button"
+                    className="hm-cbtn hm-cbtn-primary"
+                    disabled={busy}
+                    onClick={() => allow(decision)}
+                  >
+                    Allow
+                  </button>
+                </>
               ) : decision.kind === "plan" ? (
                 <>
                   <button type="submit" form={formId} className="hm-cbtn" disabled={busy || !note}>
@@ -376,6 +397,7 @@ export function Session({
           <DecisionBody
             key={decisionKey}
             offer={decision}
+            worktree={conversation?.worktree}
             formId={formId}
             busy={busy}
             text={draft}
@@ -463,6 +485,7 @@ function LiveStrip({ task }: { task: TaskSummary }) {
 
 function DecisionBody({
   offer,
+  worktree,
   formId,
   busy,
   text,
@@ -470,6 +493,7 @@ function DecisionBody({
   onSubmit,
 }: {
   offer: Offer;
+  worktree?: string;
   formId: string;
   busy: boolean;
   text: string;
@@ -496,8 +520,8 @@ function DecisionBody({
     <fieldset className="decision" disabled={busy}>
       {offer.kind === "permission" ? (
         <>
-          <h3>Allow {offer.tool}?</h3>
-          <pre className="message">{offer.detail}</pre>
+          <h3>Allow {shown(offer.tool)}?</h3>
+          <PermissionCall tool={offer.tool} detail={offer.detail} worktree={worktree} />
         </>
       ) : offer.kind === "plan" ? (
         <>

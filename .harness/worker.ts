@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { appendFile, lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { SessionError } from "../src/main/session/manager";
 import { runWorker } from "../src/main/worker";
 import { git } from "./fixture";
@@ -107,6 +109,42 @@ const forge: Scenario = async (spec, context, text) => {
       revision: 1,
       tool: "Edit",
       detail: "Update notes.txt",
+    });
+    return;
+  }
+  // [permissions] asks for three commands at once, then one more, and says what was allowed.
+  if (spec.role === "worker" && text.includes("[permissions]")) {
+    const ask = async (id: string, command: string) => {
+      const answer = await context.request({
+        kind: "permission",
+        id,
+        revision: 1,
+        tool: "Bash",
+        detail: JSON.stringify({ command }),
+      });
+      return `${id} ${answer?.kind === "permission" && answer.allow ? "allowed" : "denied"}`;
+    };
+    const first = await Promise.all([
+      ask("status", "git status --short"),
+      ask("log", "git log --oneline -1"),
+      ask("list", "ls notes.txt"),
+    ]);
+    const results = [...first, await ask("diff", "git diff --stat")];
+    context.emit({ type: "text", text: results.join(", ") });
+    return;
+  }
+  // [gate:name] asks only once the test writes that file, so the test decides when a card arrives.
+  const gate = spec.role === "worker" ? /\[gate:([\w-]+)\]/.exec(text)?.[1] : undefined;
+  if (gate) {
+    const file = join(process.env.AETHERIS_FIXTURE_GATE ?? "", gate);
+    while (!context.signal.aborted && !existsSync(file)) await setTimeout(50);
+    if (context.signal.aborted) return;
+    await context.request({
+      kind: "permission",
+      id: gate,
+      revision: 1,
+      tool: "Bash",
+      detail: JSON.stringify({ command: `echo ${gate}` }),
     });
     return;
   }

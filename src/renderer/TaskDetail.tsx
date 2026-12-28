@@ -51,6 +51,7 @@ export function TaskDetail({
   onShowCard,
   draftOf,
   asked,
+  onAutoAllow,
 }: {
   task: TaskSummary;
   onShowCard?: () => void;
@@ -58,6 +59,8 @@ export function TaskDetail({
   draftOf: (ref: string) => DraftHandle;
   /** When a search result last asked this record to show its cards. */
   asked?: number;
+  /** Open Settings at the repositories, where Auto-allow is. */
+  onAutoAllow: () => void;
 }) {
   const [view, setView] = useState<(typeof views)[number]>(() => {
     if (asked || task.state === "completed" || task.state === "stopped") return "Cards";
@@ -152,6 +155,7 @@ export function TaskDetail({
           task={task}
           onShowCard={onShowCard}
           draftOf={draftOf}
+          onAutoAllow={onAutoAllow}
           header={header}
           notices={notices}
         />

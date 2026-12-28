@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { CardRecord, TaskSummary } from "../shared/contracts";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { AttachmentGallery } from "./AttachmentGallery";
+import { PermissionCall, shown } from "./home/PermissionCall";
 import { parseReport } from "./home/result-report";
 import { errorText } from "./task-labels";
 
@@ -82,8 +83,8 @@ export function CardsTab({ task }: { task: TaskSummary }) {
                 </p>
                 {offer?.kind === "permission" ? (
                   <details>
-                    <summary>Run {offer.tool}?</summary>
-                    <pre>{offer.detail}</pre>
+                    <summary>Allow {shown(offer.tool)}?</summary>
+                    <PermissionCall tool={offer.tool} detail={offer.detail} />
                   </details>
                 ) : (
                   <Fold text={card.text} open={newest}>

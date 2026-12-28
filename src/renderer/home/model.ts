@@ -1057,7 +1057,7 @@ function offerCard(task: TaskSummary, offer: Offer): TaskCard {
         stamp,
         kind: "permission",
         word: "permission",
-        title: `Run ${offer.tool}?`,
+        title: briefTitle(task.brief),
         offer,
         messageable: task.backend !== "antigravity",
       };

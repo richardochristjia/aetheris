@@ -26,6 +26,7 @@ import {
   type TaskCard,
   type ThreadEntry,
 } from "./model";
+import { AutoAllowNote, PermissionCall, shown } from "./PermissionCall";
 import { PlanView } from "./PlanView";
 import { type PlanTabId, planSections } from "./plan-tabs";
 import { QuestionFlow } from "./QuestionFlow";
@@ -44,6 +45,8 @@ export interface CardApi extends DraftHandle {
   answered(text?: string): void;
   /** Open TaskDetail for this task. */
   open(): void;
+  /** Open Settings at the repositories, where Auto-allow is. */
+  autoAllow(): void;
   draftFromFindings(draft: NewTaskDraft): void;
 }
 
@@ -221,6 +224,7 @@ export function CardBody({
   let leading: ReactNode;
   let next: ReactNode;
   let head: ReactNode = card.word;
+  let note: ReactNode;
   switch (card.kind) {
     case "plan": {
       const sections = planSections(card.offer.text);
@@ -409,8 +413,12 @@ export function CardBody({
         });
       body = (
         <>
-          <p>Allow {card.offer.tool}?</p>
-          <pre className="hm-card-text">{card.offer.detail}</pre>
+          <p>Allow {shown(card.offer.tool)}?</p>
+          <PermissionCall
+            tool={card.offer.tool}
+            detail={card.offer.detail}
+            worktree={conversation?.worktree}
+          />
           {card.messageable && field("Why not? (optional)", deny)}
           {lastMessage("")}
         </>
@@ -420,16 +428,24 @@ export function CardBody({
           Deny
         </button>
       );
+      const allow = (all?: true) =>
+        void respond({ ...key(card.offer), kind: "permission", allow: true, ...(all && { all }) });
       next = (
-        <button
-          type="button"
-          className="hm-cbtn hm-cbtn-primary"
-          disabled={busy}
-          onClick={() => void respond({ ...key(card.offer), kind: "permission", allow: true })}
-        >
-          Allow
-        </button>
+        <>
+          <button type="button" className="hm-cbtn" disabled={busy} onClick={() => allow(true)}>
+            Allow all for this task
+          </button>
+          <button
+            type="button"
+            className="hm-cbtn hm-cbtn-primary"
+            disabled={busy}
+            onClick={() => allow()}
+          >
+            Allow
+          </button>
+        </>
       );
+      note = <AutoAllowNote repository={card.task.repository} onAutoAllow={api.autoAllow} />;
       break;
     }
     case "check-in": {
@@ -579,6 +595,7 @@ export function CardBody({
   const saidBefore = card.kind === "failure" || cause !== undefined;
   const problem =
     error ?? card.task.refusal ?? (card.saved && !saidBefore ? card.task.issue : undefined);
+  const alert = problem && <p role="alert">{problem}</p>;
 
   return (
     <article
@@ -710,7 +727,20 @@ export function CardBody({
         }
         footer={
           api.sent ? undefined : (
-            <CardFooter leading={leading} feedback={problem && <p role="alert">{problem}</p>}>
+            <CardFooter
+              leading={leading}
+              // A fragment is always truthy: only a note may make one.
+              feedback={
+                note ? (
+                  <>
+                    {alert}
+                    {note}
+                  </>
+                ) : (
+                  alert
+                )
+              }
+            >
               {next}
             </CardFooter>
           )

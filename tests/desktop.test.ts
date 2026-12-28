@@ -451,7 +451,7 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   const { profile, project } = gitFixture(t);
   const before = git(project, "status", "--porcelain");
   const { page, button } = await approveNotes(t, project, profile);
-  await button("Allow once").click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
   // The report shows as a check-in until its diff arrives: wait for the card that stays.
   await page.getByRole("article", { name: / result$/ }).waitFor();
   await showRecord(page);
@@ -582,7 +582,7 @@ test("desktop: repository action permissions require confirmation, persist, and 
     .click();
   await page
     .getByRole("region", { name: "Task details" })
-    .getByRole("button", { name: "Allow once" })
+    .getByRole("button", { name: "Allow", exact: true })
     .waitFor();
   assert.equal(git(project, "branch", "--list", `notes-${asked}`), "");
 });
@@ -590,7 +590,7 @@ test("desktop: repository action permissions require confirmation, persist, and 
 test("desktop: two tasks that edit the notes file flag each other on Home", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await approveNotes(t, project, profile);
-  await button("Allow once").click();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
   // The report shows as a check-in until its diff arrives: wait for the card that stays.
   await page.getByRole("article", { name: / result$/ }).waitFor();
   await showRecord(page);
@@ -2505,7 +2505,7 @@ test("desktop: record Session submits only the selected decision and keeps separ
   await current.selectOption({ label: "Which notes?" });
   assert.equal(await answer.inputValue(), "Archive notes");
   await footer.getByRole("button", { name: "Send answer" }).click();
-  await footer.getByRole("button", { name: "Allow once" }).click();
+  await footer.getByRole("button", { name: "Allow", exact: true }).click();
   await until(
     page,
     (all) => !!all[0]?.conversation?.text.includes("Every date / Archive notes / true"),
@@ -2768,6 +2768,128 @@ test("desktop: a permission after a long message keeps the request in view at 96
   await record.locator(".record-meta").getByText("Waiting on you").waitFor();
   await record.getByRole("button", { name: "Session", exact: true }).click();
   assert.equal(await record.locator(".rec-live").count(), 0);
+  await app.close();
+});
+
+/** Every part is wholly inside the outer box: nothing scrolled or clipped out of view. */
+async function inView(outer: Locator, ...parts: Locator[]) {
+  const frame = await outer.boundingBox();
+  assert.ok(frame);
+  for (const part of parts) {
+    const box = await part.boundingBox();
+    assert.ok(
+      box &&
+        box.x >= frame.x &&
+        box.y >= frame.y &&
+        box.x + box.width <= frame.x + frame.width &&
+        box.y + box.height <= frame.y + frame.height,
+      `${part} is in view`,
+    );
+  }
+}
+
+test("desktop: a permission shows its command on card and record, and Allow all ends one task's prompts", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const gate = await mkdtemp(join(tmpdir(), "aetheris-gate-"));
+  t.after(() => rm(gate, { recursive: true, force: true }));
+  const { app, page, button } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_GATE: gate,
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 960, height: 640 });
+  const brief = "Prepare changes [permissions]";
+  await startFrom(page, button, brief, "pi");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
+  await startFrom(page, button, "Inspect notes [gate:other]", "claude");
+  const task = async (name: string) => {
+    const all = await page.evaluate(() => window.aetheris.listTasks());
+    const found = all.find((t) => t.brief === name);
+    assert.ok(found);
+    return found;
+  };
+  const exact = (surface: Locator, name: string) =>
+    surface.getByRole("button", { name, exact: true });
+  const answers = (surface: Locator) =>
+    ["Deny", "Allow all for this task", "Allow", "Auto-allow"].map((name) => exact(surface, name));
+  const repository = (await task(brief)).repository;
+  const note = `Allow all lasts until this session ends. To stop asking for every task in ${repository}, turn on Auto-allow.`;
+  const toSettings = async (surface: Locator) => {
+    await exact(surface, "Auto-allow").click();
+    await page.getByRole("tab", { name: "Repositories", selected: true }).waitFor();
+    await page.getByRole("combobox", { name: `Action permissions for ${repository}` }).waitFor();
+    await button("Back to Home").click();
+  };
+  const command = /^\$ (git status --short|git log --oneline -1|ls notes\.txt)$/;
+
+  // The card: the task names it, and the command and all three answers are in view.
+  const card = page.getByRole("article").filter({ hasText: "Allow Bash?" });
+  await card.getByRole("heading", { name: brief }).waitFor();
+  await auditControls(page);
+  const line = card.locator("pre.hm-command");
+  assert.match(await line.innerText(), command);
+  const call = card.locator("pre.hm-card-text");
+  assert.equal(`$ ${JSON.parse(await call.innerText()).command}`, await line.innerText());
+  await inView(card.locator(".hm-frame-body"), line, call);
+  await inView(card, ...answers(card), card.getByText(note));
+  // A full body must scroll, not crush the deny field.
+  assert.equal((await card.getByLabel(/^Reply to /).boundingBox())?.height, 30);
+  await captureCardFooter(page, "permission-command");
+  await toSettings(card);
+
+  // The record: the same call and answers, beside the task's own actions.
+  await showRecord(page);
+  const record = recordOf(page);
+  await exact(record, "Session").click();
+  await record.getByRole("heading", { name: "Allow Bash?" }).waitFor();
+  assert.match(await record.locator("pre.hm-command").innerText(), command);
+  // The record's header leaves less room: the command is in view, the complete call may scroll.
+  await inView(record.locator(".hm-frame-body"), record.locator("pre.hm-command"));
+  await inView(
+    record,
+    ...answers(record),
+    record.getByText(note),
+    exact(record, "Close as done"),
+    exact(record, "Drop task"),
+    exact(record, "Show the card"),
+  );
+  // A pending request holds the composer back: the buttons never compete with it for room.
+  assert.equal(await record.getByLabel("Message the worker").count(), 0);
+  await captureCardFooter(page, "record-permission-command");
+  await toSettings(record);
+
+  await exact(record, "Allow all for this task").click();
+  const results = "status allowed, log allowed, list allowed, diff allowed";
+  await until(page, (all) => all.find((t) => t.brief === brief)?.conversation?.text === results);
+  const { id } = await task(brief);
+  const cards = await page.evaluate((taskId) => window.aetheris.listCards(taskId), id);
+  // The fourth request came after Allow all: it never became a card.
+  assert.deepEqual(
+    cards.filter((c) => c.offer?.kind === "permission").map((c) => c.answer),
+    Array.from({ length: 3 }, () => "Allowed for this task"),
+  );
+  // The answer's card comes in front of the record: open the record again once it is drawn.
+  await page.getByText(results).first().waitFor();
+  await showRecord(page);
+  await exact(record, "Cards").click();
+  const history = record.getByRole("region", { name: "Card history" });
+  const summaries = history.locator("summary", { hasText: "Allow Bash?" });
+  await summaries.first().waitFor();
+  assert.equal(await summaries.count(), 3);
+  await summaries.first().click();
+  assert.match(await history.locator("pre.hm-command").first().innerText(), command);
+  assert.equal(await history.getByRole("button", { name: /Allow/ }).count(), 0);
+
+  // Another task still asks.
+  writeFileSync(join(gate, "other"), "");
+  await until(
+    page,
+    (all) => all.find((t) => t.brief !== brief)?.conversation?.offers[0]?.kind === "permission",
+  );
+  await page
+    .getByRole("article")
+    .filter({ hasText: "$ echo other" })
+    .getByRole("button", { name: "Allow", exact: true })
+    .waitFor();
   await app.close();
 });
 
