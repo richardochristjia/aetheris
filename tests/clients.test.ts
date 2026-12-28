@@ -554,7 +554,12 @@ test("Claude editing workers read and edit inside their worktree without asking"
   for (const [tool, input] of asking)
     assert.equal(await call(tool, input), "deny, 1 card", `${tool} ${JSON.stringify(input)}`);
   // The client says the path leads outside, whatever it looks like.
-  for (const [tool, input] of [read(at("notes.txt")), write(at("new.txt"))])
+  for (const [tool, input] of [
+    read(at("notes.txt")),
+    write(at("new.txt")),
+    ["Glob", { pattern: "*" }] as const,
+    ["Grep", { pattern: "INSIDE" }] as const,
+  ])
     assert.equal(await call(tool, input, { blockedPath: outside }), "deny, 1 card", tool);
   assert.deepEqual(await snapshot(root), before);
 
