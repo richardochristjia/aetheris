@@ -142,6 +142,8 @@ type Run = {
   seen: Set<string>;
   revisions: Map<string, number>;
   pending: Map<string, Pending>;
+  // Allow all for this task. Lives and dies with the run: nothing stores it.
+  allowAll: boolean;
   attachmentEnabled: boolean;
   attachmentSource?: ReturnType<typeof attachmentSource>;
   attachmentTurn?: AttachmentTurn;
@@ -359,7 +361,7 @@ export class SessionManager {
         const previous = run.pending.get(offer.id);
         if (previous) this.resolve(run, offer.id, previous.offer.revision);
         if (!current() || run.revisions.get(offer.id) !== offer.revision) return;
-        if (offer.kind === "permission" && this.autoAllowsPermission(run.key))
+        if (offer.kind === "permission" && (run.allowAll || this.autoAllowsPermission(run.key)))
           return { kind: "permission", id: offer.id, revision: offer.revision, allow: true };
         return new Promise((resolve) => {
           run.pending.set(offer.id, { offer, resolve });
@@ -430,6 +432,7 @@ export class SessionManager {
       seen: new Set(),
       revisions: new Map(),
       pending: new Map(),
+      allowAll: false,
     };
     this.runs.set(key.taskId, run);
     this.generations.set(key.taskId, key.generation);
@@ -540,7 +543,8 @@ export class SessionManager {
     }
   }
 
-  answer(key: SessionKey, reply: Answer) {
+  /** Returns the other requests that "Allow all" answered with it. */
+  answer(key: SessionKey, reply: Answer): Offer[] {
     const run = this.current(key);
     const parsed = answer.parse(reply);
     const pending = run.pending.get(parsed.id);
@@ -550,7 +554,17 @@ export class SessionManager {
       pending.offer.revision !== parsed.revision
     )
       throw new SessionError("This request has expired or changed.");
+    const all = parsed.kind === "permission" && parsed.all;
+    // Before the first resolve, so a request made in reaction to it already passes.
+    if (all) run.allowAll = true;
     this.resolve(run, parsed.id, parsed.revision, parsed);
+    if (!all) return [];
+    const others = [...run.pending.values()]
+      .map(({ offer }) => offer)
+      .filter((offer) => offer.kind === "permission");
+    for (const { id, revision } of others)
+      this.resolve(run, id, revision, { kind: "permission", id, revision, allow: true });
+    return others;
   }
 
   controls(key: SessionKey) {

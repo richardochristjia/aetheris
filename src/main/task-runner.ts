@@ -49,6 +49,7 @@ import {
   type Answer,
   cardRef,
   type Connection,
+  type Offer,
   type SessionEvent,
   type SessionKey,
 } from "../shared/session";
@@ -96,7 +97,9 @@ function said(answer: Answer) {
   const verdict =
     answer.kind === "permission"
       ? answer.allow
-        ? "Allowed"
+        ? answer.all
+          ? "Allowed for this task"
+          : "Allowed"
         : "Denied"
       : answer.approve
         ? "Approved"
@@ -578,20 +581,18 @@ export class TaskRunner {
     // A reply that returned when a review expired raised no event, so it has no card yet.
     if (conversation.view().text) this.saveCards(session.taskId);
     const text = conversation.take(answer);
+    let others: Offer[] = [];
     if (text === undefined) {
-      this.sessions.answer(session, answer);
+      others = this.sessions.answer(session, answer);
       if (answer.kind === "plan" && answer.approve) {
         this.conversations.get(session.taskId)?.receive({ type: "approve-plan" });
         this.workflows.get(session.taskId)?.receive({ type: "approve-plan" });
       }
     } else this.prompt(session, text);
     // After the answer went through: an expired request has already closed its card.
-    this.store.cards.answer(
-      session.taskId,
-      session.generation,
-      cardRef(answer),
-      displayText(said(answer)),
-    );
+    const words = displayText(said(answer));
+    for (const card of [answer, ...others])
+      this.store.cards.answer(session.taskId, session.generation, cardRef(card), words);
     this.changed();
   }
 
