@@ -29,7 +29,7 @@ export function PermissionCall({
 }: {
   tool: string;
   detail: string;
-  /** A live session's worktree: paths inside it show without it. History has none. */
+  /** A live session's worktree: paths inside it show without it. An ended task has none. */
   worktree?: string;
 }) {
   const input = parse(detail);
@@ -51,7 +51,7 @@ export function PermissionCall({
     <div className="hm-call">
       {line !== undefined && <pre className="hm-command">{shown(line)}</pre>}
       <pre className="hm-card-text">{shown(JSON.stringify(input, null, 2))}</pre>
-      {/* A card stored in history may be from before free reads, when every call asked. */}
+      {/* Without a live session the call may be from before free reads, when every call asked. */}
       {touches && worktree && (
         <p className="hm-unconfirmed">
           Aetheris could not confirm that this stays inside the task's worktree and outside .git.
