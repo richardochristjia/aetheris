@@ -59,6 +59,18 @@ import { TasksPanel } from "./TasksPanel";
 import { TopBar } from "./TopBar";
 import type { StackDisplay } from "./useStackMotion";
 
+/** Focus that fell to the page goes to the front card's element, or else to the message box. */
+function restoreFocus(toCard: boolean) {
+  const active = document.activeElement;
+  if (active && active !== document.body && !active.matches(":disabled")) return;
+  const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+  const target =
+    (toCard && find(".hm-card-slot:not([inert]) .hm-stack-card:not([hidden])")) ||
+    find(".hm-input:enabled") ||
+    find(".hm-notice .hm-link");
+  target?.focus({ preventScroll: true });
+}
+
 // How long "Sent · X is working" may stay once an answer went through.
 const SENT_MS = 2000;
 
@@ -648,22 +660,14 @@ export function Home({
   // it, else the message box. Never a button, so Enter cannot approve something unread. A mutation
   // observer, because a failed Start or Allow renders the card and not Home.
   useEffect(() => {
-    const note = (event: Event) => {
-      onCard.current = event.target instanceof Element && !!event.target.closest(".hm-stack-card");
+    const note = ({ target }: Event) => {
+      // Settings covers Home: where the user was before it still counts.
+      if (target instanceof Element && home.current?.contains(target))
+        onCard.current = !!target.closest(".hm-stack-card");
     };
-    const restore = () => {
-      const active = document.activeElement;
-      if (!onCard.current || (active && active !== document.body && !active.matches(":disabled")))
-        return;
-      const target =
-        document.querySelector<HTMLElement>(
-          ".hm-card-slot:not([inert]) .hm-stack-card:not([hidden])",
-        ) ??
-        document.querySelector<HTMLElement>(".hm-input:enabled") ??
-        document.querySelector<HTMLElement>(".hm-notice .hm-link");
-      target?.focus({ preventScroll: true });
-    };
-    const observer = new MutationObserver(restore);
+    const observer = new MutationObserver(() => {
+      if (onCard.current) restoreFocus(true);
+    });
     if (home.current)
       observer.observe(home.current, {
         subtree: true,
@@ -678,6 +682,10 @@ export function Home({
       document.removeEventListener("pointerdown", note);
     };
   }, []);
+  // Settings took the focus with it. Not at launch, when `rev` is 0.
+  useEffect(() => {
+    if (rev > 0) restoreFocus(onCard.current);
+  }, [rev]);
 
   return (
     <main className="hm-home" ref={home}>

@@ -5217,6 +5217,34 @@ test("desktop: shortcuts page, put aside, open Settings and deny without reachin
   await app.close();
 });
 
+test("desktop: after Settings, focus is where it was and the card knows that Auto-allow is on", async (t) => {
+  const { app, page, button } = await launchPermissions(t);
+  const [{ repository }] = await page.evaluate(() => window.aetheris.listTasks());
+  const note = `Auto-allow is on for ${repository}. This request came before it, so it still needs your answer.`;
+  const card = page.getByRole("article");
+  await card.getByRole("button", { name: "Auto-allow", exact: true }).click();
+  const mode = page.getByRole("combobox", { name: `Action permissions for ${repository}` });
+  await mode.selectOption("auto-allow");
+  await button("Enable Auto-allow").click();
+  await mode.locator('option:checked[value="auto-allow"]').waitFor({ state: "attached" });
+  await button("Back to Home").click();
+  await onCard(page);
+  await card.getByText(note).waitFor();
+  assert.equal(await openOffers(page), 3);
+
+  await page.keyboard.press("Meta+l");
+  await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));
+  await page.keyboard.press("Meta+,");
+  await page.getByRole("tab", { name: "Appearance", selected: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));
+
+  await showRecord(page);
+  await recordOf(page).getByRole("button", { name: "Session", exact: true }).click();
+  await recordOf(page).getByText(note).waitFor();
+  await app.close();
+});
+
 /** What the stand-in for the menu bar and Dock holds. */
 const attention = (app: Awaited<ReturnType<typeof electron.launch>>) =>
   app.evaluate(() => {
