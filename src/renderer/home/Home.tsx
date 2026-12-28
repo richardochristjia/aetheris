@@ -792,6 +792,7 @@ export function Home({
                   current={front}
                   sent={sent}
                   rev={rev}
+                  searching={searching}
                   view={view}
                   seen={seen.current}
                   autoOpened={autoOpened}

@@ -4843,6 +4843,23 @@ async function launchPermissions(t: TestContext) {
   return launched;
 }
 
+/** Presses ⌘1 inside the page the moment `selector` shows, or is gone. Call it before the cause. */
+const pressOneWhen = (page: Page, selector: string, shows: boolean) =>
+  page.evaluate(
+    ([selector, shows]) =>
+      new Promise<void>((resolve) => {
+        new MutationObserver((_, watch) => {
+          if (!!document.querySelector(selector) !== shows) return;
+          watch.disconnect();
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "1", code: "Digit1", metaKey: true }),
+          );
+          resolve();
+        }).observe(document.body, { subtree: true, childList: true });
+      }),
+    [selector, shows] as const,
+  );
+
 /**
  * Answers with Allow, then, in the page and `delay` after the next command shows with a button that
  * would take it, clicks Allow or presses ⌘1. Returns how long after the swap that was.
@@ -4957,6 +4974,28 @@ test("desktop: Enter in Why not? denies no command that just came to the front",
   await page.waitForFunction(() => document.activeElement?.matches("article input"));
   await page.keyboard.press("Enter");
   await until(page, (all) => all[0]?.conversation?.offers.length === 2);
+  await app.close();
+});
+
+test("desktop: ⌘1 answers nothing behind Search, nor as soon as Search closes", async (t) => {
+  const { app, page } = await launchPermissions(t);
+  await page.keyboard.press("Meta+1");
+  await page.keyboard.press("Meta+k");
+  await page.getByRole("dialog", { name: "Search" }).waitFor();
+  // The next command comes to the front behind Search and has its half second there.
+  await page.getByText("$ git log --oneline -1").waitFor();
+  await settled(page);
+  await page.keyboard.press("Meta+1");
+  await page.waitForTimeout(600);
+  assert.equal(await openOffers(page), 2);
+
+  const pressed = pressOneWhen(page, "dialog.hm-search", false);
+  await page.keyboard.press("Escape");
+  await pressed;
+  await page.waitForTimeout(800);
+  assert.equal(await openOffers(page), 2);
+  await page.keyboard.press("Meta+1");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 1);
   await app.close();
 });
 
