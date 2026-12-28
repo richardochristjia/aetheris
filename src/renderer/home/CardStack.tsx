@@ -3,12 +3,14 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type SyntheticEvent,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { cardRef } from "../../shared/session";
 import { ageLabel, FOCUS_DIM, type StackItem } from "./model";
 import { type CardSize, clampCardSize } from "./panels";
 import { type StackDisplay, useStackMotion } from "./useStackMotion";
@@ -50,10 +52,34 @@ const VIEWS: { id: CardView; label: string }[] = [
   { id: "list", label: "List" },
 ];
 
+/** True for half a second after `key` changes: a click meant for the card before must not land here. */
+function useFresh(key: string) {
+  const [settled, setSettled] = useState<string>();
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(key), 500);
+    return () => {
+      clearTimeout(timer);
+      setSettled(undefined);
+    };
+  }, [key]);
+  return settled !== key;
+}
+
+/** What a card asks the user to decide: when it changes under the pointer, the guard starts again. */
+function decisionOf(card: StackItem) {
+  if (card.kind === "draft" || card.kind === "proposal") return;
+  if (card.kind !== "record") return card.stamp;
+  const { generation, conversation } = card.task ?? {};
+  const reply = conversation?.reply;
+  return [generation, conversation?.offers.map(cardRef), reply && cardRef(reply)];
+}
+
 /** Keep the active item mounted across view changes and non-destructive Close. */
 export function CardStack({
   cards,
   current,
+  sent,
+  rev,
   view,
   display,
   seen,
@@ -72,6 +98,10 @@ export function CardStack({
   /** What is on show, in order. Never empty. */
   cards: readonly StackItem[];
   current?: string;
+  /** Ids of the cards that read "Sent". */
+  sent: { has(id: string): boolean };
+  /** Changes when Settings closes. */
+  rev: number;
   view: CardView;
   display: StackDisplay;
   seen: ReadonlyMap<string, number>;
@@ -100,6 +130,17 @@ export function CardStack({
   const [chatId, setChatId] = useState<string>();
   const chatCard = !entry && card.kind !== "proposal";
   const chat = chatCard && chatId === card.id;
+  // The one switch of the half-second guard: the attribute, the CSS and the handlers follow it.
+  const fresh = useFresh(
+    JSON.stringify([view, closed, card.id, decisionOf(card), sent.has(card.id), rev]),
+  );
+  function guard(event: SyntheticEvent, acts: boolean) {
+    // React also sends events of portals here, such as the image viewer's.
+    const { currentTarget, target } = event;
+    if (!fresh || !acts || !(target instanceof Node) || !currentTarget.contains(target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
   const behind = Math.min(2, cards.length - 1);
   const [bounds, setBounds] = useState<CardSize>({ width: Infinity, height: Infinity });
   const [sizing, setSizing] = useState<{ id: string; size?: CardSize; drag?: CardSize }>({
@@ -231,7 +272,9 @@ export function CardStack({
         : stack.current?.querySelector<HTMLElement>('[aria-selected="true"]');
       target?.focus({ preventScroll: true });
     } else if (entry && !stack.current?.contains(document.activeElement)) {
-      body.current?.focus({ preventScroll: true });
+      // Focus in the message box stays there, also when an entry comes forward under it.
+      if (!document.activeElement?.matches(".hm-input"))
+        body.current?.focus({ preventScroll: true });
     }
   }, [closed, card.id, entry]);
 
@@ -347,9 +390,21 @@ export function CardStack({
         hidden={view !== "stack"}
         style={dimmed?.has(card.id) ? { opacity: FOCUS_DIM } : undefined}
         ref={body}
-        tabIndex={entry ? -1 : undefined}
+        tabIndex={-1}
         role={entry ? "group" : undefined}
         data-chat={chat || undefined}
+        data-fresh={fresh || undefined}
+        onClickCapture={(event) =>
+          guard(event, event.target instanceof Element && !!event.target.closest("button"))
+        }
+        onSubmitCapture={(event) => guard(event, true)}
+        onKeyDownCapture={(event) =>
+          guard(
+            event,
+            event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey || event.target instanceof HTMLInputElement),
+          )
+        }
       >
         {renderCard(card, chat)}
         <div className="hm-item-tools">

@@ -1742,12 +1742,12 @@ test("the renderer has no dialog element or showModal call outside search", () =
   }
 });
 
-test("pickArrival reopens on a fresh id and fronts the first fresh card unless typing", () => {
+test("pickArrival reopens on a fresh id and fronts it only on a closed stack", () => {
   const before = new Map([["a", 1]]);
   const cards = [{ id: "a" }, { id: "b" }, { id: "c" }];
-  assert.deepEqual(pickArrival({ before, cards: [{ id: "a" }], typing: false }), { reopen: false });
-  assert.deepEqual(pickArrival({ before, cards, typing: false }), { reopen: true, front: "b" });
-  assert.deepEqual(pickArrival({ before, cards, typing: true }), {
+  assert.deepEqual(pickArrival({ before, cards: [{ id: "a" }], closed: true }), { reopen: false });
+  assert.deepEqual(pickArrival({ before, cards, closed: true }), { reopen: true, front: "b" });
+  assert.deepEqual(pickArrival({ before, cards, closed: false }), {
     reopen: true,
     front: undefined,
   });

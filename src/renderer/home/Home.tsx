@@ -103,7 +103,12 @@ export function Home({
   const [ask, setAsk] = useState(saved.ask);
   const [cardDrafts, setCardDrafts] = useState(saved.cards);
   const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
+  // The card the user asked for, and the one that was last on show.
   const [current, setCurrent] = useState<string>();
+  const [held, setHeld] = useState<string>();
+  const home = useRef<HTMLElement>(null);
+  // The user was last on a card: focus that gets lost goes back there.
+  const onCard = useRef(false);
   // The draft New task just opened: its Brief takes the cursor, once.
   const [briefFocus, setBriefFocus] = useState<string>();
   // New-task drafts and task records, in front of the cards.
@@ -201,23 +206,64 @@ export function Home({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (document.querySelector(".under-settings") || searching) return;
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() === "k") {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat || event.isComposing)
+        return;
+      const key = event.key.toLowerCase();
+      const digit = !event.shiftKey && /^Digit([1-4])$/.exec(event.code)?.[1];
+      const turn =
+        event.shiftKey && { BracketLeft: "Previous card", BracketRight: "Next card" }[event.code];
+      if (digit || turn || (event.shiftKey && key === "m")) {
+        event.preventDefault();
+        // Only a card on show that had its half second: not one that is covered or just arrived.
+        const card = document.querySelector<HTMLElement>(
+          ".hm-stack-card:not([hidden], [data-fresh])",
+        );
+        if (!card || card.closest("[inert]")) return;
+        if (!document.activeElement?.matches(".hm-input")) onCard.current = true;
+        if (turn) {
+          document
+            .querySelector<HTMLButtonElement>(`.hm-pagination [aria-label="${turn}"]`)
+            ?.click();
+        } else if (digit) {
+          const buttons = [
+            ...card.querySelectorAll<HTMLButtonElement>(
+              ".hm-foot-actions button:not([data-unnumbered])",
+            ),
+          ];
+          // 1 is the main button; without one it does nothing. The rest keep their order.
+          const main = buttons.find((b) => b.classList.contains("hm-cbtn-primary"));
+          [main, ...buttons.filter((b) => b !== main)][Number(digit) - 1]?.click();
+        } else {
+          card
+            .querySelector<HTMLButtonElement>(
+              '.hm-item-tools :is([aria-label="Put aside"], [aria-label="Hide"])',
+            )
+            ?.click();
+        }
+      } else if (event.shiftKey) {
+        return;
+      } else if (key === "k") {
         event.preventDefault();
         setSearching(true);
+      } else if (key === ",") {
+        event.preventDefault();
+        onSettings();
       } else if (expanded) {
         return;
-      } else if (event.key.toLowerCase() === "o" && firstRun) {
+      } else if (key === "l") {
+        event.preventDefault();
+        document.querySelector<HTMLElement>(".hm-input")?.focus();
+      } else if (key === "o" && firstRun) {
         event.preventDefault();
         register();
-      } else if (event.key === ".") {
+      } else if (key === ".") {
         event.preventDefault();
         toggleRails();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleRails, firstRun, register, expanded, searching]);
+  }, [toggleRails, firstRun, register, expanded, searching, onSettings]);
 
   const addProposal = useCallback(
     async (found: Omit<Proposal, "id" | "question">, question: string) => {
@@ -322,12 +368,32 @@ export function Home({
   const items = stackItems(entries, visible, live);
   const hasItems = items.length > 0;
   const shown = hasItems && !closed;
+  // The card on show stays until the user moves or it leaves: an arrival waits behind it. Not
+  // before both lists are here, or the first card would depend on which came first.
+  let front = current;
+  if (live && registryLoaded && hasItems) {
+    const has = (id?: string) => id !== undefined && items.some((item) => item.id === id);
+    if (has(current)) front = current;
+    // A card asked for before it is there, such as one put aside: keep the one on show.
+    else if (current !== undefined && current !== held) front = has(held) ? held : items[0].id;
+    else {
+      // A check-in becomes its result once the diff arrives.
+      const result = current?.replace(":check-in:", ":result:");
+      front = has(result) ? result : items[0].id;
+      if (current !== front) setCurrent(front);
+    }
+    if (held !== front) setHeld(front);
+  }
+  // A failed refresh empties the cards: that is not the last card leaving.
+  const emptied = !hasItems && !!live;
   useEffect(() => {
-    if (!hasItems) {
-      setDisplay("compact");
-      setView("stack");
-      setCurrent(undefined);
-    } else if (closed) reopen.current?.focus();
+    if (!emptied) return;
+    setDisplay("compact");
+    setView("stack");
+    setCurrent(undefined);
+  }, [emptied]);
+  useEffect(() => {
+    if (hasItems && closed) reopen.current?.focus();
   }, [hasItems, closed]);
   function open(taskId: string, from?: string, asked?: number) {
     const task = live?.find((t) => t.id === taskId);
@@ -412,19 +478,13 @@ export function Home({
     const now = Date.now();
     // The first snapshot is not an arrival: the stack is already open and in order.
     if (latest.current.loaded && primed.current) {
-      const active = document.activeElement;
-      const typing =
-        active instanceof HTMLElement &&
-        !!active.closest(".hm-card-slot") &&
-        active.matches("input, textarea, select, [contenteditable]");
-      const arrival = pickArrival({ before: seen.current, cards: latest.current.visible, typing });
-      if (arrival.reopen) {
-        if (latest.current.closed) {
-          autoOpened.current = true;
-          setDisplay("compact");
-          setView("stack");
-        }
-        if (arrival.front) setCurrent(arrival.front);
+      const { visible: cards, closed } = latest.current;
+      const arrival = pickArrival({ before: seen.current, cards, closed });
+      if (arrival.front) {
+        autoOpened.current = true;
+        setDisplay("compact");
+        setView("stack");
+        setCurrent(arrival.front);
       }
     }
     if (latest.current.loaded) primed.current = true;
@@ -559,8 +619,43 @@ export function Home({
   }
   const coreState: CoreState = thinking ? "think" : "idle";
 
+  // Focus must not fall to the page when what held it goes or is disabled: the card's element takes
+  // it, else the message box. Never a button, so Enter cannot approve something unread. A mutation
+  // observer, because a failed Start or Allow renders the card and not Home.
+  useEffect(() => {
+    const note = (event: Event) => {
+      onCard.current = event.target instanceof Element && !!event.target.closest(".hm-stack-card");
+    };
+    const restore = () => {
+      const active = document.activeElement;
+      if (!onCard.current || (active && active !== document.body && !active.matches(":disabled")))
+        return;
+      const target =
+        document.querySelector<HTMLElement>(
+          ".hm-card-slot:not([inert]) .hm-stack-card:not([hidden])",
+        ) ??
+        document.querySelector<HTMLElement>(".hm-input:enabled") ??
+        document.querySelector<HTMLElement>(".hm-notice .hm-link");
+      target?.focus({ preventScroll: true });
+    };
+    const observer = new MutationObserver(restore);
+    if (home.current)
+      observer.observe(home.current, {
+        subtree: true,
+        childList: true,
+        attributeFilter: ["disabled", "hidden", "inert"],
+      });
+    document.addEventListener("focusin", note);
+    document.addEventListener("pointerdown", note);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("focusin", note);
+      document.removeEventListener("pointerdown", note);
+    };
+  }, []);
+
   return (
-    <main className="hm-home">
+    <main className="hm-home" ref={home}>
       <Backdrop />
       <h1 className="hm-sr">Home</h1>
       {/* Outside `.hm-background`, which is inert while a card is expanded. */}
@@ -673,7 +768,9 @@ export function Home({
                     setDisplay(mode);
                   }}
                   cards={items}
-                  current={current}
+                  current={front}
+                  sent={sent}
+                  rev={rev}
                   view={view}
                   seen={seen.current}
                   autoOpened={autoOpened}

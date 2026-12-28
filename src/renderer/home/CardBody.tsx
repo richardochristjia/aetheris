@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  Fragment,
   type ReactNode,
   useId,
   useLayoutEffect,
@@ -275,8 +276,10 @@ export function CardBody({
           { ...key(card.offer), kind: "plan", approve, ...(typed && { message: typed }) },
           typed || undefined,
         );
+      // Keyed by the revision: a revised plan gets new buttons, so focus leaves Approve plan.
       leading = (
         <button
+          key={card.stamp}
           type="button"
           className="hm-cbtn hm-cbtn-danger"
           disabled={busy}
@@ -286,7 +289,7 @@ export function CardBody({
         </button>
       );
       next = (
-        <>
+        <Fragment key={card.stamp}>
           {send(false, formId)}
           <button
             type="button"
@@ -296,7 +299,7 @@ export function CardBody({
           >
             Approve plan
           </button>
-        </>
+        </Fragment>
       );
       break;
     }

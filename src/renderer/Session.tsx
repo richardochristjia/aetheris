@@ -1,4 +1,12 @@
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { type ConversationView, isRunning, type TaskSummary } from "../shared/contracts";
 import { type Answer, cardRef, type Intervention, type Offer } from "../shared/session";
 import { AnswerMarkdown } from "./AnswerMarkdown";
@@ -88,6 +96,8 @@ export function Session({
   }
   const decision = decisions.find((offer) => offerKey(offer) === picked) ?? decisions[0];
   const decisionKey = decision ? offerKey(decision) : undefined;
+  // Held, so an arrival never changes the decision on show.
+  if (picked !== decisionKey) setPicked(decisionKey);
   const { send, busy, error } = useRequest(decisionKey);
   const held = decision && draftOf(cardRef(decision));
   // Options picked on the card read here as the words they would send.
@@ -209,6 +219,7 @@ export function Session({
                   {canEnd && <EndTask key={decisionKey} task={task} disabled={busy} />}
                   {decision?.kind === "permission" && (
                     <button
+                      key={`deny:${decisionKey}`}
                       type="button"
                       className="hm-cbtn hm-cbtn-danger"
                       disabled={busy}
@@ -226,6 +237,7 @@ export function Session({
                   )}
                   {decision?.kind === "plan" && (
                     <button
+                      key={`decline:${decisionKey}`}
                       type="button"
                       className="hm-cbtn hm-cbtn-danger"
                       disabled={busy}
@@ -270,50 +282,59 @@ export function Session({
                 Open Lavish review ↗
               </button>
             )}
-            {decision &&
-              (decision.kind === "permission" ? (
-                <>
+            {/* A new decision gets new buttons, so focus never stays on Allow or Approve plan. */}
+            {decision && (
+              <Fragment key={decisionKey}>
+                {decision.kind === "permission" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="hm-cbtn"
+                      disabled={busy}
+                      onClick={() => allow(decision, true)}
+                    >
+                      Allow all for this task
+                    </button>
+                    <button
+                      type="button"
+                      className="hm-cbtn hm-cbtn-primary"
+                      disabled={busy}
+                      onClick={() => allow(decision)}
+                    >
+                      Allow
+                    </button>
+                  </>
+                ) : decision.kind === "plan" ? (
+                  <>
+                    <button
+                      type="submit"
+                      form={formId}
+                      className="hm-cbtn"
+                      disabled={busy || !note}
+                    >
+                      Send
+                    </button>
+                    <button
+                      type="button"
+                      className="hm-cbtn hm-cbtn-primary"
+                      disabled={busy}
+                      onClick={() => decide(decision, true)}
+                    >
+                      Approve plan
+                    </button>
+                  </>
+                ) : (
                   <button
-                    type="button"
-                    className="hm-cbtn"
-                    disabled={busy}
-                    onClick={() => allow(decision, true)}
-                  >
-                    Allow all for this task
-                  </button>
-                  <button
-                    type="button"
+                    type="submit"
+                    form={formId}
                     className="hm-cbtn hm-cbtn-primary"
-                    disabled={busy}
-                    onClick={() => allow(decision)}
+                    disabled={busy || !draft.trim()}
                   >
-                    Allow
+                    {decision.text ? "Send answer" : "Send reply"}
                   </button>
-                </>
-              ) : decision.kind === "plan" ? (
-                <>
-                  <button type="submit" form={formId} className="hm-cbtn" disabled={busy || !note}>
-                    Send
-                  </button>
-                  <button
-                    type="button"
-                    className="hm-cbtn hm-cbtn-primary"
-                    disabled={busy}
-                    onClick={() => decide(decision, true)}
-                  >
-                    Approve plan
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="submit"
-                  form={formId}
-                  className="hm-cbtn hm-cbtn-primary"
-                  disabled={busy || !draft.trim()}
-                >
-                  {decision.text ? "Send answer" : "Send reply"}
-                </button>
-              ))}
+                )}
+              </Fragment>
+            )}
           </CardFooter>
         }
       >
@@ -638,6 +659,8 @@ export function EndTask({
             key={outcome}
             ref={outcome === "done" ? close : drop}
             type="button"
+            // ⌘1 to ⌘4 skip these: a second quick press would confirm the drop.
+            data-unnumbered
             disabled={busy || disabled}
             className={outcome === "done" ? "hm-cbtn" : "hm-cbtn hm-cbtn-danger"}
             onClick={() => {
@@ -656,6 +679,7 @@ export function EndTask({
       <span className="stop-ask">{ask} Its worktree and changes will be kept.</span>
       <button
         ref={cancel}
+        data-unnumbered
         type="button"
         className="hm-cbtn"
         disabled={busy || disabled}
@@ -668,6 +692,7 @@ export function EndTask({
         Keep it
       </button>
       <button
+        data-unnumbered
         type="button"
         disabled={busy || disabled}
         aria-busy={busy}
