@@ -13,14 +13,14 @@ npm start
 
 Installation downloads the locked dependencies and Electron binary. Launching rebuilds the unsigned development app. A graphical desktop is required for the app and the Playwright test.
 
-| Command | What it does |
-| --- | --- |
-| `npm run check` | Type-checks application, tests and fixtures. |
-| `npm test` | Runs the offline unit and integration tests using Node and tsx. |
+| Command                | What it does                                                               |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `npm run check`        | Type-checks application, tests and fixtures.                               |
+| `npm test`             | Runs the offline unit and integration tests using Node and tsx.            |
 | `npm run test:desktop` | Rebuilds and launches Electron with a disposable profile under Playwright. |
-| `npm run build` | Rebuilds the application in `dist/`. |
-| `npm run lint` | Checks source, scripts and fixtures with Biome. |
-| `npm run format` | Formats those files and project configuration in place. |
+| `npm run build`        | Rebuilds the application in `dist/`.                                       |
+| `npm run lint`         | Checks source, scripts and fixtures with Biome.                            |
+| `npm run format`       | Formats those files and project configuration in place.                    |
 
 Use the offline tests for development. They require no provider accounts or customer repositories. Keep desktop test names prefixed with `desktop:` in `tests/desktop.test.ts` so a regular test run can skip GUI work.
 
@@ -40,16 +40,16 @@ Home groups decisions, running tasks and results. Open a task for **Workflow** c
 
 A new card waits behind the one you have open; page to it when you are ready. For half a second after a card or its decision appears, clicks and Enter on it do nothing, so a press meant for the card before cannot approve something you have not read. Shortcuts (⌃ works in place of ⌘):
 
-| Keys | Does |
-|---|---|
-| ⌘1 | The open card's main button, such as Start, Approve plan or Allow |
-| ⌘2 to ⌘4 | Its other buttons in order, such as Deny or Decline; Close as done and Drop task have no number |
-| ⇧⌘[ and ⇧⌘] | Previous and next card |
-| ⇧⌘M | Put the card aside, or hide a draft or task view |
-| ⌘L | Go to the message box |
-| ⌘, | Open Settings |
-| ⌘↵ | Start, from a proposal card |
-| ⌘K, ⌘O, ⌘. | Search, register a repository on first run, hide or show the side rails |
+| Keys        | Does                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| ⌘1          | The open card's main button, such as Start, Approve plan or Allow                               |
+| ⌘2 to ⌘4    | Its other buttons in order, such as Deny or Decline; Close as done and Drop task have no number |
+| ⇧⌘[ and ⇧⌘] | Previous and next card                                                                          |
+| ⇧⌘M         | Put the card aside, or hide a draft or task view                                                |
+| ⌘L          | Go to the message box                                                                           |
+| ⌘,          | Open Settings                                                                                   |
+| ⌘↵          | Start, from a proposal card                                                                     |
+| ⌘K, ⌘O, ⌘.  | Search, register a repository on first run, hide or show the side rails                         |
 
 Under **Settings → Repositories → Action permissions**, every repository defaults to **Ask each time**. Enable **Auto-allow** only for a repository you trust: shell commands can access files outside the checkout. Pi and Claude workers already read and edit inside their worktree without asking; with **Auto-allow**, Aetheris also approves every other eligible tool request from an editing worker, without showing a permission card. To stop asking for one task only, use **Allow all for this task** on its card. Provider restrictions, read-only tasks, First Mate, questions and Forge plan approvals are unchanged. The choice is saved locally for that repository. Changes apply to future requests, including in running and resumed tasks; they do not answer pending cards or stop commands already allowed.
 
