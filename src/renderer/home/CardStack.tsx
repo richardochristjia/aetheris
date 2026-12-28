@@ -80,6 +80,7 @@ export function CardStack({
   current,
   sent,
   rev,
+  searching,
   view,
   display,
   seen,
@@ -102,6 +103,8 @@ export function CardStack({
   sent: { has(id: string): boolean };
   /** Changes when Settings closes. */
   rev: number;
+  /** Search covers the cards. */
+  searching: boolean;
   view: CardView;
   display: StackDisplay;
   seen: ReadonlyMap<string, number>;
@@ -132,7 +135,7 @@ export function CardStack({
   const chat = chatCard && chatId === card.id;
   // The one switch of the half-second guard: the attribute, the CSS and the handlers follow it.
   const fresh = useFresh(
-    JSON.stringify([view, closed, card.id, decisionOf(card), sent.has(card.id), rev]),
+    JSON.stringify([view, closed, card.id, decisionOf(card), sent.has(card.id), rev, searching]),
   );
   function guard(event: SyntheticEvent, acts: boolean) {
     // React also sends events of portals here, such as the image viewer's.
