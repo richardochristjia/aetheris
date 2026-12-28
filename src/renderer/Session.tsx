@@ -141,11 +141,6 @@ export function Session({
     return respond({ id, revision, kind: "permission", allow: true, ...(all && { all }) });
   }
 
-  const status =
-    error ||
-    (task.refusal && <p role="alert">{task.refusal}</p>) ||
-    (notice && <p role="status">{notice}</p>);
-
   return (
     <section className="hm-frame-form" aria-label="Session" aria-busy={busy}>
       <CardFrame
@@ -249,15 +244,14 @@ export function Session({
                 </>
               )
             }
-            // A fragment is always truthy: only a permission may make one.
             feedback={
-              decision?.kind === "permission" ? (
-                <>
-                  {status}
-                  <AutoAllowNote repository={task.repository} onAutoAllow={onAutoAllow} />
-                </>
-              ) : (
-                status
+              error ||
+              (task.refusal && <p role="alert">{task.refusal}</p>) ||
+              (notice && <p role="status">{notice}</p>)
+            }
+            note={
+              decision?.kind === "permission" && (
+                <AutoAllowNote repository={task.repository} onAutoAllow={onAutoAllow} />
               )
             }
           >
