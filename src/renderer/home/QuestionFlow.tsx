@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnswerMarkdown } from "../AnswerMarkdown";
+import { useFresh } from "./CardStack";
 import type { CardDraft } from "./drafts";
 import { type ParsedQuestions, replyText, shortForm } from "./forge-questions";
 
@@ -34,6 +35,8 @@ export function QuestionFlow({
     onDraft({ answers: { ...draft.answers, [step]: { ...answers[step], ...change } } });
   const answered = (i: number) => Boolean(answers[i]?.letter || answers[i]?.text?.trim());
   const q = questions[step];
+  // The review takes the place of the last question: a second ⌘1 or Enter must not send it unread.
+  const unread = useFresh(q ? "question" : "review");
   // The card title already shows the first line.
   const intro = parsed.intro.split("\n").slice(1).join("\n").trim();
   const recLetters = q?.options.filter((o) => o.recommended).map((o) => o.letter);
@@ -196,7 +199,7 @@ export function QuestionFlow({
         <button
           type="button"
           className="hm-cbtn hm-cbtn-primary"
-          disabled={busy || !reply}
+          disabled={busy || unread || !reply}
           onClick={() => onSend(reply)}
         >
           Send answers

@@ -53,7 +53,7 @@ const VIEWS: { id: CardView; label: string }[] = [
 ];
 
 /** True for half a second after `key` changes: a click meant for the card before must not land here. */
-function useFresh(key: string) {
+export function useFresh(key: string) {
   const [settled, setSettled] = useState<string>();
   useEffect(() => {
     const timer = setTimeout(() => setSettled(key), 500);
