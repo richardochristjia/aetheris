@@ -5330,6 +5330,26 @@ test("desktop: the menu bar counts waiting tasks, the Dock bounces for each, and
   await app.close();
 });
 
+test("desktop: a click on the menu-bar count closes an image of the card it opens", async (t) => {
+  const { app, page, button, project } = await launchGated(t);
+  const background = "#237ba0";
+  await sharp({ create: { width: 600, height: 360, channels: 3, background } })
+    .png()
+    .toFile(join(project, "overview.png"));
+  git(project, "add", "overview.png");
+  git(project, "commit", "-qm", "Add a screenshot", "--", "overview.png");
+  await startFrom(page, button, "Captioned work [attachment fixture]", "claude");
+  await attentionIs(app, { count: 1 });
+  await button("Enlarge Updated overview").click();
+  const viewer = page.getByRole("dialog", { name: "Updated overview" });
+  await viewer.waitFor();
+  await clickCount(app);
+  await viewer.waitFor({ state: "hidden" });
+  await button("Enlarge Updated overview").waitFor();
+  assert.equal(await page.locator("#root[inert]").count(), 0);
+  await app.close();
+});
+
 test("desktop: a first arrival bounces once, quitting brings the app forward and a relaunch does not bounce", async (t) => {
   const behind = { AETHERIS_FIXTURE_BEHIND: "1" };
   const { app, page, button, gate, profile, project } = await launchGated(t, behind);
