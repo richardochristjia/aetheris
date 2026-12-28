@@ -1785,15 +1785,12 @@ test("the renderer has no dialog element or showModal call outside search", () =
   }
 });
 
-test("pickArrival reopens on a fresh id and fronts it only on a closed stack", () => {
+test("pickArrival gives a closed stack the first fresh card, and an open one none", () => {
   const before = new Map([["a", 1]]);
   const cards = [{ id: "a" }, { id: "b" }, { id: "c" }];
-  assert.deepEqual(pickArrival({ before, cards: [{ id: "a" }], closed: true }), { reopen: false });
-  assert.deepEqual(pickArrival({ before, cards, closed: true }), { reopen: true, front: "b" });
-  assert.deepEqual(pickArrival({ before, cards, closed: false }), {
-    reopen: true,
-    front: undefined,
-  });
+  assert.equal(pickArrival({ before, cards: [{ id: "a" }], closed: true }), undefined);
+  assert.equal(pickArrival({ before, cards, closed: true }), "b");
+  assert.equal(pickArrival({ before, cards, closed: false }), undefined);
 });
 
 test("clampCardSize fits the stage even when the stage is smaller than the usable minimum", () => {
