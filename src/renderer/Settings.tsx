@@ -316,8 +316,10 @@ function RepositoriesSection() {
         <>
           <h3 className="st-sub">Action permissions</h3>
           <p>
-            Changing a repository’s mode only affects future tool requests. Questions and plan
-            approvals still ask.
+            Pi and Claude workers read and edit inside their own worktree without asking. A
+            repository’s mode covers the rest, and changing it only affects future tool requests.
+            Questions and plan approvals still ask. To stop asking for one task only, choose Allow
+            all for this task on its permission card.
           </p>
         </>
       )}
@@ -425,8 +427,9 @@ function RepositoriesSection() {
               {confirming === r.id && (
                 <fieldset aria-label={`Enable Auto-allow for ${r.name}?`}>
                   <p id={`action-permission-warning-${r.id}`}>
-                    Enable Auto-allow for {r.name}? Editing workers can run eligible actions without
-                    asking. Shell commands can access files outside the checkout.
+                    Enable Auto-allow for {r.name}? Pi and Claude workers already read and edit
+                    inside their worktree. Now editing workers can run other eligible actions
+                    without asking too. Shell commands can access files outside the checkout.
                   </p>
                   <button
                     ref={cancel}

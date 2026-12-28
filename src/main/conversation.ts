@@ -37,6 +37,7 @@ export class Conversation {
   private readonly native = new Map<string, Offer>();
   private readonly review?: LavishReview;
   private readonly approvePlan?: string;
+  private readonly worktree?: string;
   private chat?: Chat;
   private text = "";
   private attachments?: ImageAttachment[];
@@ -51,6 +52,7 @@ export class Conversation {
     baseline: EvidenceBaseline | undefined,
     changed: () => void,
   ) {
+    if (spec.role === "worker") this.worktree = spec.worktree;
     if (spec.role === "worker" && spec.workflow && baseline) {
       this.review = new LavishReview(spec.worktree, baseline, changed);
       this.approvePlan = spec.workflow.commands?.approvePlan;
@@ -148,6 +150,7 @@ export class Conversation {
     if (chat && chat.kind !== "session") offers.push({ ...chat, kind: chat.kind, text });
     return {
       session: this.session,
+      ...(this.worktree && { worktree: this.worktree }),
       offers,
       // A pending request shows the worker's last words; the final answer is empty after an offer.
       text: this.attachments && !this.native.size ? this.answer() : text,

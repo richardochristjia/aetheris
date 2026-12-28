@@ -33,6 +33,14 @@ const task: TaskSummary = {
   readOnly: false,
   brief: "confidential brief",
   issue: "confidential provider error",
+  // The renderer gets the worktree for permission cards. First Mate never receives paths.
+  conversation: {
+    session: { taskId: "task", backend: "claude", sessionId: "s", generation: 3 },
+    worktree: "/Users/confidential/worktree",
+    offers: [],
+    text: "",
+    checkSession: false,
+  },
   workflow: {
     phase: "ship-plan",
     steps: [

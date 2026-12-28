@@ -1193,6 +1193,7 @@ function render(card: TaskCard) {
     thread: [],
     answered() {},
     open() {},
+    autoAllow() {},
     draft: {},
     edit() {},
   };
@@ -1230,7 +1231,7 @@ test("each offer is one card; a plan keeps one identity across revisions", () =>
   assert.notEqual(both[0]?.id, both[1]?.id);
 });
 
-test("titles come from the offer, never the brief", () => {
+test("titles come from the offer, except a permission's, which names its task", () => {
   const task = summary({ brief: "SECRET BRIEF" });
   const planOffer = { id: "p", revision: 1, kind: "plan" as const, text: "# Add CSV\nsteps" };
   const [plan] = cardsFrom([withOffers(task, planOffer as never)], [], new Map());
@@ -1239,10 +1240,81 @@ test("titles come from the offer, never the brief", () => {
   const [forgePlan] = cardsFrom([withOffers(task, forgeOffer as never)], [], new Map());
   assert.equal(forgePlan?.title, "Plan: Notes lose dates");
   const [permission] = cardsFrom([withOffers(task, offer("x", "permission"))], [], new Map());
-  assert.equal(permission?.title, "Run Bash?");
+  assert.equal(permission?.title, "SECRET BRIEF");
   for (const c of cardsFrom([withReply(task)], [], new Map())) {
     assert.ok(!c.title.includes("SECRET"));
   }
+});
+
+/** A permission card's static markup, with its worktree. */
+function permissionCard(tool: string, detail: string) {
+  const task = withOffers(summary(), { id: "x", revision: 1, kind: "permission", tool, detail });
+  must(task.conversation).worktree = "/work/tree";
+  return render(must(cardsFrom([task], [], new Map())[0]) as TaskCard);
+}
+const preformatted = (html: string, name: string) =>
+  [...html.matchAll(new RegExp(`<pre class="${name}">([^<]*)</pre>`, "g"))].map((match) =>
+    match[1].replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&"),
+  );
+const commandLine = (tool: string, input: object) =>
+  preformatted(permissionCard(tool, JSON.stringify(input)), "hm-command");
+const unconfirmed = /could not confirm that this stays inside/;
+
+test("a permission card shows the command line, the complete call and the three answers", () => {
+  const input = { command: "git push", description: "x".repeat(2000) };
+  const html = permissionCard("Bash", JSON.stringify(input));
+  assert.deepEqual(preformatted(html, "hm-command"), ["$ git push"]);
+  assert.deepEqual(preformatted(html, "hm-card-text"), [JSON.stringify(input, null, 2)]);
+  assert.match(html, /<p>Allow Bash\?<\/p>/);
+  assert.match(html, />Deny<\/button>.*>Allow all for this task<\/button>.*>Allow<\/button>/);
+  assert.match(html, /turn on <button type="button" class="hm-link">Auto-allow<\/button>/);
+  assert.match(html, /every task in alpha/);
+  assert.doesNotMatch(html, unconfirmed);
+});
+
+test("a path inside the worktree shows without it, only in the command line", () => {
+  const inside = { file_path: "/work/tree/src/a.ts" };
+  assert.deepEqual(commandLine("Edit", inside), ["Edit src/a.ts"]);
+  const html = permissionCard("Edit", JSON.stringify(inside));
+  assert.match(preformatted(html, "hm-card-text")[0], /\/work\/tree\/src\/a\.ts/);
+  assert.match(html, unconfirmed);
+  // Only an exact prefix counts.
+  assert.deepEqual(commandLine("read", { path: "/work/tree-2/x" }), ["read /work/tree-2/x"]);
+  assert.deepEqual(commandLine("grep", { pattern: "key", path: "/work/tree/src" }), [
+    "grep key in src",
+  ]);
+  assert.deepEqual(commandLine("Glob", { pattern: "**/*.ts" }), ["Glob **/*.ts"]);
+  assert.deepEqual(commandLine("ls", {}), []);
+  assert.doesNotMatch(permissionCard("ls", "{}"), unconfirmed);
+  assert.deepEqual(commandLine("WebFetch", { path: "/work/tree/a" }), []);
+});
+
+test("a call that does not parse shows as it came, and Antigravity's shows indented", () => {
+  // Masking can cut the JSON; the fixture and older cards hold plain text.
+  for (const detail of ['{"token":[masked]}', "Update notes.txt", "[1]"]) {
+    const html = permissionCard("Bash", detail);
+    assert.deepEqual(preformatted(html, "hm-command"), []);
+    assert.deepEqual(preformatted(html, "hm-card-text"), [detail]);
+  }
+  const call = { title: "Edit a file", input: { path: "a" }, locations: [], content: [] };
+  const html = permissionCard("edit", JSON.stringify(call));
+  assert.deepEqual(preformatted(html, "hm-command"), []);
+  assert.deepEqual(preformatted(html, "hm-card-text"), [JSON.stringify(call, null, 2)]);
+  assert.doesNotMatch(html, unconfirmed);
+  const proto = permissionCard("Bash", '{"__proto__":{"hidden":true},"command":"ls"}');
+  assert.match(preformatted(proto, "hm-card-text")[0], /"__proto__"/);
+});
+
+test("characters that hide or turn text are shown as escapes", () => {
+  const hidden = "\u202e\u00a0\u3164\u2028\ufe0f\u{e0041}";
+  const escaped = "\\u{202e}\\u{00a0}\\u{3164}\\u{2028}\\u{fe0f}\\u{e0041}";
+  const html = permissionCard("Bash", JSON.stringify({ command: `ls ${hidden}\n\tdone\r` }));
+  assert.deepEqual(preformatted(html, "hm-command"), [`$ ls ${escaped}\n\tdone\\u{000d}`]);
+  assert.ok(preformatted(html, "hm-card-text")[0].includes(`ls ${escaped}\\n\\tdone\\r`));
+  assert.deepEqual(preformatted(permissionCard("Bash", `raw ${hidden}`), "hm-card-text"), [
+    `raw ${escaped}`,
+  ]);
+  assert.match(permissionCard("run\u202e", "x"), /Allow run\\u\{202e\}\?/);
 });
 
 test("permission cards hide the deny field on Antigravity", () => {
@@ -1407,6 +1479,7 @@ test("a result card totals every file and marks only images-only results", () =>
     thread: [],
     answered() {},
     open() {},
+    autoAllow() {},
     draft: {},
     edit() {},
   };
@@ -2177,6 +2250,7 @@ test("a hidden delivered task with a live session shows no live strip", () => {
       createElement(Session, {
         task,
         draftOf: () => ({ draft: {}, edit() {} }),
+        onAutoAllow() {},
         header: null,
         notices: null,
       }),

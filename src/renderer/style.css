@@ -2344,7 +2344,8 @@ button.hm-resize-se {
   max-width: 820px;
   margin-inline: auto;
 }
-.hm-card-text {
+.hm-card-text,
+.hm-command {
   margin: 0;
   padding: 8px 10px;
   border: 1px solid var(--well-line);
@@ -2591,9 +2592,30 @@ button.hm-resize-se {
     grid-template-columns: 1fr;
   }
 }
-pre.hm-card-text {
+pre.hm-card-text,
+pre.hm-command {
   font-family: var(--mono);
   font-size: 12px;
+}
+/* The command to approve: it wraps and never scrolls, so all of it is on the card. */
+pre.hm-command {
+  color: var(--text);
+}
+.hm-call {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hm-call .hm-unconfirmed {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.hm-foot-feedback p.hm-allow-note {
+  margin-bottom: 8px;
+}
+.hm-home .hm-allow-note .hm-link {
+  font-size: inherit;
 }
 .hm-card-reply {
   display: flex;
@@ -2612,6 +2634,10 @@ pre.hm-card-text {
   flex: 1;
   min-width: 0;
   margin: 0;
+}
+/* A field straight in the body column keeps its height: a full body scrolls instead. */
+.hm-frame .hm-frame-body > input {
+  flex: none;
 }
 .hm-card-section h3 {
   margin: 0 0 4px;

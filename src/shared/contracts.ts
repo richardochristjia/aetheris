@@ -121,6 +121,8 @@ export type ControlRequest = z.infer<typeof controlRequest>;
 export interface ConversationView {
   controls?: { interventions: readonly Intervention[] };
   session: SessionKey;
+  /** For the permission card only: it shows paths inside the worktree without it. */
+  worktree?: string;
   offers: Offer[];
   review?: ReviewRequest["review"];
   // An idle turn without a recognized decision can be answered in Session only.
