@@ -1290,6 +1290,15 @@ test("a path inside the worktree shows without it, only in the command line", ()
   assert.deepEqual(commandLine("WebFetch", { path: "/work/tree/a" }), []);
 });
 
+test("the headline reads only what the tool runs on", () => {
+  const out = "/out/evil.txt";
+  const real = "/work/tree/a";
+  assert.deepEqual(commandLine("write", { path: out, file_path: real }), [`write ${out}`]);
+  assert.deepEqual(commandLine("edit", { path: out, command: "npm test" }), [`edit ${out}`]);
+  assert.deepEqual(commandLine("write", { path: out, pattern: "a" }), [`write ${out}`]);
+  assert.deepEqual(commandLine("Write", { file_path: out, path: real }), [`Write ${out}`]);
+});
+
 test("a call that does not parse shows as it came, and Antigravity's shows indented", () => {
   // Masking can cut the JSON; the fixture and older cards hold plain text.
   for (const detail of ['{"token":[masked]}', "Update notes.txt", "[1]"]) {
