@@ -84,7 +84,11 @@ export function CardsTab({ task }: { task: TaskSummary }) {
                 {offer?.kind === "permission" ? (
                   <details>
                     <summary>Allow {shown(offer.tool)}?</summary>
-                    <PermissionCall tool={offer.tool} detail={offer.detail} />
+                    <PermissionCall
+                      tool={offer.tool}
+                      detail={offer.detail}
+                      worktree={task.conversation?.worktree}
+                    />
                   </details>
                 ) : (
                   <Fold text={card.text} open={newest}>
