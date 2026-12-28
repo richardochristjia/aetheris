@@ -431,13 +431,8 @@ async function approveNotes(t: TestContext, project: string, profile: string) {
   const detail = page.getByRole("region", { name: "Task details" });
   await detail.getByLabel("Your answer").fill("Keep the dates");
   await detail.getByRole("button", { name: "Send answer" }).click();
-  // Each new card comes to the front of the stack, so bring the record back before using it,
-  // and only once the card has come, or it would hide the record again.
-  await detail.waitFor({ state: "hidden" });
-  await showRecord(page);
+  // Each new card waits behind the record, which moves on to the task's next decision.
   await detail.getByRole("button", { name: "Approve plan" }).click();
-  await detail.waitFor({ state: "hidden" });
-  await showRecord(page);
   await detail.getByText("Allow Edit?").waitFor();
   await button(/^Workflow$/).click();
   await page.getByText("skipped", { exact: true }).waitFor();
@@ -452,6 +447,9 @@ test("desktop: one approved edit delivers one verified local branch and preserve
   const before = git(project, "status", "--porcelain");
   const { page, button } = await approveNotes(t, project, profile);
   await page.getByRole("button", { name: "Allow", exact: true }).click();
+  // The result card waits behind the record.
+  await until(page, (all) => all.some((task) => task.state === "completed"));
+  await button(/^Hide$/).click();
   // The report shows as a check-in until its diff arrives: wait for the card that stays.
   await page.getByRole("article", { name: / result$/ }).waitFor();
   await showRecord(page);
@@ -548,12 +546,7 @@ test("desktop: repository action permissions require confirmation, persist, and 
     const detail = page.getByRole("region", { name: "Task details" });
     await detail.getByLabel("Your answer").fill("Keep the dates");
     await detail.getByRole("button", { name: "Send answer" }).click();
-    // The plan card comes to the front: reopen the record only once it has.
-    await detail.waitFor({ state: "hidden" });
-    await page
-      .getByRole("region", { name: "Tasks" })
-      .getByRole("button", { name: new RegExp(brief) })
-      .click();
+    // The plan card waits behind the record, which shows the plan itself.
     const approve = detail.getByRole("button", { name: "Approve plan" });
     await approve.waitFor();
     assert.equal(git(project, "branch", "--list", `notes-${task.id}`), "");
@@ -575,7 +568,12 @@ test("desktop: repository action permissions require confirmation, persist, and 
   await restored.locator('option:checked[value="ask"]').waitFor({ state: "attached" });
   await button("Back to Home").click();
   const asked = await startAndApproveForge("Ask before editing notes");
-  await page.getByRole("article").filter({ hasText: "Allow Edit?" }).waitFor();
+  // The permission card waits behind the record.
+  await until(page, (all) =>
+    all.some((t) => t.id === asked && t.conversation?.offers[0]?.kind === "permission"),
+  );
+  await button(/^Hide$/).click();
+  await pageTo(page, page.getByRole("article").filter({ hasText: "Allow Edit?" }));
   await page
     .getByRole("region", { name: "Tasks" })
     .getByRole("button", { name: /Ask before editing notes/ })
@@ -591,6 +589,9 @@ test("desktop: two tasks that edit the notes file flag each other on Home", asyn
   const { profile, project } = gitFixture(t);
   const { page, button } = await approveNotes(t, project, profile);
   await page.getByRole("button", { name: "Allow", exact: true }).click();
+  // The result card waits behind the record.
+  await until(page, (all) => all.some((task) => task.state === "completed"));
+  await button(/^Hide$/).click();
   // The report shows as a check-in until its diff arrives: wait for the card that stays.
   await page.getByRole("article", { name: / result$/ }).waitFor();
   await showRecord(page);
@@ -670,12 +671,8 @@ test("desktop: approve once, inspect a failed edit and explicitly resume without
   );
   await restarted.page.getByLabel("Reply to continue").fill("Pick up the notes");
   await restarted.button("Continue").click();
-  // The resumed worker's card comes to the front of the record; bring the record back.
+  // The resumed worker's card waits behind the record.
   const field = restarted.page.getByLabel("Reply to worker");
-  for (let i = 0; i < 10 && !(await field.isVisible()); i++) {
-    await showRecord(restarted.page);
-    await restarted.page.waitForTimeout(300);
-  }
   await field.waitFor();
   const [resumed] = await restarted.page.evaluate(() => window.aetheris.listTasks());
   assert.equal(resumed.generation, 2);
@@ -1187,6 +1184,7 @@ test("desktop: after a relaunch the saved answer shows with Reply, and Reply res
   await record.getByRole("button", { name: "Show the card" }).click();
   const savedReply = card.getByLabel("Reply");
   await savedReply.fill("Continue please");
+  await settled(page);
   await savedReply.press("Enter");
   await page.waitForFunction(async () => {
     const [task] = await window.aetheris.listTasks();
@@ -2195,6 +2193,20 @@ async function startFrom(
 
 const reply = (page: Page) => page.getByRole("article").getByLabel(/^Reply to /);
 
+/** A card that just came to the front takes no click, submit or Enter for half a second. */
+const settled = (page: Page) =>
+  page.locator(".hm-stack-card[data-fresh]").waitFor({ state: "detached" });
+
+/** An arrival waits behind the open card: page to it as the user would. */
+async function pageTo(page: Page, card: Locator, turn = "Next card") {
+  const next = page.getByRole("button", { name: turn });
+  for (let i = 0; i < 50 && !(await card.isVisible()); i++) {
+    if (await next.isEnabled()) await next.click();
+    else await page.waitForTimeout(100);
+  }
+  await card.waitFor();
+}
+
 test("desktop: a card reply reaches the worker as its next prompt and revises the plan card", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -2203,6 +2215,7 @@ test("desktop: a card reply reaches the worker as its next prompt and revises th
   const question = page.getByRole("article").filter({ hasText: "Should the notes retain" });
   await question.waitFor();
   await reply(page).fill("Keep the dates");
+  await settled(page);
   await reply(page).press("Enter");
   const plan = page.getByRole("article").filter({ hasText: "Prompt: Keep the dates" });
   await plan.waitFor();
@@ -2258,7 +2271,7 @@ test("desktop: the record sends, declines and approves a plan with words", async
   await record.locator(".decision").getByText("show it again: Smaller").waitFor();
   await words.fill("keep the old API");
   await record.getByRole("button", { name: "Approve plan" }).click();
-  // The permission card that arrives comes in front of the record.
+  // The record moves on to the permission that arrives.
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await until(page, (all) => !!all[0]?.conversation?.text.includes("added: keep the old API"));
   await app.close();
@@ -2512,7 +2525,7 @@ test("desktop: record Session submits only the selected decision and keeps separ
   );
 });
 
-test("desktop: an arrival comes to the front of a record", async (t) => {
+test("desktop: an arrival waits behind a record", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
   await startFrom(page, button, "Prepare changes [ask]", "claude", "forge");
@@ -2520,6 +2533,10 @@ test("desktop: an arrival comes to the front of a record", async (t) => {
   await showRecord(page);
   await recordOf(page).waitFor();
   await answerFirstQuestion(page);
+  // The record moves on to the task's next decision and stays in front of its card.
+  await recordOf(page).getByRole("heading", { name: "Which notes?" }).waitFor();
+  assert.equal(await page.getByRole("article").count(), 0);
+  await button("Next card").click();
   await page.getByRole("article").filter({ hasText: "Question 2 of 2" }).waitFor();
   await app.close();
 });
@@ -2690,6 +2707,7 @@ test("desktop: denying a permission card with text puts the text in the failure"
   const permission = page.getByRole("article").filter({ hasText: "Allow Edit?" });
   await permission.waitFor();
   await reply(page).fill("Not in this repo");
+  await settled(page);
   await reply(page).press("Enter");
   await until(page, (all) =>
     all.some((task) => !!task.issue?.includes("could not edit the notes. Not in this repo")),
@@ -2725,13 +2743,16 @@ test("desktop: a usage limit is a card that continues with a default or typed wo
   await heard("Continue from where you stopped.", "claude");
 
   await startFrom(page, button, "Prepare changes [limit]", "pi");
+  await pageTo(page, failure);
   // Scoped to the failure card: the first task's check-in has a reply field too.
   const field = failure.getByLabel(/^Reply to /);
   await field.fill("Only the dates");
+  await settled(page);
   await field.press("Enter");
   await heard("Only the dates", "pi");
 
   await startFrom(page, button, "Prepare changes [limit]", "claude");
+  await pageTo(page, failure);
   await failure.getByRole("button", { name: "Drop task" }).click();
   await failure.getByRole("button", { name: "Confirm drop" }).click();
   await failure.waitFor({ state: "hidden" });
@@ -2867,9 +2888,8 @@ test("desktop: a permission shows its command on card and record, and Allow all 
     cards.filter((c) => c.offer?.kind === "permission").map((c) => c.answer),
     Array.from({ length: 3 }, () => "Allowed for this task"),
   );
-  // The answer's card comes in front of the record: open the record again once it is drawn.
+  // The answer's card waits behind the record.
   await page.getByText(results).first().waitFor();
-  await showRecord(page);
   await exact(record, "Cards").click();
   const history = record.getByRole("region", { name: "Card history" });
   const summaries = history.locator("summary", { hasText: "Allow Bash?" });
@@ -2885,11 +2905,10 @@ test("desktop: a permission shows its command on card and record, and Allow all 
     page,
     (all) => all.find((t) => t.brief !== brief)?.conversation?.offers[0]?.kind === "permission",
   );
-  await page
-    .getByRole("article")
-    .filter({ hasText: "$ echo other" })
-    .getByRole("button", { name: "Allow", exact: true })
-    .waitFor();
+  await button(/^Hide$/).click();
+  const other = page.getByRole("article").filter({ hasText: "$ echo other" });
+  await pageTo(page, other);
+  await other.getByRole("button", { name: "Allow", exact: true }).waitFor();
   await app.close();
 });
 
@@ -3154,11 +3173,14 @@ async function captureCardFooter(page: Page, label: string) {
     await page.screenshot({ path: join(dir, `${label}-${size.width}x${size.height}.png`) });
 }
 
-const hitsInside = (page: Page, point: { x: number; y: number }, selector: string) =>
-  page.evaluate(({ x, y, selector }) => !!document.elementFromPoint(x, y)?.closest(selector), {
-    ...point,
-    selector,
-  });
+async function hitsInside(page: Page, point: { x: number; y: number }, selector: string) {
+  // The guard turns pointer events off, so a fresh card hits nothing.
+  await settled(page);
+  return page.evaluate(
+    ({ x, y, selector }) => !!document.elementFromPoint(x, y)?.closest(selector),
+    { ...point, selector },
+  );
+}
 const centre = async (locator: Locator) => {
   const box = await locator.boundingBox();
   assert.ok(box);
@@ -3784,6 +3806,8 @@ test("desktop: workerModel persists exact account for Ordinary, Forge and confir
   await chat.fill("Add notes with Forge");
   await chat.press("Enter");
   const proposal = page.getByRole("article", { name: "Proposal from Xenon" });
+  // The proposal sorts before the open question card and waits behind it.
+  await pageTo(page, proposal, "Previous card");
   const recommendation = proposal.getByRole("status").filter({ hasText: alternateWorkerLabel });
   await recommendation.waitFor();
   for (const size of [homeSizes[0], homeSizes[2]]) {
@@ -3983,6 +4007,7 @@ test("desktop: workerModel blocks missing, unreadable and Forge-incompatible cho
   }, firstMate);
   await chat.fill("Add unreadable default recovery");
   await chat.press("Enter");
+  await pageTo(page, proposal, "Previous card");
   await proposal
     .getByRole("status")
     .filter({ hasText: "Could not read the default worker" })
@@ -4166,6 +4191,8 @@ test("desktop: explicit attachments show in image-only answers, results and pers
   const edit = await start("Captioned work [attachment fixture]", false);
   const result = page.getByRole("article", { name: `${edit.key} result` });
   const resultThumb = result.getByRole("button", { name: "Enlarge Updated overview" });
+  // The result waits behind the open record.
+  await pageTo(page, result);
   await resultThumb.waitFor();
   // Images and no work: there is nothing to review.
   await result.getByRole("button", { name: /^Open task/ }).waitFor();
@@ -4481,6 +4508,8 @@ test("desktop: a brief, an edited proposal and the chat survive closing the wind
   await second.page.getByLabel("Message Xenon").fill("add CSV export");
   await second.button("Send").click();
   const proposal = second.page.getByLabel("Proposal from Xenon");
+  // The proposal waits behind the restored draft.
+  await pageTo(second.page, proposal);
   await proposal.getByLabel("Proposed work").fill("Only the totals");
   await second.page.getByLabel("Message Xenon").fill("half typed");
   const third = await reopenWindow(app, second.page);
@@ -4752,5 +4781,313 @@ test("desktop: a saved step question resumes with its question quoted", async (t
   await until(page, (all) => !!all[0]?.conversation?.text.includes("Drop"));
   const [task] = await page.evaluate(() => window.aetheris.listTasks());
   assert.match(task.conversation?.text ?? "", /You asked "Keep the dates\?"\. My answer: Drop/);
+  await app.close();
+});
+
+const cardFront = (page: Page, text: string) => page.getByRole("article").filter({ hasText: text });
+
+async function launchGated(t: TestContext) {
+  const { profile, project } = gitFixture(t);
+  const gate = await mkdtemp(join(tmpdir(), "aetheris-gate-"));
+  t.after(() => rm(gate, { recursive: true, force: true }));
+  const launched = await launchWorkflow(t, project, profile, { AETHERIS_FIXTURE_GATE: gate });
+  await launched.page.emulateMedia({ reducedMotion: "reduce" });
+  return { ...launched, gate };
+}
+
+const openOffers = async (page: Page) =>
+  (await page.evaluate(() => window.aetheris.listTasks())).flatMap(
+    (task) => task.conversation?.offers ?? [],
+  ).length;
+
+test("desktop: an arrival waits behind the open card, and Show the card brings back one put aside", async (t) => {
+  const { app, page, button, gate } = await launchGated(t);
+  await startFrom(page, button, "Prepare changes [gate:late]", "claude");
+  await startFrom(page, button, "Inspect notes", "antigravity");
+  const open = cardFront(page, "is waiting for you");
+  await open.waitFor();
+  const field = open.getByLabel(/^Reply to /);
+  await field.fill("half a reply");
+
+  // A proposal sorts before the open card, and it still waits behind it.
+  const chat = page.getByLabel("Message Xenon");
+  await chat.fill("add CSV export");
+  await chat.press("Enter");
+  await page.getByText("2 / 2", { exact: true }).waitFor();
+  writeFileSync(join(gate, "late"), "");
+  await page.getByText("2 / 3", { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), "half a reply");
+  assert.equal(await page.getByLabel("Proposal from Xenon").count(), 0);
+  assert.ok(await chat.evaluate((el) => el === document.activeElement));
+
+  const late = cardFront(page, "$ echo late");
+  await pageTo(page, late);
+  await late.waitFor();
+  await page.getByRole("button", { name: "Put aside", exact: true }).click();
+  await late.waitFor({ state: "hidden" });
+  // Another card is on show when the put-aside one is asked for.
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /gate:late/ })
+    .click();
+  await recordOf(page).getByRole("button", { name: "Show the card" }).click();
+  await late.waitFor();
+  await app.close();
+});
+
+/**
+ * Answers with Allow, then, in the page and the moment the next command shows with a button that
+ * would take it, clicks Allow or presses ⌘1. Returns how long after the swap that was.
+ */
+// No named function inside: tsx would wrap it in a helper the page does not have.
+const allowTwice = (root: Locator, how: "click" | "key") =>
+  root.evaluate(
+    (el, how) =>
+      new Promise<number>((resolve, reject) => {
+        // Without the guard everything gets approved and no next command comes: fail, not hang.
+        setTimeout(() => reject(new Error("no next command")), 10_000);
+        const first = el.querySelector("pre.hm-command")?.textContent;
+        let swapped: number | undefined;
+        const watch = new MutationObserver(() => {
+          const now = el.querySelector("pre.hm-command")?.textContent;
+          if (!now || now === first) return;
+          swapped ??= performance.now();
+          const button = Array.from(el.querySelectorAll("button")).find(
+            (b) => b.textContent === "Allow",
+          );
+          if (!button || button.disabled) return;
+          watch.disconnect();
+          if (how === "click") button.click();
+          else
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "1", code: "Digit1", metaKey: true }),
+            );
+          resolve(performance.now() - swapped);
+        });
+        watch.observe(el, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          characterData: true,
+        });
+        Array.from(el.querySelectorAll("button"))
+          .find((b) => b.textContent === "Allow")
+          ?.click();
+      }),
+    how,
+  );
+
+test("desktop: a second click or ⌘1 within half a second approves no command unread", async (t) => {
+  const { app, page, button } = await launchGated(t);
+  await startFrom(page, button, "Prepare changes [permissions]", "pi");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
+  const stays = async (open: number) => {
+    await page.waitForTimeout(800);
+    assert.equal(await openOffers(page), open);
+  };
+
+  // On the stack card, the next command takes the place of "Sent".
+  await settled(page);
+  assert.ok((await allowTwice(page.locator(".hm-card-slot"), "click")) < 500);
+  await stays(2);
+
+  // On the record, it takes the place of the command just answered.
+  await showRecord(page);
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  await settled(page);
+  assert.ok((await allowTwice(record, "click")) < 500);
+  await stays(1);
+  await settled(page);
+  assert.ok((await allowTwice(record, "key")) < 500);
+  await stays(1);
+
+  // Seen for half a second, the same button works.
+  await record.getByRole("button", { name: "Allow", exact: true }).click();
+  await until(
+    page,
+    (all) =>
+      all[0]?.conversation?.text === "status allowed, log allowed, list allowed, diff allowed",
+  );
+  await app.close();
+});
+
+test("desktop: a held Enter answers one command only, on the card and in the record", async (t) => {
+  const { app, page, button } = await launchGated(t);
+  await startFrom(page, button, "Prepare changes [permissions]", "pi");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
+  // Every `down` after the first is a repeat, as with a key held on the keyboard.
+  const hold = async (surface: Locator, ms: number) => {
+    await settled(page);
+    await surface.getByRole("button", { name: "Allow", exact: true }).focus();
+    for (let held = 0; held < ms; held += 100) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(100);
+    }
+    await page.keyboard.up("Enter");
+  };
+
+  // Long enough for "Sent" to leave and the next command to take the card's place.
+  await hold(page.getByRole("article"), 3500);
+  await page.getByText("$ git log --oneline -1").waitFor();
+  assert.equal(await openOffers(page), 2);
+
+  await showRecord(page);
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  await hold(record, 1500);
+  assert.equal(await openOffers(page), 1);
+  await app.close();
+});
+
+test("desktop: a revised plan that appears after Sent cannot be approved unread", async (t) => {
+  const { app, page, button } = await launchGated(t);
+  await startFrom(page, button, "Prepare changes [pr]", "claude", "forge");
+  await settled(page);
+  await reply(page).fill("Keep the dates");
+  await reply(page).press("Enter");
+  await cardFront(page, "Prompt: Keep the dates").waitFor();
+  await page.getByRole("button", { name: "Approve plan" }).waitFor();
+  await reply(page).fill("Use ISO dates");
+  await settled(page);
+  await page.locator(".hm-card-slot").evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        let gone = false;
+        const watch = new MutationObserver(() => {
+          const approve = Array.from(el.querySelectorAll("button")).find(
+            (b) => b.textContent === "Approve plan",
+          );
+          if (!approve) gone = true;
+          else if (gone && !approve.disabled) {
+            watch.disconnect();
+            approve.click();
+            resolve();
+          }
+        });
+        watch.observe(el, { subtree: true, childList: true, attributes: true });
+        Array.from(el.querySelectorAll("button"))
+          .find((b) => b.textContent === "Send")
+          ?.click();
+      }),
+  );
+  await page.waitForTimeout(800);
+  assert.equal(await openOffers(page), 1);
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(task.conversation?.offers[0]?.kind, "plan");
+  await page.getByRole("button", { name: "Approve plan" }).click();
+  await cardFront(page, "Allow Edit?").waitFor();
+  await app.close();
+});
+
+/** Focus is on the front card's element or in the message box, never on the page or a button. */
+const onCardOrBox = (page: Page) =>
+  page.waitForFunction(() => document.activeElement?.matches(".hm-stack-card, .hm-input"));
+const onCard = (page: Page) =>
+  page.waitForFunction(() => document.activeElement?.matches(".hm-stack-card"));
+
+test("desktop: Start, Approve plan and Allow work from the keyboard alone and keep focus", async (t) => {
+  const { app, page } = await launchGated(t);
+  await page.locator(".hm-input:enabled").waitFor();
+  assert.ok(await page.evaluate(() => window.aetheris.registerRepository()));
+  await page.keyboard.press("Meta+l");
+  await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));
+  await page.keyboard.type("Add notes with Forge");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Proposal from Xenon").waitFor();
+
+  // Right after launch, focus is on the page.
+  const second = await reopenWindow(app, page);
+  const view = second.page;
+  await view.emulateMedia({ reducedMotion: "reduce" });
+  await view
+    .getByRole("button", { name: "Start", exact: true })
+    .and(view.locator(":enabled"))
+    .waitFor();
+  await settled(view);
+  assert.equal(await view.evaluate(() => document.activeElement === document.body), true);
+  await view.keyboard.press("Meta+1");
+  await onCardOrBox(view);
+
+  // The worker's question arrives while the cursor is wherever Start left it: Tab back to its field.
+  const answer = view.getByRole("article").getByLabel(/^Reply to /);
+  await answer.waitFor();
+  await onCardOrBox(view);
+  for (let i = 0; i < 40 && !(await answer.evaluate((el) => el === document.activeElement)); i++)
+    await view.keyboard.press("Shift+Tab");
+  await view.keyboard.type("Keep the dates");
+  await settled(view);
+  await view.keyboard.press("Enter");
+  await onCardOrBox(view);
+
+  const approve = view.getByRole("button", { name: "Approve plan" });
+  await approve.waitFor();
+  await settled(view);
+  await view.keyboard.press("Meta+1");
+  await onCardOrBox(view);
+
+  const permission = cardFront(view, "Allow Edit?");
+  await permission.waitFor();
+  await onCardOrBox(view);
+  await settled(view);
+  // Enter on the card itself approves nothing.
+  await view.keyboard.press("Enter");
+  assert.equal(await openOffers(view), 1);
+  await view.keyboard.press("Meta+1");
+  await until(view, (all) => all[0]?.state === "completed");
+  await onCardOrBox(view);
+  await app.close();
+});
+
+test("desktop: shortcuts page, put aside, open Settings and deny without reaching Drop task", async (t) => {
+  const { app, page, button } = await launchGated(t);
+  await startFrom(page, button, "Prepare changes [permissions]", "pi");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
+  const at = (text: string) => page.getByText(text, { exact: true }).waitFor();
+  await at("1 / 3");
+  await settled(page);
+  await page.keyboard.press("Meta+Shift+BracketRight");
+  await at("2 / 3");
+  await settled(page);
+  await page.keyboard.press("Meta+Shift+BracketLeft");
+  await at("1 / 3");
+  await settled(page);
+  // No wrap.
+  await page.keyboard.press("Meta+Shift+BracketLeft");
+  await at("1 / 3");
+  await page.keyboard.press("Meta+Shift+m");
+  await at("1 / 2");
+
+  // Covered by Settings, no number answers.
+  await page.keyboard.press("Meta+,");
+  await page.getByRole("tab", { name: "Appearance", selected: true }).waitFor();
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Meta+1");
+  await button("Back to Home").click();
+  assert.equal(await openOffers(page), 3);
+
+  // A card asks Enter for nothing, and Enter on the record's Allow leaves focus on the card.
+  await showRecord(page);
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  await settled(page);
+  await record.getByRole("button", { name: "Allow", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 2);
+  await onCard(page);
+  await settled(page);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(await openOffers(page), 2);
+
+  // ⌘2 is Deny here too: Close as done and Drop task take no number.
+  await page.keyboard.press("Meta+2");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 1);
+  assert.equal(await page.getByText("Drop this task?").count(), 0);
+  assert.equal(await page.getByText("Close this task as done?").count(), 0);
+  await onCard(page);
+
+  await page.keyboard.press("Meta+l");
+  await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));
   await app.close();
 });

@@ -2045,6 +2045,32 @@ button.hm-resize-se {
 .hm-stack-card[hidden] {
   display: none;
 }
+/* Drawn inside: the stack clips a ring at its sides, and a card's surface covers its parent's. */
+.hm-stack-card:focus-visible {
+  border-radius: 14px;
+  outline-offset: -2px;
+}
+.hm-home .hm-stack-card:not(.hm-stack-entry):focus-visible > :first-child {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The half-second guard in CardStack; this only lets a click wait for it. */
+.hm-home .hm-stack-card[data-fresh] button {
+  pointer-events: none;
+}
+/* ⌘1 on the main button; the empty alternative keeps it out of the button's name. */
+.hm-stack-card .hm-foot-actions .hm-cbtn-primary:not(:has(.hm-kbd))::after {
+  content: "⌘1" / "";
+  margin-inline-start: -4px;
+  font: 11px var(--mono);
+  opacity: 0.6;
+}
+/* At 960x640 the record's second row of buttons needs this room to hold the hint. */
+@container (width < 420px) {
+  .hm-entry-record .hm-foot-actions .hm-cbtn {
+    padding-inline: 8px;
+  }
+}
 .hm-stack:has(.hm-peek-1) {
   --hm-peek-height: 7px;
 }
@@ -3857,7 +3883,7 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
 .hm-plan-body.hm-result-body {
   gap: 14px;
   min-width: 0;
-  padding: 0 4px 0 0;
+  padding: 0 2px;
   border: 0;
   background: none;
 }

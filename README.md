@@ -38,6 +38,19 @@ At Forge start, Aetheris rechecks the workflow skills and records hashes of exis
 
 Home groups decisions, running tasks and results. Open a task for **Workflow** checkpoints, the helper **Graph** or the live **Session**. **Check session** opens the worker’s latest message when there is no recognized decision. Review tool permissions separately from plan approvals. Pi and Claude workers read and edit files inside their own worktree without asking; commands, starting a helper, `.git` and any path or link that leads outside still ask. A permission card shows the command and the complete call, with invisible characters written as escapes. **Allow** covers that request; **Allow all for this task** covers every later permission of that task until its worker session ends, but not questions or plans. During supported Pi turns, **Steer now** changes direction and **Queue follow-up** schedules another message. **Stop task** asks for confirmation and preserves the worktree. Press Escape to dismiss a task view.
 
+A new card waits behind the one you have open; page to it when you are ready. For half a second after a card or its decision appears, clicks and Enter on it do nothing, so a press meant for the card before cannot approve something you have not read. Shortcuts (⌃ works in place of ⌘):
+
+| Keys | Does |
+|---|---|
+| ⌘1 | The open card's main button, such as Start, Approve plan or Allow |
+| ⌘2 to ⌘4 | Its other buttons in order, such as Deny or Decline; Close as done and Drop task have no number |
+| ⇧⌘[ and ⇧⌘] | Previous and next card |
+| ⇧⌘M | Put the card aside, or hide a draft or task view |
+| ⌘L | Go to the message box |
+| ⌘, | Open Settings |
+| ⌘↵ | Start, from a proposal card |
+| ⌘K, ⌘O, ⌘. | Search, register a repository on first run, hide or show the side rails |
+
 Under **Settings → Repositories → Action permissions**, every repository defaults to **Ask each time**. Enable **Auto-allow** only for a repository you trust: shell commands can access files outside the checkout. Pi and Claude workers already read and edit inside their worktree without asking; with **Auto-allow**, Aetheris also approves every other eligible tool request from an editing worker, without showing a permission card. To stop asking for one task only, use **Allow all for this task** on its card. Provider restrictions, read-only tasks, First Mate, questions and Forge plan approvals are unchanged. The choice is saved locally for that repository. Changes apply to future requests, including in running and resumed tasks; they do not answer pending cards or stop commands already allowed.
 
 Open **First Mate** in a task and choose a connected Pi or Claude model. **Ask First Mate** sends your question and a small snapshot of structured task facts, including pending decision types, observed checks and delivery status. Aetheris excludes the brief, paths, transcripts and permission details from those facts. Avoid pasting secrets into questions. Each answer uses an independent tool-free session and includes the cited facts as they were when you asked. To act on a decision, return to **Session**. All task views and controls remain available if First Mate is offline.
