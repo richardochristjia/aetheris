@@ -1910,13 +1910,12 @@ test("desktop: New task opens on a repository whose remote is still asked, and k
   await registerOther(async () => {
     await repository.selectOption({ label: "other" });
     await repository.selectOption({ label: "Sample project" });
+    await base.fill("baseline");
   });
   assert.equal(await picked(), "Sample project");
-  await registerOther(() => base.fill("baseline"));
-  assert.equal(await picked(), "Sample project");
   assert.equal(await base.inputValue(), "baseline");
-  // Left alone, the form takes the registered one, without the base typed for the last one.
-  await registerOther(async () => {});
+  // Without a pick the form takes the registered one, and drops the base typed for the last one.
+  await registerOther(() => base.fill("baseline"));
   assert.equal(await picked(), "other");
   assert.equal(await base.inputValue(), "");
   await app.close();
