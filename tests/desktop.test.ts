@@ -2812,13 +2812,7 @@ async function inView(outer: Locator, ...parts: Locator[]) {
 }
 
 test("desktop: a permission shows its command on card and record, and Allow all ends one task's prompts", async (t) => {
-  const { profile, project } = gitFixture(t);
-  const gate = await mkdtemp(join(tmpdir(), "aetheris-gate-"));
-  t.after(() => rm(gate, { recursive: true, force: true }));
-  const { app, page, button } = await launchWorkflow(t, project, profile, {
-    AETHERIS_FIXTURE_GATE: gate,
-  });
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { app, page, button, gate } = await launchGated(t);
   await page.setViewportSize({ width: 960, height: 640 });
   const brief = "Prepare changes [permissions]";
   await startFrom(page, button, brief, "pi");
@@ -4827,7 +4821,6 @@ test("desktop: an arrival waits behind the open card, and Show the card brings b
 
   const late = cardFront(page, "$ echo late");
   await pageTo(page, late);
-  await late.waitFor();
   await page.getByRole("button", { name: "Put aside", exact: true }).click();
   await late.waitFor({ state: "hidden" });
   // Another card is on show when the put-aside one is asked for.
