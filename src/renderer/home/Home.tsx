@@ -485,11 +485,11 @@ export function Home({
     if (latest.current.loaded && primed.current) {
       const { visible: cards, closed } = latest.current;
       const arrival = pickArrival({ before: seen.current, cards, closed });
-      if (arrival.front) {
+      if (arrival) {
         autoOpened.current = true;
         setDisplay("compact");
         setView("stack");
-        setCurrent(arrival.front);
+        setCurrent(arrival);
       }
     }
     if (latest.current.loaded) primed.current = true;
@@ -557,9 +557,9 @@ export function Home({
       .flatMap((c) => (c.kind !== "proposal" && waits.includes(c.task) ? [c] : []))
       .sort((a, b) => (a.at ?? Number.MAX_VALUE) - (b.at ?? Number.MAX_VALUE));
     // No card, as for a Lavish review: the oldest task's record. The list is newest first.
-    const task = oldest?.task ?? waits.at(-1);
+    const last = waits.at(-1);
     if (oldest) showCard(oldest.task.id);
-    else if (task) open(task.id);
+    else if (last) open(last.id);
   }, [showWaiting, live, registryLoaded]);
   // A crewmate opens its record, as its Tasks row does.
   const openCrew = (taskId: string) => open(taskId);

@@ -1187,8 +1187,8 @@ export function markSeen(seen: Map<string, number>, cards: readonly Card[], now:
 }
 
 /**
- * Cards in `cards` (aside already excluded) whose ids `before` has not seen. Any arrival reopens a
- * closed stack, on the first in `cards` order; an open stack keeps the card it shows.
+ * The card a closed stack reopens on: the first in `cards` order (aside already excluded) whose id
+ * `before` has not seen. An open stack keeps the card it shows, so it gets none.
  */
 export function pickArrival({
   before,
@@ -1198,9 +1198,8 @@ export function pickArrival({
   before: ReadonlyMap<string, number>;
   cards: readonly { id: string }[];
   closed: boolean;
-}): { reopen: boolean; front?: string } {
-  const fresh = cards.find((c) => !before.has(c.id));
-  return fresh ? { reopen: true, front: closed ? fresh.id : undefined } : { reopen: false };
+}): string | undefined {
+  return closed ? cards.find((c) => !before.has(c.id))?.id : undefined;
 }
 
 /** "now", "5m", "3h", "2d": computed at render, never from a timer. */
