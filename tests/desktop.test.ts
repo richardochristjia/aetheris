@@ -4999,6 +4999,30 @@ test("desktop: ⌘1 answers nothing behind Search, nor as soon as Search closes"
   await app.close();
 });
 
+test("desktop: ⌘1 twice on Review answers does not send them unread", async (t) => {
+  const { app, page, button } = await launchGated(t);
+  await startFrom(page, button, "Prepare changes [lettered]", "claude", "forge");
+  const card = page.getByRole("article").filter({ has: page.locator(".hm-qflow") });
+  await card.getByRole("radio", { name: /Question cards only/ }).click();
+  await page.keyboard.press("Meta+1");
+  await card.getByRole("radio", { name: /Home and Session/ }).click();
+  await page.keyboard.press("Meta+1");
+  await card.getByLabel("Answer to question 3").fill("keep it opaque");
+
+  const pressed = pressOneWhen(page, ".hm-review", true);
+  await page.keyboard.press("Meta+1");
+  await pressed;
+  await page.waitForTimeout(800);
+  await card.getByText("Check your answers").waitFor();
+  const text = () =>
+    page.evaluate(async () => (await window.aetheris.listTasks())[0]?.conversation?.text ?? "");
+  assert.doesNotMatch(await text(), /Reply:/);
+  // Seen for half a second, the same key sends.
+  await page.keyboard.press("Meta+1");
+  await until(page, (all) => /Reply: /.test(all[0]?.conversation?.text ?? ""));
+  await app.close();
+});
+
 test("desktop: a held ⌘1 answers one command only", async (t) => {
   const { app, page } = await launchPermissions(t);
   await page.keyboard.down("Meta");
