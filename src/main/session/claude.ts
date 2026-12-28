@@ -36,7 +36,7 @@ import {
   WORKER_CARD_RULE,
   deliveryRule,
 } from "./manager";
-import { checkGlob, grepGlob, worktreeScope } from "./worktree-scope";
+import { checkGlob, type EditScope, editScope, grepGlob, worktreeScope } from "./worktree-scope";
 
 const signIn = "Sign in to Claude Code with /login, then refresh connections.";
 const failed =
@@ -136,6 +136,35 @@ const grepInput = globInput.extend({
   multiline: z.boolean().optional(),
 });
 
+const writeInput = z.strictObject({ file_path: z.string(), content: z.string() });
+const editInput = z.strictObject({
+  file_path: z.string(),
+  old_string: z.string(),
+  new_string: z.string(),
+  replace_all: z.boolean().optional(),
+});
+
+// The path tools of an editing worker that run without asking. An input this does not know asks.
+async function runsFree(scope: EditScope, tool: string, input: Record<string, unknown>) {
+  if (tool === "Read") {
+    const args = readInput.safeParse(input);
+    return args.success && isAbsolute(args.data.file_path) && scope.read(args.data.file_path);
+  }
+  if (tool === "Write" || tool === "Edit") {
+    const args = (tool === "Write" ? writeInput : editInput).safeParse(input);
+    return args.success && isAbsolute(args.data.file_path) && scope.write(args.data.file_path);
+  }
+  if (tool === "Glob") {
+    const args = globInput.safeParse(input);
+    return args.success && scope.search(args.data.path ?? ".", args.data.pattern);
+  }
+  if (tool === "Grep") {
+    const args = grepInput.safeParse(input);
+    return args.success && scope.search(args.data.path ?? ".", args.data.glob);
+  }
+  return false;
+}
+
 async function readPermissions(worktree: string, context: SessionContext): Promise<CanUseTool> {
   const scope = await worktreeScope(worktree);
   return async (tool, input, { signal }) => {
@@ -167,8 +196,12 @@ async function readPermissions(worktree: string, context: SessionContext): Promi
   };
 }
 
-function permissions(context: SessionContext): CanUseTool {
-  return async (tool, input, { toolUseID, signal }) => {
+function permissions(context: SessionContext, scope: EditScope): CanUseTool {
+  return async (tool, input, { toolUseID, signal, blockedPath }) => {
+    // The client names a path that leads outside. Those always ask.
+    const free = blockedPath === undefined && (await runsFree(scope, tool, input));
+    if (context.signal.aborted || signal.aborted || !context.ready()) return denied;
+    if (free) return { behavior: "allow", updatedInput: input };
     const detail = JSON.stringify(input);
     if (detail.length > 32000) return denied;
     if (tool === "AskUserQuestion") {
@@ -698,7 +731,7 @@ export class ClaudeAdapter implements SessionAdapter {
             },
             tools: spec.workflow ? [...tools, "Skill"] : tools,
             permissionMode: "default",
-            canUseTool: permissions(context),
+            canUseTool: permissions(context, await editScope(spec.worktree)),
             settings: { permissions: { ask: tools } },
           }
         : {

@@ -17,6 +17,7 @@ import {
   stripFrontmatter,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { z } from "zod";
 import type { Connection, ModelOption } from "../../shared/session";
 import { resolveSkillRoots } from "../skills";
 import {
@@ -36,6 +37,7 @@ import {
 } from "./manager";
 import { piReadTools } from "./pi-read-tools";
 import { piWorkflowCommands, PiWorkflow } from "./pi-workflow";
+import { type EditScope, editScope } from "./worktree-scope";
 
 const opaque = (value: string) => createHash("sha256").update(value).digest("hex");
 const signIn = "Sign in with /login in Pi, then refresh connections.";
@@ -223,6 +225,29 @@ function piAttachmentTool(attachImage: NonNullable<SessionContext["attachImage"]
   });
 }
 
+const pathArgs = z.object({
+  path: z.string().optional(),
+  pattern: z.string().optional(),
+  glob: z.string().optional(),
+});
+// Pi rewrites a leading "@" and unicode spaces before it opens a path, so those ask.
+const rewritten = /^@|[\u00A0\u2000-\u200A\u202F\u205F\u3000]/;
+
+// The path tools of an editing worker that run without asking.
+async function runsFree(scope: EditScope, tool: string, input: unknown) {
+  const args = pathArgs.safeParse(input);
+  if (!args.success || rewritten.test(args.data.path ?? "")) return false;
+  const { path = "", pattern, glob } = args.data;
+  if (tool === "read") return scope.read(path);
+  if (tool === "write" || tool === "edit") return scope.write(path);
+  // Pi searches from its own folder when the path is absent or empty.
+  if (tool === "ls") return scope.search(path || ".");
+  // `find` takes a glob as its pattern; the pattern of `grep` is a regular expression.
+  if (tool === "find") return pattern !== undefined && scope.search(path || ".", pattern);
+  if (tool === "grep") return scope.search(path || ".", glob || undefined);
+  return false;
+}
+
 function gateTools(
   session: AgentSession,
   context: SessionContext,
@@ -231,6 +256,7 @@ function gateTools(
     readTools?: string[];
     requirePermission?: boolean;
     canLaunch?: () => boolean;
+    scope?: EditScope;
   } = {},
 ) {
   const before = session.agent.beforeToolCall;
@@ -245,6 +271,11 @@ function gateTools(
     }
     if (call.toolCall.name === "launch_ship_plan" && !options.canLaunch?.())
       return { block: true, reason: "No current approved Ship Plan handoff is available." };
+    if (options.scope) {
+      const free = await runsFree(options.scope, call.toolCall.name, call.args);
+      if (context.signal.aborted || signal?.aborted || !context.ready()) return denied;
+      if (free) return before?.(call, signal);
+    }
     const detail = JSON.stringify(call.args);
     if (detail.length > 32000)
       return { block: true, reason: "Split this call into smaller requests for review." };
@@ -406,6 +437,7 @@ export class PiAdapter implements SessionAdapter {
           : undefined;
       const sessionManager = await history(this.profile, spec, resume);
       const worker = spec.role === "worker";
+      const scope = worker && !spec.readOnly ? await editScope(spec.worktree) : undefined;
       const customTools = spec.readOnly ? await piReadTools(spec.worktree, context.signal) : [];
       const readTools = spec.readOnly ? customTools.map((tool) => tool.name) : undefined;
       const attach =
@@ -439,6 +471,7 @@ export class PiAdapter implements SessionAdapter {
             gateTools(session, { ...context, signal, attachImage: undefined }, true, {
               readTools,
               requirePermission: true,
+              scope,
             });
             return session;
           },
@@ -462,6 +495,7 @@ export class PiAdapter implements SessionAdapter {
       if (helpers) session.agent.toolExecution = "sequential";
       gateTools(session, context, worker, {
         readTools,
+        scope,
         canLaunch: () => !!helpers && helpers.canLaunch,
       });
       return connect(

@@ -69,6 +69,8 @@ export interface SessionContext {
   reference(ref: SessionResume): void;
   // Undefined means withdrawn, superseded or closed. Adapters must deny in that case.
   request(offer: Offer): Promise<Answer | undefined>;
+  // False until a resumed session gets its first new prompt. A call that asks nothing checks this.
+  ready(): boolean;
   withdraw(id: string, revision: number): void;
   attachImage?(input: unknown, signal?: AbortSignal): Promise<AttachmentReceipt>;
 }
@@ -317,6 +319,7 @@ export class SessionManager {
       !run.ended && !run.controller.signal.aborted && this.runs.get(run.key.taskId) === run;
     return {
       signal: run.controller.signal,
+      ready: () => !run.awaitingFreshPrompt,
       ...(run.attachmentEnabled && {
         attachImage: (input, signal) => this.attachImage(run, input, signal),
       }),

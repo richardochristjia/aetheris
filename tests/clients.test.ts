@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { AgentApp, type ClientConnection, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
@@ -29,6 +29,15 @@ import {
 } from "../src/main/session/manager";
 import { longTicket } from "../.harness/fixture";
 import { resolveCommands, workflowResources } from "../src/main/skills";
+import {
+  askFolders,
+  askGlobs,
+  escapes,
+  freeGlobs,
+  scopeTree,
+  snapshot,
+  variants,
+} from "./scope-tree";
 import type { SessionEvent } from "../src/shared/session";
 
 function mockClaude(profile = "/fixture") {
@@ -454,6 +463,160 @@ test("Claude questions authorize only scoped reads, without permission offers", 
   assert.deepEqual(f.decisions, ["deny"]);
   assert.ok(!events.some((e) => e.data.type === "offer"));
   await manager.close(resumed);
+});
+
+test("Claude editing workers read and edit inside their worktree without asking", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "aetheris-claude-edit-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { worktree, outside } = await scopeTree(root);
+  const f = mockClaude(root);
+  const { manager, spec, events, refs } = await setup(f.adapter);
+  const key = await manager.open({ ...spec, worktree });
+  let permit = f.calls.at(-1)?.canUseTool;
+  const offers = () => events.filter((event) => event.data.type === "offer").length;
+  // Claude sends absolute file paths. `join` would resolve "..", which is what is tested.
+  const at = (path: string) => `${worktree}/${path}`;
+  let count = 0;
+  const call = async (
+    tool: string,
+    input: Record<string, unknown>,
+    { id = `ask-${++count}`, blockedPath }: { id?: string; blockedPath?: string } = {},
+  ) => {
+    const before = offers();
+    assert.ok(permit);
+    const result = await permit(tool, input, {
+      signal: new AbortController().signal,
+      toolUseID: id,
+      requestId: id,
+      blockedPath,
+    });
+    assert.ok(result);
+    // The client is a mock, so do here what the real one does with an input it was allowed.
+    if (result.behavior === "allow") {
+      assert.deepEqual(result.updatedInput, input);
+      if (tool === "Write") {
+        const file = resolve(worktree, String(result.updatedInput?.file_path));
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, String(result.updatedInput?.content));
+      }
+      if (tool === "Edit") {
+        const file = resolve(worktree, String(result.updatedInput?.file_path));
+        const text = await readFile(file, "utf8");
+        await writeFile(
+          file,
+          text.replace(
+            String(result.updatedInput?.old_string),
+            String(result.updatedInput?.new_string),
+          ),
+        );
+      }
+    }
+    return `${result.behavior}, ${offers() - before} card`;
+  };
+  const read = (file_path: string) => ["Read", { file_path }] as const;
+  const write = (file_path: string) => ["Write", { file_path, content: "CHANGED" }] as const;
+  const edit = (file_path: string) =>
+    [
+      "Edit",
+      { file_path, old_string: "OUTSIDE", new_string: "CHANGED", replace_all: false },
+    ] as const;
+  const filtered = (glob: string, path?: string) =>
+    [
+      ["Glob", { pattern: glob, ...(path && { path }) }],
+      ["Grep", { pattern: "INSIDE", glob, ...(path && { path }) }],
+    ] as const;
+
+  // Every one of these asks, and a denial leaves every file as it was.
+  const asking = [
+    ...[...escapes.map(at), join(outside, "secret.txt"), at(" "), "notes.txt"].flatMap((path) => [
+      read(path),
+      write(path),
+      edit(path),
+    ]),
+    ...variants.map((path) => read(at(path))),
+    // Writing through a hard link changes the file outside too.
+    write(at("hard/twin.txt")),
+    edit(at("hard/twin.txt")),
+    ...[...askFolders, outside, ""].flatMap((path) => [
+      ["Glob", { path, pattern: "*" }] as const,
+      ["Grep", { path, pattern: "I" }] as const,
+    ]),
+    ...askGlobs(outside).flatMap((glob) => filtered(glob)),
+    // The glob filters below the search path, so its leading parts resolve from there.
+    ...filtered("link/**", "sub"),
+    // An input that this version does not know, and tools that are not path tools.
+    ["Read", { file_path: at("notes.txt"), extra: outside }] as const,
+    ["Write", { file_path: at("new.txt"), content: "CHANGED", mode: "append" }] as const,
+    ["Bash", { command: "pwd" }] as const,
+    ["Agent", { prompt: "review" }] as const,
+  ];
+  const before = await snapshot(root);
+  for (const [tool, input] of asking)
+    assert.equal(await call(tool, input), "deny, 1 card", `${tool} ${JSON.stringify(input)}`);
+  // The client says the path leads outside, whatever it looks like.
+  for (const [tool, input] of [read(at("notes.txt")), write(at("new.txt"))])
+    assert.equal(await call(tool, input, { blockedPath: outside }), "deny, 1 card", tool);
+  assert.deepEqual(await snapshot(root), before);
+
+  // Not one of these asks.
+  for (const [tool, input] of [
+    read(at("notes.txt")),
+    read(at("in/a.ts")),
+    read(at("hard/twin.txt")),
+    ["Glob", { pattern: "*" }] as const,
+    ["Glob", { path: "hard", pattern: "*" }] as const,
+    ["Grep", { pattern: "INSIDE" }] as const,
+    ["Grep", { path: at("notes.txt"), pattern: "INSIDE" }] as const,
+    ...[...freeGlobs, at("src/**")].flatMap((glob) => filtered(glob)),
+    write(at("fresh/deep/new.ts")),
+    write(at("in/linked.ts")),
+    write(at("missing it's \u00e9.txt")),
+    ["Edit", { file_path: at("src/a.ts"), old_string: "INSIDE", new_string: "EDITED" }] as const,
+    ["Write", { file_path: at("large.txt"), content: "x".repeat(40000) }] as const,
+  ])
+    assert.equal(await call(tool, input), "allow, 0 card", `${tool} ${Object.values(input)[0]}`);
+  assert.equal(await readFile(at("fresh/deep/new.ts"), "utf8"), "CHANGED");
+  assert.equal(await readFile(at("src/linked.ts"), "utf8"), "CHANGED");
+  assert.equal(await readFile(at("src/a.ts"), "utf8"), "EDITED");
+  assert.equal((await readFile(at("large.txt"), "utf8")).length, 40000);
+
+  // The size limit still refuses a large command, without a card.
+  assert.equal(await call("Bash", { command: "x".repeat(32000) }), "deny, 0 card");
+
+  // Allowed, the same call does reach outside: the unchanged files above were not by chance.
+  assert.equal(await call(...write(at("out/new.txt")), { id: "allow" }), "allow, 1 card");
+  assert.equal(await readFile(join(outside, "new.txt"), "utf8"), "CHANGED");
+  await manager.close(key);
+
+  // A resumed session runs nothing before its first new prompt, not even a free call.
+  const resumed = await manager.resume({ ...spec, worktree, generation: 2 }, refs[0]);
+  permit = f.calls.at(-1)?.canUseTool;
+  assert.equal(await call(...write(at("early.txt"))), "deny, 0 card");
+  await assert.rejects(readFile(at("early.txt")), { code: "ENOENT" });
+  await manager.prompt(resumed, "deny");
+  assert.equal(await call(...write(at("early.txt"))), "allow, 0 card");
+  await manager.close(resumed);
+
+  // A read-only task keeps its stricter check, and raises no card for it.
+  const reader = await manager.open({ ...spec, taskId: "reader", worktree, readOnly: true });
+  const strict = f.calls.at(-1)?.canUseTool;
+  assert.ok(strict);
+  const cards = offers();
+  // "src" holds no link, so the pattern is what the stricter check refuses.
+  for (const [glob, behavior] of [
+    ["*.ts", "allow"],
+    ["**/*.{ts,tsx}", "deny"],
+  ])
+    for (const [tool, input] of filtered(glob, "src")) {
+      const result = await strict(tool, input, {
+        signal: new AbortController().signal,
+        toolUseID: "strict",
+        requestId: "strict",
+      });
+      assert.equal(result?.behavior, behavior, `${tool} ${glob}`);
+    }
+  assert.equal(offers(), cards);
+  await manager.close(reader);
 });
 
 test("Claude returns the user's denial reason to the model", async () => {
@@ -996,6 +1159,7 @@ test("Claude exposes only its in-process attachment MCP tool to eligible workers
     emit() {},
     reference() {},
     withdraw() {},
+    ready: () => true,
     async request() {
       return undefined;
     },

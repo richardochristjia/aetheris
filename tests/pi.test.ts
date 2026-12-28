@@ -30,6 +30,15 @@ import {
   deliveryRule,
 } from "../src/main/session/manager";
 import { longTicket } from "../.harness/fixture";
+import {
+  askFolders,
+  askGlobs,
+  escapes,
+  freeGlobs,
+  scopeTree,
+  snapshot,
+  variants,
+} from "./scope-tree";
 import { PiAdapter } from "../src/main/session/pi";
 import { workflowResources } from "../src/main/skills";
 import type { Offer, SessionEvent } from "../src/shared/session";
@@ -146,7 +155,9 @@ test("Pi routes only configured chat models to the selected profile and gates re
     });
   });
   const write = (path: string) =>
-    assistant(fauxToolCall("write", { path, content: "done" }), { stopReason: "toolUse" });
+    assistant(fauxToolCall("bash", { command: `printf done > ${path}` }), {
+      stopReason: "toolUse",
+    });
   let input = "";
   let denial = "";
   client.setResponses([
@@ -266,6 +277,139 @@ test("Pi question tools are scoped on real calls, including after resume", {
   await manager.close(key);
 });
 
+test("Pi editing workers read and edit inside their worktree without asking", {
+  timeout: 30000,
+}, async (t) => {
+  const { manager, spec, client, events, handle, root } = await fixture(t);
+  const { worktree, outside } = await scopeTree(root);
+  const key = await manager.open(spec);
+  const requests: [string, string][] = [];
+  let allow = false;
+  handle((offer) => {
+    assert.ok(offer.kind === "permission");
+    requests.push([offer.tool, offer.detail]);
+    manager.answer(key, { kind: "permission", id: offer.id, revision: offer.revision, allow });
+  });
+  const run = async (calls: ReturnType<typeof fauxToolCall>[]) => {
+    let results: string[] = [];
+    requests.length = 0;
+    client.setResponses([
+      assistant(calls, { stopReason: "toolUse" }),
+      ({ messages }) => {
+        results = messages.slice(-calls.length).map((message) => JSON.stringify(message.content));
+        return assistant("done");
+      },
+    ]);
+    await manager.prompt(key, "go");
+    return results;
+  };
+  const call = fauxToolCall;
+  const read = (path: string) => call("read", { path });
+  const write = (path: string) => call("write", { path, content: "CHANGED" });
+  const edit = (path: string) =>
+    call("edit", { path, edits: [{ oldText: "OUTSIDE", newText: "CHANGED" }] });
+  const search = (path: string) => [
+    call("ls", { path }),
+    call("find", { path, pattern: "*" }),
+    call("grep", { path, pattern: "I" }),
+  ];
+  const filtered = (glob: string, path?: string) => [
+    call("find", { pattern: glob, ...(path && { path }) }),
+    call("grep", { pattern: "INSIDE", glob, ...(path && { path }) }),
+  ];
+
+  // Every one of these asks, and a denial leaves every file as it was.
+  const asking = [
+    ...[...escapes, join(outside, "secret.txt")].flatMap((path) => [
+      read(path),
+      write(path),
+      edit(path),
+    ]),
+    ...variants.map(read),
+    read("~/aetheris-missing-fixture"),
+    read(`file://${outside}/secret.txt`),
+    // Pi strips a leading "@" and turns unicode spaces into plain ones: these reach the links.
+    ...["@leak", "pi\u00a0space", "@src/a.ts"].flatMap((path) => [read(path), write(path)]),
+    write(" notes.txt"),
+    // Writing through a hard link changes the file outside too.
+    write("hard/twin.txt"),
+    edit("hard/twin.txt"),
+    ...[...askFolders, outside].flatMap(search),
+    ...askGlobs(outside).flatMap((glob) => filtered(glob)),
+    // The glob filters below the search path, so its leading parts resolve from there.
+    ...filtered("link/**", "sub"),
+    call("bash", { command: "printf no > from-command" }),
+  ];
+  const before = await snapshot(root);
+  const denied = await run(asking);
+  assert.deepEqual(
+    requests,
+    asking.map(({ name, arguments: args }) => [name, JSON.stringify(args)]),
+  );
+  for (const result of denied) assert.match(result, /Permission not granted/);
+  assert.deepEqual(await snapshot(root), before);
+
+  // Not one of these asks.
+  const free = await run([
+    read("notes.txt"),
+    read("in/a.ts"),
+    read(join(worktree, "src", "a.ts")),
+    read("hard/twin.txt"),
+    call("ls", {}),
+    call("ls", { path: "hard" }),
+    call("grep", { path: "hard", pattern: "OUTSIDE" }),
+    call("grep", { pattern: "INSIDE", path: "" }),
+    ...[...freeGlobs, `${worktree}/src/**`].flatMap((glob) => filtered(glob)),
+    write("fresh/deep/new.ts"),
+    write("in/linked.ts"),
+    write("missing it's \u00e9.txt"),
+    call("edit", { path: "src/a.ts", edits: [{ oldText: "INSIDE", newText: "EDITED" }] }),
+    call("write", { path: "large.txt", content: "x".repeat(40000) }),
+  ]);
+  assert.deepEqual(requests, []);
+  assert.match(free[0], /INSIDE/);
+  assert.match(free[6], /OUTSIDE/);
+  assert.equal(await readFile(join(worktree, "fresh/deep/new.ts"), "utf8"), "CHANGED");
+  assert.equal(await readFile(join(worktree, "src/linked.ts"), "utf8"), "CHANGED");
+  assert.equal(await readFile(join(worktree, "src/a.ts"), "utf8"), "EDITED");
+  assert.equal((await readFile(join(worktree, "large.txt"), "utf8")).length, 40000);
+
+  // The size limit still refuses a large command, without a card.
+  const [large] = await run([call("bash", { command: `: ${"x".repeat(32000)}` })]);
+  assert.match(large, /Split this call/);
+  assert.deepEqual(requests, []);
+
+  // Allowed, the same calls do reach outside: the unchanged files above were not by chance.
+  allow = true;
+  await run([write("out/new.txt"), write("@leak")]);
+  assert.equal(requests.length, 2);
+  assert.equal(await readFile(join(outside, "new.txt"), "utf8"), "CHANGED");
+  assert.equal(await readFile(join(outside, "secret.txt"), "utf8"), "CHANGED");
+  await run([write("pi\u00a0space"), edit("hard/twin.txt")]);
+  assert.equal(await readFile(join(outside, "twin.txt"), "utf8"), "CHANGED");
+  await manager.close(key);
+
+  // A read-only task keeps its stricter check, and raises no card for it.
+  const reader = await manager.open({ ...spec, taskId: "reader", readOnly: true });
+  const offers = events.filter((event) => event.data.type === "offer").length;
+  // "src" holds no link, so the pattern is what the stricter check refuses.
+  for (const [glob, result] of [
+    ["*.ts", /EDITED/],
+    ["**/*.{ts,tsx}", /Read failed/],
+  ] as const) {
+    client.setResponses([
+      assistant(call("grep", { path: "src", pattern: "EDITED", glob }), { stopReason: "toolUse" }),
+      ({ messages }) => {
+        assert.match(JSON.stringify(messages.at(-1)?.content), result);
+        return assistant("done");
+      },
+    ]);
+    await manager.prompt(reader, "go");
+  }
+  assert.equal(events.filter((event) => event.data.type === "offer").length, offers);
+  await manager.close(reader);
+});
+
 test("Pi First Mate has no tools, project resources or transcript", async (t) => {
   const { manager, client, spec, refs, root, events } = await fixture(t);
   const key = await manager.open({
@@ -329,7 +473,7 @@ test("Pi stop denies a pending tool, and transport errors fail without leaking d
   const key = await manager.open(spec);
   const waiting = new Promise<Offer>((resolve) => handle(resolve));
   client.setResponses([
-    assistant(fauxToolCall("write", { path: "withdrawn", content: "no" }), {
+    assistant(fauxToolCall("bash", { command: "printf no > withdrawn" }), {
       stopReason: "toolUse",
     }),
   ]);
@@ -482,6 +626,7 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
       emit() {},
       reference() {},
       withdraw() {},
+      ready: () => true,
       async request() {
         return undefined;
       },
@@ -549,7 +694,7 @@ test("Pi Ship Plan requires approval and current plan files, launches once and g
       kind: "permission",
       id: offer.id,
       revision: offer.revision,
-      allow: offer.tool !== "write",
+      allow: offer.tool !== "bash" && offer.tool !== "write",
     });
   });
   const launch = (name = "test") => fauxToolCall("launch_ship_plan", { folder: `.plans/${name}` });
@@ -571,7 +716,11 @@ test("Pi Ship Plan requires approval and current plan files, launches once and g
     calls(launch("escape"), launch(), launch()),
     ({ messages }) => {
       child = JSON.stringify(messages);
-      return calls(fauxToolCall("write", { path: "denied-child", content: "no" }));
+      return calls(
+        fauxToolCall("bash", { command: "printf no > denied-child" }),
+        fauxToolCall("write", { path: "free-child", content: "yes" }),
+        fauxToolCall("write", { path: ".plans/escape/outside-child", content: "no" }),
+      );
     },
     ({ messages }) => {
       denied = JSON.stringify(messages);
@@ -584,8 +733,11 @@ test("Pi Ship Plan requires approval and current plan files, launches once and g
   assert.match(child, /inherit the selected model/);
   assert.doesNotMatch(child, /Parent conversation|TRUSTED approve-plan/);
   assert.match(denied, /Permission not granted/);
-  assert.deepEqual(requested, ["launch_ship_plan", "launch_ship_plan", "write"]);
+  // A helper follows the same rule: the write inside raised no card, the one through a link did.
+  assert.deepEqual(requested, ["launch_ship_plan", "launch_ship_plan", "bash", "write"]);
   await assert.rejects(stat(join(spec.worktree, "denied-child")), { code: "ENOENT" });
+  assert.equal(await readFile(join(spec.worktree, "free-child"), "utf8"), "yes");
+  await assert.rejects(stat(join(root, "outside-child")), { code: "ENOENT" });
   assert.deepEqual(
     helperEvents().map(({ state }) => state),
     ["running", "completed"],
@@ -629,11 +781,14 @@ test("Pi stop withdraws child requests and prevents subsequent edits", {
   );
   client.setResponses([
     assistant(fauxToolCall("workflow_research", { brief: "Inspect" }), { stopReason: "toolUse" }),
+    // A research helper reads inside the worktree without a card. "@" still asks.
     assistant(fauxToolCall("read", { path: "AGENTS.md" }), { stopReason: "toolUse" }),
+    assistant(fauxToolCall("read", { path: "@AGENTS.md" }), { stopReason: "toolUse" }),
   ]);
   const turn = manager.invokeWorkflow(key, { kind: "forge", brief: "Plan changes" });
   const offer = await waiting;
   assert.equal(offer.kind === "permission" && offer.tool, "read");
+  assert.match(offer.kind === "permission" ? offer.detail : "", /@AGENTS\.md/);
   await manager.stop(key);
   await turn;
   assert.ok(events.some(({ data }) => data.type === "expired" && data.id === offer.id));
