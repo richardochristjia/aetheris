@@ -4833,20 +4833,30 @@ test("desktop: an arrival waits behind the open card, and Show the card brings b
   await app.close();
 });
 
+/** A task with three commands to allow, the first one's card in front for its half second. */
+async function launchPermissions(t: TestContext) {
+  const launched = await launchGated(t);
+  const { page, button } = launched;
+  await startFrom(page, button, "Prepare changes [permissions]", "pi");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 3);
+  await settled(page);
+  return launched;
+}
+
 /**
- * Answers with Allow, then, in the page and the moment the next command shows with a button that
+ * Answers with Allow, then, in the page and `delay` after the next command shows with a button that
  * would take it, clicks Allow or presses ⌘1. Returns how long after the swap that was.
  */
 // No named function inside: tsx would wrap it in a helper the page does not have.
-const allowTwice = (root: Locator, how: "click" | "key") =>
+const allowTwice = (root: Locator, how: "click" | "key", delay = 0) =>
   root.evaluate(
-    (el, how) =>
+    (el, { how, delay }) =>
       new Promise<number>((resolve, reject) => {
         // Without the guard everything gets approved and no next command comes: fail, not hang.
         setTimeout(() => reject(new Error("no next command")), 10_000);
         const first = el.querySelector("pre.hm-command")?.textContent;
         let swapped: number | undefined;
-        const watch = new MutationObserver(() => {
+        const watch = new MutationObserver(async () => {
           const now = el.querySelector("pre.hm-command")?.textContent;
           if (!now || now === first) return;
           swapped ??= performance.now();
@@ -4855,6 +4865,7 @@ const allowTwice = (root: Locator, how: "click" | "key") =>
           );
           if (!button || button.disabled) return;
           watch.disconnect();
+          if (delay) await new Promise((wait) => setTimeout(wait, delay));
           if (how === "click") button.click();
           else
             window.dispatchEvent(
@@ -4872,7 +4883,7 @@ const allowTwice = (root: Locator, how: "click" | "key") =>
           .find((b) => b.textContent === "Allow")
           ?.click();
       }),
-    how,
+    { how, delay },
   );
 
 test("desktop: a second click or ⌘1 within half a second approves no command unread", async (t) => {
@@ -4907,6 +4918,59 @@ test("desktop: a second click or ⌘1 within half a second approves no command u
     (all) =>
       all[0]?.conversation?.text === "status allowed, log allowed, list allowed, diff allowed",
   );
+  await app.close();
+});
+
+test("desktop: a click a quarter of a second after the next command shows approves nothing", async (t) => {
+  const { app, page } = await launchPermissions(t);
+  const after = await allowTwice(page.locator(".hm-card-slot"), "click", 250);
+  assert.ok(after >= 250 && after < 500, `${after} ms`);
+  await page.waitForTimeout(800);
+  assert.equal(await openOffers(page), 2);
+  await app.close();
+});
+
+test("desktop: Enter in Why not? denies no command that just came to the front", async (t) => {
+  const { app, page } = await launchPermissions(t);
+  // Inside the page: a round trip could take longer than the half second.
+  await page.locator(".hm-stack").evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        const first = el.querySelector("pre.hm-command")?.textContent;
+        new MutationObserver((_, watch) => {
+          const now = el.querySelector("pre.hm-command")?.textContent;
+          if (!now || now === first) return;
+          watch.disconnect();
+          const field = el.querySelector<HTMLInputElement>('article input[aria-label^="Reply to"]');
+          field?.focus();
+          field?.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+          );
+          resolve();
+        }).observe(el, { subtree: true, childList: true, characterData: true });
+        el.querySelector<HTMLButtonElement>('[aria-label="Next card"]')?.click();
+      }),
+  );
+  await page.waitForTimeout(800);
+  assert.equal(await openOffers(page), 3);
+  // Seen for half a second, the same key denies.
+  await page.waitForFunction(() => document.activeElement?.matches("article input"));
+  await page.keyboard.press("Enter");
+  await until(page, (all) => all[0]?.conversation?.offers.length === 2);
+  await app.close();
+});
+
+test("desktop: a held ⌘1 answers one command only", async (t) => {
+  const { app, page } = await launchPermissions(t);
+  await page.keyboard.down("Meta");
+  // Every `down` after the first is a repeat. Long enough for the next command to take its place.
+  for (let held = 0; held < 3500; held += 100) {
+    await page.keyboard.down("Digit1");
+    await page.waitForTimeout(100);
+  }
+  await page.keyboard.up("Digit1");
+  await page.keyboard.up("Meta");
+  assert.equal(await openOffers(page), 2);
   await app.close();
 });
 
