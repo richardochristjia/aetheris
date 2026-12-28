@@ -216,6 +216,74 @@ test("auto-allow answers only a new permission, retaining revisions and unrelate
   await manager.close(key);
 });
 
+test("Allow all for this task answers that run's permissions until it ends, and no other", async () => {
+  const { manager, contexts, events } = fixture();
+  const key = await manager.open(spec);
+  const other = await manager.open({ ...spec, taskId: "other" });
+  const [ctx, otherCtx] = contexts;
+  const tool = (id: string) => ({ ...permission, id });
+  const allowed = (id: string) => ({ kind: "permission", id, revision: 1, allow: true }) as const;
+  const offered = (from: number, sessionId: string) =>
+    events
+      .slice(from)
+      .flatMap((e) => (e.sessionId === sessionId && e.data.type === "offer" ? [e.data.offer] : []));
+  const question = { kind: "question", id: "question", revision: 1, text: "Which notes?" } as const;
+  const plan = { kind: "plan", id: "plan", revision: 1, text: "Update notes" } as const;
+  const open = ["a", "b", "c"].map((id) => ctx.request(tool(id)));
+  const asked = ctx.request(question);
+  const proposed = ctx.request(plan);
+  const elsewhere = otherCtx.request(permission);
+
+  // A stale answer must not turn it on.
+  const all = { kind: "permission", id: "b", revision: 1, allow: true, all: true } as const;
+  assert.throws(() => manager.answer(key, { ...all, revision: 2 }), /expired/);
+  let before = events.length;
+  const still = ctx.request(tool("still"));
+  assert.deepEqual(offered(before, key.sessionId), [tool("still")]);
+
+  before = events.length;
+  assert.deepEqual(manager.answer(key, all), [tool("a"), tool("c"), tool("still")]);
+  // In the same tick as the answer, before any event is handled.
+  const next = ctx.request(tool("next"));
+  assert.deepEqual(await next, allowed("next"));
+  assert.deepEqual(await Promise.all([...open, still]), [
+    allowed("a"),
+    all,
+    allowed("c"),
+    allowed("still"),
+  ]);
+  // Only the four permissions closed, and the question and plan keep the task waiting.
+  assert.deepEqual(
+    events.slice(before).map((e) => [e.taskId, e.data.type, "id" in e.data && e.data.id]),
+    ["b", "a", "c", "still"].map((id) => [key.taskId, "expired", id]),
+  );
+  const reply = { kind: "question", id: question.id, revision: 1, text: "Latest" } as const;
+  const verdict = { kind: "plan", id: plan.id, revision: 1, approve: false } as const;
+  assert.deepEqual(manager.answer(key, reply), []);
+  manager.answer(key, verdict);
+  assert.deepEqual(await asked, reply);
+  assert.deepEqual(await proposed, verdict);
+
+  before = events.length;
+  const otherNext = otherCtx.request(tool("other-next"));
+  assert.deepEqual(offered(before, other.sessionId), [tool("other-next")]);
+
+  const ref = { backend: "pi", sessionFile: "history" } as const;
+  await manager.close(key);
+  const resumed = await manager.resume({ ...spec, generation: 2 }, ref);
+  await manager.prompt(resumed, "fresh reply");
+  before = events.length;
+  const again = contexts[2].request(permission);
+  assert.deepEqual(offered(before, resumed.sessionId), [permission]);
+  await manager.close(resumed);
+  await manager.close(other);
+  assert.deepEqual(await Promise.all([again, elsewhere, otherNext]), [
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
 test("an unavailable action permission lookup still publishes a permission card", async () => {
   const { manager, contexts, events } = fixture({}, () => {
     throw new Error("Storage unavailable");

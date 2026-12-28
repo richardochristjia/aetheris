@@ -147,6 +147,60 @@ test("plan answers pass the typed words to the worker", async (t) => {
   await runner.shutdown();
 });
 
+test("only an allowed permission may carry Allow all, and it survives the request schema", () => {
+  const key = { id: "p", revision: 1, all: true } as const;
+  assert.ok(!answerSchema.safeParse({ ...key, kind: "permission", allow: false }).success);
+  assert.ok(!answerSchema.safeParse({ ...key, kind: "question", text: "Yes" }).success);
+  assert.ok(!answerSchema.safeParse({ ...key, kind: "plan", approve: true }).success);
+  const session = {
+    taskId: "task",
+    backend: "pi",
+    sessionId: crypto.randomUUID(),
+    generation: 1,
+  } as const;
+  const answer = { ...key, kind: "permission", allow: true } as const;
+  assert.deepEqual(response.parse({ session, answer }).answer, answer);
+});
+
+test("Allow all for this task is stored on every permission card it answers", async (t) => {
+  const { project, profile } = gitFixture(t);
+  let answers: Promise<(Answer | undefined)[]> | undefined;
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("claude", async (_, context) => {
+      answers = Promise.all([
+        ...["a", "b", "c"].map((id) =>
+          context.request({ kind: "permission", id, revision: 1, tool: "Bash", detail: id }),
+        ),
+        context.request({ kind: "question", id: "q", revision: 1, text: "Keep?" }),
+      ]);
+      await answers;
+    }),
+  ]);
+  await runner.discover();
+  const task = await runner.start({ ...details, project });
+  assert.ok(task.conversation);
+  const { session } = task.conversation;
+  runner.respond({
+    session,
+    answer: { kind: "permission", id: "b", revision: 1, allow: true, all: true },
+  });
+  assert.deepEqual(
+    runner.list()[0].conversation?.offers.map((o) => o.id),
+    ["q"],
+  );
+  assert.equal(runner.list()[0].state, "awaiting-input");
+  const stored = runner.listCards(session.taskId).map((c) => [c.ref, c.answer, !!c.closedAt]);
+  assert.deepEqual(stored.sort(), [
+    ["a:1", "Allowed for this task", true],
+    ["b:1", "Allowed for this task", true],
+    ["c:1", "Allowed for this task", true],
+    ["q:1", undefined, false],
+  ]);
+  runner.respond({ session, answer: { kind: "question", id: "q", revision: 1, text: "Yes" } });
+  assert.equal((await answers)?.filter((a) => a?.kind === "permission" && a.allow).length, 3);
+  await runner.shutdown();
+});
+
 test("permission answers carry an optional trimmed denial message", () => {
   const key = { kind: "permission", id: "p", revision: 1, allow: false } as const;
   assert.equal(answerSchema.parse({ ...key, message: "  no  " }).kind, "permission");

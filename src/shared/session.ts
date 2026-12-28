@@ -98,11 +98,15 @@ export type Offer = z.infer<typeof offerSchema>;
 /** Names a card; request ids repeat across revisions. */
 export const cardRef = ({ id, revision }: z.infer<typeof offerKey>) => `${id}:${revision}`;
 export const answer = z.discriminatedUnion("kind", [
-  offerKey.extend({
-    kind: z.literal("permission"),
-    allow: z.boolean(),
-    message: z.string().trim().min(1).max(2000).optional(),
-  }),
+  offerKey
+    .extend({
+      kind: z.literal("permission"),
+      allow: z.boolean(),
+      // Allow all for this task: this request and every later permission of the session.
+      all: z.boolean().optional(),
+      message: z.string().trim().min(1).max(2000).optional(),
+    })
+    .refine(({ allow, all }) => allow || !all),
   offerKey.extend({ kind: z.literal("question"), text: z.string().trim().min(1).max(8000) }),
   offerKey.extend({
     kind: z.literal("plan"),
