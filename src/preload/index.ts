@@ -23,6 +23,14 @@ contextBridge.exposeInMainWorld("aetheris", {
       ipcRenderer.removeListener("tasks:changed", notify);
     };
   },
+  onShowWaiting(listener) {
+    const notify = () => listener();
+    ipcRenderer.on("waiting:show", notify);
+    return () => {
+      ipcRenderer.removeListener("waiting:show", notify);
+    };
+  },
+  takeShowWaiting: () => ipcRenderer.invoke("waiting:take"),
   listTasks: () => ipcRenderer.invoke("tasks:list"),
   readAttachment: (input) => ipcRenderer.invoke("tasks:read-attachment", input),
   resume: (input) => ipcRenderer.invoke("tasks:resume", input),

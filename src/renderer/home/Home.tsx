@@ -10,7 +10,7 @@ import {
 import type { Repository, TaskSummary } from "../../shared/contracts";
 import type { SettingsSection } from "../Settings";
 import { NewTaskForm } from "../NewTaskForm";
-import { errorText } from "../task-labels";
+import { errorText, waitsOnUser } from "../task-labels";
 import { TaskDetail } from "../TaskDetail";
 import { ActivityPanel } from "./ActivityPanel";
 import { Backdrop } from "./Backdrop";
@@ -71,6 +71,8 @@ export function Home({
   onPanels,
   rev,
   onSettings,
+  showWaiting,
+  onWaitingShown,
   saved,
   save,
 }: {
@@ -83,6 +85,9 @@ export function Home({
   /** Changes when Settings closes: the registry and model may have changed. */
   rev: number;
   onSettings: (section?: SettingsSection) => void;
+  /** The menu-bar count was clicked: open the oldest waiting card. */
+  showWaiting: boolean;
+  onWaitingShown: () => void;
   /** The drafts stored when the window opened. */
   saved: Drafts;
   /** Stores every draft that changed. */
@@ -540,6 +545,22 @@ export function Home({
     setCurrent(mine[0].id);
     setView("stack");
   }
+  // A click on the menu-bar count. It waits for both lists, so one made during loading is not lost.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per click, on that render's cards
+  useEffect(() => {
+    if (!showWaiting || !live || !registryLoaded) return;
+    onWaitingShown();
+    setSearching(false);
+    const waits = live.filter(waitsOnUser);
+    // The card stored first; one not stored yet counts as newest.
+    const [oldest] = all
+      .flatMap((c) => (c.kind !== "proposal" && waits.includes(c.task) ? [c] : []))
+      .sort((a, b) => (a.at ?? Number.MAX_VALUE) - (b.at ?? Number.MAX_VALUE));
+    // No card, as for a Lavish review: the oldest task's record. The list is newest first.
+    const task = oldest?.task ?? waits.at(-1);
+    if (oldest) showCard(oldest.task.id);
+    else if (task) open(task.id);
+  }, [showWaiting, live, registryLoaded]);
   // A crewmate opens its record, as its Tasks row does.
   const openCrew = (taskId: string) => open(taskId);
 

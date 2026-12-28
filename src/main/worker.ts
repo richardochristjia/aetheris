@@ -25,6 +25,7 @@ import type {
   TaskSummary,
 } from "../shared/contracts";
 import type { Connection } from "../shared/session";
+import { waiting } from "../shared/waiting";
 import { type SessionAdapter, SessionError } from "./session/manager";
 import { RepositoryRefusal, TaskRunner } from "./task-runner";
 import { PreparationError, type Refusal } from "./worktrees";
@@ -100,7 +101,30 @@ function refused(error: unknown) {
 }
 
 export function runWorker(profile: string, adapters: SessionAdapter[]) {
-  const runner = new TaskRunner(profile, adapters, () => process.parentPort.postMessage("changed"));
+  let timer: NodeJS.Timeout | undefined;
+  let sent: string | undefined;
+  let stopped = false;
+  // list() is too heavy for each streamed word: one look per 200 ms at most.
+  function look() {
+    if (!stopped) timer ??= setTimeout(sendWaiting, 200);
+  }
+  // The first set is always sent, even empty: the main process takes it as what already waited.
+  function sendWaiting() {
+    timer = undefined;
+    try {
+      const next = waiting(runner.list());
+      if (JSON.stringify(next) === sent) return;
+      sent = JSON.stringify(next);
+      process.parentPort.postMessage({ waiting: next });
+    } catch {
+      // The count keeps its last value until the next change.
+    }
+  }
+  const runner = new TaskRunner(profile, adapters, () => {
+    process.parentPort.postMessage("changed");
+    look();
+  });
+  look();
 
   function handle(command: Command) {
     switch (command.type) {
@@ -164,6 +188,9 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
       case "discover":
         return runner.discover();
       case "shutdown":
+        // Before the runner closes the store.
+        stopped = true;
+        clearTimeout(timer);
         return runner.shutdown().then(() => undefined);
     }
   }

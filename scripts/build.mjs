@@ -1,9 +1,19 @@
 import { copyFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { build } from "esbuild";
 
 const offline = process.argv.includes("--fixture");
 const dist = offline ? "dist/offline" : "dist";
 await rm(dist, { recursive: true, force: true });
+// Tests must not reach the real menu bar or Dock.
+const standIn = {
+  name: "attention-stand-in",
+  setup(bundle) {
+    bundle.onResolve({ filter: /^\.\/attention$/ }, () => ({
+      path: join(import.meta.dirname, "../.harness/attention.ts"),
+    }));
+  },
+};
 await Promise.all([
   build({
     entryPoints: {
@@ -16,6 +26,7 @@ await Promise.all([
     packages: "external",
     format: "esm",
     target: "node22",
+    plugins: offline ? [standIn] : [],
   }),
   build({
     entryPoints: ["src/preload/index.ts"],

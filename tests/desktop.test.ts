@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
+import type { Attention } from "../.harness/attention";
 import { git, gitFixture, localRemote, threeRepositories } from "../.harness/fixture";
 import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
 import { modelKey } from "../src/renderer/home/panels";
@@ -60,8 +61,9 @@ test("desktop: startup interrupts orphaned tasks and hides invalid references ac
     state: "active",
   });
   store.close();
+  // The offline build: a task that waits would put a real menu-bar item in the live one.
   const instance = await electron.launch({
-    args: [`--user-data-dir=${profile}`, "."],
+    args: [`--user-data-dir=${profile}`, "dist/offline/main/index.js"],
     timeout: 15000,
   });
   const child = instance.process();
@@ -4786,13 +4788,16 @@ test("desktop: a saved step question resumes with its question quoted", async (t
 
 const cardFront = (page: Page, text: string) => page.getByRole("article").filter({ hasText: text });
 
-async function launchGated(t: TestContext) {
+async function launchGated(t: TestContext, env: Record<string, string> = {}) {
   const { profile, project } = gitFixture(t);
   const gate = await mkdtemp(join(tmpdir(), "aetheris-gate-"));
   t.after(() => rm(gate, { recursive: true, force: true }));
-  const launched = await launchWorkflow(t, project, profile, { AETHERIS_FIXTURE_GATE: gate });
+  const launched = await launchWorkflow(t, project, profile, {
+    ...env,
+    AETHERIS_FIXTURE_GATE: gate,
+  });
   await launched.page.emulateMedia({ reducedMotion: "reduce" });
-  return { ...launched, gate };
+  return { ...launched, gate, profile, project };
 }
 
 const openOffers = async (page: Page) =>
@@ -5090,4 +5095,123 @@ test("desktop: shortcuts page, put aside, open Settings and deny without reachin
   await page.keyboard.press("Meta+l");
   await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));
   await app.close();
+});
+
+/** What the stand-in for the menu bar and Dock holds. */
+const attention = (app: Awaited<ReturnType<typeof electron.launch>>) =>
+  app.evaluate(() => {
+    const { count, bounces, front } = (globalThis as unknown as { attention: Attention }).attention;
+    return { count, bounces, front };
+  });
+
+async function attentionIs(
+  app: Awaited<ReturnType<typeof electron.launch>>,
+  expected: Partial<Awaited<ReturnType<typeof attention>>>,
+) {
+  let now = await attention(app);
+  const met = () =>
+    Object.entries(expected).every(([key, value]) => Reflect.get(now, key) === value);
+  for (let i = 0; i < 100 && !met(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    now = await attention(app);
+  }
+  assert.deepEqual(now, { ...now, ...expected });
+}
+
+const clickCount = (app: Awaited<ReturnType<typeof electron.launch>>) =>
+  app.evaluate(() => (globalThis as unknown as { attention: Attention }).attention.click());
+
+test("desktop: the menu bar counts waiting tasks, the Dock bounces for each, and a click opens the older card", async (t) => {
+  const { app, page, button, gate } = await launchGated(t);
+  // Started first, asks last: the click goes by the card's age, not the task's.
+  await startFrom(page, button, "Prepare changes [gate:younger]", "claude");
+  await startFrom(page, button, "Inspect changes [gate:older]", "claude");
+  // A proposal is in front of every task's card, and neither counts nor bounces.
+  const chat = page.getByLabel("Message Xenon");
+  await chat.fill("add CSV export");
+  await chat.press("Enter");
+  await page.getByLabel("Proposal from Xenon").waitFor();
+  await attentionIs(app, { count: 0, bounces: 0, front: true });
+
+  await page.close();
+  await attentionIs(app, { front: false });
+  writeFileSync(join(gate, "older"), "");
+  await attentionIs(app, { count: 1, bounces: 1 });
+  writeFileSync(join(gate, "younger"), "");
+  await attentionIs(app, { count: 2, bounces: 2 });
+
+  const opened = app.waitForEvent("window", { timeout: 5000 });
+  await clickCount(app);
+  const next = await opened;
+  next.setDefaultTimeout(5000);
+  await next.emulateMedia({ reducedMotion: "reduce" });
+  const older = cardFront(next, "$ echo older");
+  const younger = cardFront(next, "$ echo younger");
+  await older.waitFor();
+  await attentionIs(app, { count: 2, front: true });
+
+  // With the window open, and Search over it.
+  await settled(next);
+  await pageTo(next, younger);
+  await next.keyboard.press("Meta+k");
+  const searchBox = next.getByRole("dialog", { name: "Search" });
+  await searchBox.waitFor();
+  await clickCount(app);
+  await searchBox.waitFor({ state: "hidden" });
+  await older.waitFor();
+
+  // With Settings over Home.
+  await settled(next);
+  await pageTo(next, younger);
+  await next.getByRole("button", { name: "Settings", exact: true }).click();
+  await next.getByRole("tab", { name: "Panels" }).waitFor();
+  await clickCount(app);
+  await next.getByRole("tab", { name: "Panels" }).waitFor({ state: "hidden" });
+  await older.waitFor();
+  assert.equal(await next.locator(".under-settings").count(), 0);
+
+  // An arrival while the app is in front counts and does not bounce.
+  await startFrom(
+    next,
+    (name) => next.getByRole("button", { name }),
+    "Review changes [gate:third]",
+    "claude",
+  );
+  writeFileSync(join(gate, "third"), "");
+  await attentionIs(app, { count: 3, bounces: 2 });
+  await app.close();
+});
+
+test("desktop: a first arrival bounces once, quitting brings the app forward and a relaunch does not bounce", async (t) => {
+  const behind = { AETHERIS_FIXTURE_BEHIND: "1" };
+  const { app, page, button, gate, profile, project } = await launchGated(t, behind);
+  await attentionIs(app, { count: 0, bounces: 0 });
+  await startFrom(page, button, "Prepare changes [gate:one]", "claude");
+  writeFileSync(join(gate, "one"), "");
+  await attentionIs(app, { count: 1, bounces: 1 });
+
+  await page.close();
+  const frontAtDialog = await app.evaluate(
+    ({ app, dialog }) =>
+      new Promise<boolean>((resolve) => {
+        dialog.showMessageBox = async () => {
+          resolve((globalThis as unknown as { attention: Attention }).attention.front);
+          return { response: 0, checkboxChecked: false };
+        };
+        app.quit();
+      }),
+  );
+  assert.ok(frontAtDialog);
+  // Kept running with no window: the app hides again, or nothing would bounce.
+  await attentionIs(app, { front: false, count: 1 });
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  await app.close();
+
+  const second = await launchWorkflow(t, project, profile, behind);
+  await attentionIs(second.app, { count: 1 });
+  await second.page.getByRole("region", { name: "Waiting on you" }).waitFor();
+  await second.page.waitForTimeout(500);
+  await attentionIs(second.app, { count: 1, bounces: 0, front: false });
 });
