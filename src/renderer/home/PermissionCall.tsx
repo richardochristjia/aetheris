@@ -38,11 +38,12 @@ export function PermissionCall({
     const value = Object.hasOwn(input, key) ? input[key] : undefined;
     return typeof value === "string" ? value : undefined;
   };
-  const command = own("command");
-  const full = own("file_path") ?? own("path");
+  // Only the field the tool runs on: a worker can add others to the call.
+  const command = tool === "Bash" || tool === "bash" ? own("command") : undefined;
+  const full = own(["Read", "Write", "Edit"].includes(tool) ? "file_path" : "path");
   const path =
     worktree && full?.startsWith(`${worktree}/`) ? full.slice(worktree.length + 1) : full;
-  const pattern = own("pattern");
+  const pattern = ["Glob", "Grep", "find", "grep"].includes(tool) ? own("pattern") : undefined;
   const target = pattern && path ? `${pattern} in ${path}` : (pattern ?? path);
   const touches = PATH_TOOLS.has(tool) && target !== undefined;
   const line = command !== undefined ? `$ ${command}` : touches ? `${tool} ${target}` : undefined;
