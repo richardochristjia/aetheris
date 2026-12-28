@@ -74,7 +74,7 @@ Entries are added or amended **only with human approval**.
 - (delivery) Claude and Pi editing workers are told to merge the branch they target and rerun tests before they push or open a pull request.
 - (home) Agent questions and plans show on Home's cards, not on Lavish pages.
 - (sessions) Claude and Pi editing workers are told to ask questions and present plans through Aetheris, keeping Lavish for visual mocks.
-- (home) A new waiting or finished card reopens a closed card stack and comes to the front unless the user is typing inside the stack.
+- (home) A new waiting or finished card reopens a closed card stack and waits behind the open card.
 - (home) Home's chat bar and stage stay centred whichever rails show.
 - (settings) Manual Home card size is not persisted to the task store.
 - (home) A manually resized Home card returns to its default size when another card is selected.
@@ -91,7 +91,7 @@ Entries are added or amended **only with human approval**.
 - (tasks) Worker image attachments are sourced from the task’s own worktree.
 - (tasks) Aetheris retains each task’s latest successful image attachment set independently of the original files.
 - (settings) Action permission preferences persist locally per registered repository.
-- (tasks) Editing workers ask before eligible tool actions unless the user enables automatic approval for their repository.
+- (tasks) Editing workers ask before every other eligible tool action unless the user allows all for that task or enables automatic approval for their repository.
 - (home) The Read code recovery action sends the submitted question to a read-only crewmate in an explicitly chosen repository without another First Mate request.
 - (settings) Aetheris persists one app-wide worker model preference for new editing tasks.
 - (tasks) An unavailable configured worker default requires an explicit replacement before a new editing task starts.
@@ -112,3 +112,4 @@ Entries are added or amended **only with human approval**.
 - (tasks) A start from the working branch fetches it first and uses the last fetched commit when the remote cannot be reached, or the local branch when there is no remote or the branch was never pushed.
 - (tasks) An ordinary editing task starts on its own named branch, while a Forge run names its own.
 - (briefing) A task proposed by First Mate carries the user's own messages unmasked, while First Mate's model sees them masked.
+- (tasks) Allowing all actions for a task lasts until its worker session ends.
