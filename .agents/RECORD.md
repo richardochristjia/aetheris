@@ -91,7 +91,8 @@ Entries are added or amended **only with human approval**.
 - (tasks) Worker image attachments are sourced from the task’s own worktree.
 - (tasks) Aetheris retains each task’s latest successful image attachment set independently of the original files.
 - (settings) Action permission preferences persist locally per registered repository.
-- (tasks) Editing workers ask before eligible tool actions unless the user enables automatic approval for their repository.
+- (tasks) Pi and Claude editing workers read, search and edit files inside their own worktree without asking, except when a call points at `.git` or Aetheris cannot be sure it stays inside.
+- (tasks) Apart from the reads, searches and edits that Aetheris lets Pi and Claude run freely in their own worktree, editing workers ask before eligible tool actions unless the user allows all for that task or enables automatic approval for their repository.
 - (home) The Read code recovery action sends the submitted question to a read-only crewmate in an explicitly chosen repository without another First Mate request.
 - (settings) Aetheris persists one app-wide worker model preference for new editing tasks.
 - (tasks) An unavailable configured worker default requires an explicit replacement before a new editing task starts.
@@ -113,3 +114,6 @@ Entries are added or amended **only with human approval**.
 - (tasks) An ordinary editing task starts on its own named branch, while a Forge run names its own.
 - (briefing) A task proposed by First Mate carries the user's own messages unmasked, while First Mate's model sees them masked.
 - (tasks) Allowing all actions for a task lasts until its worker session ends.
+- (desktop) The menu bar counts the tasks waiting on the user, and a click opens the oldest waiting card, or a task's record when none has a card.
+- (desktop) The Dock icon bounces each time a task starts waiting on the user for something while Aetheris is not the active app.
+- (home) A card's buttons and shortcuts do nothing for half a second after a new card or decision takes the front.
