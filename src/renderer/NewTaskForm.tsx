@@ -254,7 +254,13 @@ export function NewTaskForm({
           footer={
             <CardFooter
               leading={
-                <button type="button" className="hm-cbtn hm-cbtn-danger" onClick={close}>
+                <button
+                  type="button"
+                  // ⌘1 to ⌘4 skip this: it drops a typed brief without asking.
+                  data-unnumbered
+                  className="hm-cbtn hm-cbtn-danger"
+                  onClick={close}
+                >
                   Discard
                 </button>
               }

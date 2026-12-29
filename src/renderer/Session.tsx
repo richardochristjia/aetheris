@@ -265,6 +265,8 @@ export function Session({
               <button
                 type="button"
                 className={!decision && !canResume ? "hm-cbtn hm-cbtn-primary" : "hm-cbtn"}
+                // Beside a decision the numbers are the card's: this would shift Allow all or Send.
+                data-unnumbered={!!decision || canResume || undefined}
                 onClick={onShowCard}
               >
                 Show the card
@@ -274,6 +276,7 @@ export function Session({
               <button
                 type="button"
                 className={decision || canShowCard ? "hm-cbtn" : "hm-cbtn hm-cbtn-primary"}
+                data-unnumbered={!!decision || undefined}
                 disabled={busy}
                 onClick={() =>
                   send(() => window.aetheris.openReview({ session: conversation.session, review }))

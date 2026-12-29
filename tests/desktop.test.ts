@@ -3390,6 +3390,12 @@ test("desktop: New task is a stack entry that Esc hides with its brief and Disca
   assert.equal(await worker.evaluate((el) => getComputedStyle(el).height), "32px");
   await button("Expand cards").click();
   await button("Restore cards").click();
+  // Discard takes no number: ⌘2 to ⌘4 never drop a typed brief.
+  for (const digit of [2, 3, 4]) {
+    await settled(page);
+    await page.keyboard.press(`Meta+${digit}`);
+  }
+  assert.equal(await page.getByLabel("Brief").inputValue(), "Keep this brief");
   // Escape closes the stack; explicitly opening New task shows the same draft.
   await page.getByLabel("Brief").focus();
   await page.keyboard.press("Escape");
@@ -5219,6 +5225,12 @@ test("desktop: shortcuts page, put aside, open Settings and deny without reachin
   assert.equal(await page.getByText("Drop this task?").count(), 0);
   assert.equal(await page.getByText("Close this task as done?").count(), 0);
   await onCard(page);
+
+  // ⌘3 is Allow all as on the card: Show the card, in between on screen, takes no number.
+  await record.getByRole("button", { name: "Show the card" }).waitFor();
+  await settled(page);
+  await page.keyboard.press("Meta+3");
+  await until(page, (all) => /diff allowed$/.test(all[0]?.conversation?.text ?? ""));
 
   await page.keyboard.press("Meta+l");
   await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));

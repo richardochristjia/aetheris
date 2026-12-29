@@ -2338,6 +2338,32 @@ test("a hidden delivered task with a live session shows no live strip", () => {
   assert.doesNotMatch(show(hidden), /rec-live/);
 });
 
+test("beside a decision, the record numbers only the buttons that its card has", () => {
+  const numbered = (task: TaskSummary) => {
+    must(task.conversation).review = { id: "r", revision: 1 };
+    const html = renderToStaticMarkup(
+      createElement(Session, {
+        task,
+        draftOf: () => ({ draft: {}, edit() {} }),
+        onAutoAllow() {},
+        onShowCard() {},
+        header: null,
+        notices: null,
+      }),
+    );
+    const footer = html.slice(html.indexOf('class="hm-foot-actions"'));
+    return [...footer.matchAll(/<button([^>]*)>([^<]*)/g)]
+      .filter(([, attributes]) => !attributes.includes("data-unnumbered"))
+      .map(([, , label]) => label);
+  };
+  assert.deepEqual(numbered(withOffers(summary(), offer("x", "permission"))), [
+    "Deny",
+    "Allow all for this task",
+    "Allow",
+  ]);
+  assert.deepEqual(numbered(withOffers(summary())), ["Show the card", "Open Lavish review ↗"]);
+});
+
 test("a task says where it started, and a failed fetch is in its first activity line", () => {
   const stale = summary({ start: { branch: "development", from: "last-fetched" } });
   const note = "Could not fetch from the remote. Started from the last fetched development.";
