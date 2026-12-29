@@ -40,16 +40,16 @@ Home groups decisions, running tasks and results. Open a task for **Workflow** c
 
 A new card waits behind the one you have open; page to it when you are ready. For half a second after a card or its decision appears, clicks and Enter on it do nothing, so a press meant for the card before cannot approve something you have not read. Shortcuts (⌃ works in place of ⌘):
 
-| Keys        | Does                                                                                            |
-| ----------- | ----------------------------------------------------------------------------------------------- |
-| ⌘1          | The open card's main button, such as Start, Approve plan or Allow                               |
-| ⌘2 to ⌘4    | Its other buttons in order, such as Deny or Decline; Close as done and Drop task have no number |
-| ⇧⌘[ and ⇧⌘] | Previous and next card                                                                          |
-| ⇧⌘M         | Put the card aside, or hide a draft or task view                                                |
-| ⌘L          | Go to the message box                                                                           |
-| ⌘,          | Open Settings                                                                                   |
-| ⌘↵          | Start, from a proposal card                                                                     |
-| ⌘K, ⌘O, ⌘.  | Search, register a repository on first run, hide or show the side rails                         |
+| Keys        | Does                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| ⌘1          | The open card's main button, such as Start, Approve plan or Allow                                                  |
+| ⌘2 to ⌘4    | Its other buttons in order, such as Deny or Decline; Discard, Show the card, Close as done and Drop task have none |
+| ⇧⌘[ and ⇧⌘] | Previous and next card                                                                                             |
+| ⇧⌘M         | Put the card aside, or hide a draft or task view                                                                   |
+| ⌘L          | Go to the message box                                                                                              |
+| ⌘,          | Open Settings                                                                                                      |
+| ⌘↵          | Start, from a proposal card                                                                                        |
+| ⌘K, ⌘O, ⌘.  | Search, register a repository on first run, hide or show the side rails                                            |
 
 Under **Settings → Repositories → Action permissions**, every repository defaults to **Ask each time**. Enable **Auto-allow** only for a repository you trust: shell commands can access files outside the checkout. Pi and Claude workers already read and edit inside their worktree without asking; with **Auto-allow**, Aetheris also approves every other eligible tool request from an editing worker, without showing a permission card. To stop asking for one task only, use **Allow all for this task** on its card. Provider restrictions, read-only tasks, First Mate, questions and Forge plan approvals are unchanged. The choice is saved locally for that repository. Changes apply to future requests, including in running and resumed tasks; they do not answer pending cards or stop commands already allowed.
 
