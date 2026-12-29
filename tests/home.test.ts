@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AGENTS } from "../src/renderer/home/Avatar";
 import { CardBody } from "../src/renderer/home/CardBody";
+import { displayText } from "../src/main/masking";
 import { AutoAllowNote } from "../src/renderer/home/PermissionCall";
 import { Session } from "../src/renderer/Session";
 import { TasksPanel } from "../src/renderer/home/TasksPanel";
@@ -1321,6 +1322,21 @@ test("a call that does not parse shows as it came, and Antigravity's shows inden
   assert.doesNotMatch(html, unconfirmed);
   const proto = permissionCard("Bash", '{"__proto__":{"hidden":true},"command":"ls"}');
   assert.match(preformatted(proto, "hm-card-text")[0], /"__proto__"/);
+});
+
+test("a call with a masked part says so above the command", () => {
+  const hidden = "Part of this call is hidden.";
+  for (const command of [
+    "token='$(rm -rf build)' ls",
+    "curl -H 'Bearer abc.def'",
+    "cat /Users/me/.ssh/id_ed25519",
+    "printf '-----BEGIN RSA PRIVATE KEY-----' > k && rm -rf build",
+  ]) {
+    const html = permissionCard("Bash", displayText(JSON.stringify({ command })));
+    const said = html.indexOf(hidden);
+    assert.ok(said >= 0 && said < html.indexOf("<pre"), command);
+  }
+  assert.ok(!permissionCard("Bash", displayText('{"command":"git push"}')).includes(hidden));
 });
 
 test("characters that hide or turn text are shown as escapes", () => {

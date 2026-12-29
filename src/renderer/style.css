@@ -2632,10 +2632,13 @@ pre.hm-command {
   flex-direction: column;
   gap: 8px;
 }
-.hm-call .hm-unconfirmed {
+.hm-call :is(.hm-unconfirmed, .hm-masked) {
   margin: 0;
   font-size: 12px;
   color: var(--text-2);
+}
+.hm-call .hm-masked {
+  color: var(--text);
 }
 .hm-foot-feedback p.hm-allow-note {
   margin-bottom: 8px;

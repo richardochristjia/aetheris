@@ -4,6 +4,9 @@ const call = z.record(z.string(), z.unknown());
 // The tools of Pi and Claude that read and edit inside their worktree without asking.
 const PATH_TOOLS = new Set("Read Write Edit Glob Grep read write edit ls find grep".split(" "));
 
+// What `displayText` in the main process puts in place of a credential or its path.
+const MASKED = /\[(?:masked|credential|private key|private path)\]/;
+
 /** What cannot be seen or turns the reading direction shows as its escape: the user approves this. */
 export const shown = (text: string) =>
   text.replace(
@@ -33,7 +36,15 @@ export function PermissionCall({
   worktree?: string;
 }) {
   const input = parse(detail);
-  if (!input) return <pre className="hm-card-text">{shown(detail)}</pre>;
+  // Above the call: a mask can take the whole command with it, and the rest still looks complete.
+  const masked = MASKED.test(detail) && <p className="hm-masked">Part of this call is hidden.</p>;
+  if (!input)
+    return (
+      <div className="hm-call">
+        {masked}
+        <pre className="hm-card-text">{shown(detail)}</pre>
+      </div>
+    );
   const own = (key: string) => {
     const value = Object.hasOwn(input, key) ? input[key] : undefined;
     return typeof value === "string" ? value : undefined;
@@ -49,6 +60,7 @@ export function PermissionCall({
   const line = command !== undefined ? `$ ${command}` : touches ? `${tool} ${target}` : undefined;
   return (
     <div className="hm-call">
+      {masked}
       {line !== undefined && <pre className="hm-command">{shown(line)}</pre>}
       <pre className="hm-card-text">{shown(JSON.stringify(input, null, 2))}</pre>
       {/* Without a live session the call may be from before free reads, when every call asked. */}
