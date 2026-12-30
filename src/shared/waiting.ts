@@ -39,8 +39,10 @@ export function openFor(
     if (task.state === "failed") return found("See what failed", false, end.ref);
     if (task.state === "interrupted") return found("Continue or drop", false, end.ref);
   }
-  if (view?.reply)
-    return found(task.readOnly ? "Read answer" : "Read reply", false, cardRef(view.reply));
+  if (view?.reply) {
+    const label = task.readOnly ? "Read answer" : "Read reply";
+    return found(view.stopped ? "Say what next" : label, false, cardRef(view.reply));
+  }
   if (live?.checkSession || task.state === "awaiting-input") return found("Check session", true);
 }
 

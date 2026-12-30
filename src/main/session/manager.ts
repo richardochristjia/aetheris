@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, type UUID } from "node:crypto";
 import { z } from "zod";
 import type { ActionPermissionMode, BriefingModel, SessionBackend } from "../../shared/contracts";
 import {
@@ -72,6 +72,8 @@ export interface SessionContext {
   // False until a resumed session gets its first new prompt. A call that asks nothing checks this.
   ready(): boolean;
   withdraw(id: string, revision: number): void;
+  // The client started a turn by itself. `work` runs at once and ends with that turn.
+  turn(work: () => Promise<void>): void;
   attachImage?(input: unknown, signal?: AbortSignal): Promise<AttachmentReceipt>;
 }
 export const ATTACH_IMAGE_TOOL = "attach_image";
@@ -111,7 +113,9 @@ export const approvalNote = (note: string) => `The user approved the plan and ad
 export interface ModelSession {
   prompt(text: string): Promise<void>;
   invokeWorkflow?(invocation: WorkflowInvocation): Promise<void>;
-  intervene?(action: Intervention, text: string): Promise<void>;
+  intervene?(action: Intervention, text: string, id: UUID): Promise<void>;
+  // Ends the turn and keeps the session. Answers the ids of the lines it cancelled.
+  interrupt?(): Promise<string[]>;
   stop(): Promise<void>;
   close(): Promise<void>;
 }
@@ -142,6 +146,10 @@ type Run = {
   seen: Set<string>;
   revisions: Map<string, number>;
   pending: Map<string, Pending>;
+  // Typed lines the worker has not taken yet, as typed.
+  lines: Map<string, string>;
+  // Set while a Stop is under way. Called when its turn is over.
+  stopping?: () => void;
   // Allow all for this task. Lives and dies with the run: nothing stores it.
   allowAll: boolean;
   attachmentEnabled: boolean;
@@ -333,6 +341,9 @@ export class SessionManager {
         )
           return;
         if (eventId !== undefined) run.seen.add(eventId);
+        if (data.type === "line") run.lines.delete(data.id);
+        // The approved plan's first answer is out, so the user can type again.
+        if (data.type === "answered") run.approvingWorkflow = false;
         this.send(run, data, eventId);
         if (data.type === "end") this.end(run, data.state);
       },
@@ -345,6 +356,7 @@ export class SessionManager {
       request: async (offer) => {
         if (
           !current() ||
+          run.stopping ||
           run.awaitingFreshPrompt ||
           run.spec.role !== "worker" ||
           run.spec.readOnly ||
@@ -370,6 +382,11 @@ export class SessionManager {
         });
       },
       withdraw: (id, revision) => this.resolve(run, id, revision),
+      turn: (work) => {
+        if (!current() || run.busy || run.awaitingFreshPrompt) return;
+        // Nothing awaits this turn. Its events tell how it ended.
+        void this.takeTurn(run, work, true).catch(() => {});
+      },
     };
   }
 
@@ -432,6 +449,7 @@ export class SessionManager {
       seen: new Set(),
       revisions: new Map(),
       pending: new Map(),
+      lines: new Map(),
       allowAll: false,
     };
     this.runs.set(key.taskId, run);
@@ -521,25 +539,43 @@ export class SessionManager {
           : session.prompt(`/${commands[input.kind]}${args ? ` ${args}` : ""}`);
     }
     run.awaitingFreshPrompt = false;
+    await this.takeTurn(run, prompt);
+  }
+
+  // Both kinds of turn. Everything before `await work()` happens at once, so no other turn starts.
+  private async takeTurn(run: Run, work: () => Promise<void>, unprompted = false) {
     run.busy = true;
     if (run.attachmentEnabled) run.attachmentTurn = { images: [], pending: 0 };
     try {
-      if (run.approvingWorkflow) this.send(run, { type: "approve-plan" });
-      await prompt();
+      if (unprompted) this.send(run, { type: "turn-start" });
+      else if (run.approvingWorkflow) this.send(run, { type: "approve-plan" });
+      await work();
       const turn = run.attachmentTurn;
       run.attachmentTurn = undefined;
-      if (!run.ended && this.runs.get(key.taskId) === run) {
+      if (!run.ended && this.runs.get(run.key.taskId) === run) {
         const attachments = turn?.images.length
-          ? this.onAttachments?.(key, turn.images)
+          ? this.onAttachments?.(run.key, turn.images)
           : undefined;
-        this.send(run, { type: "turn-end", ...(attachments && { attachments }) });
+        // What Stop did not withdraw expires with its turn.
+        if (run.stopping)
+          for (const { offer } of run.pending.values()) this.resolve(run, offer.id, offer.revision);
+        this.send(run, {
+          type: "turn-end",
+          ...(attachments && { attachments }),
+          ...(run.stopping && { stopped: true }),
+        });
       }
     } catch (error) {
+      // A prompt's caller reports its own failure. Here the cause goes to the card as an event.
+      if (unprompted && error instanceof SessionError && !run.ended)
+        this.send(run, { type: "end", state: "failed", reason: error.message });
       this.end(run, "failed");
       throw error;
     } finally {
       run.busy = false;
       run.approvingWorkflow = false;
+      run.stopping?.();
+      run.stopping = undefined;
     }
   }
 
@@ -570,12 +606,16 @@ export class SessionManager {
   controls(key: SessionKey) {
     const run = this.current(key);
     if (run.spec.role !== "worker" || !run.session || !run.option) return;
+    const typing = run.busy && !run.stopping && !run.approvingWorkflow && !run.pending.size;
+    const stop: "turn" | "session" = run.session.interrupt ? "turn" : "session";
     return {
-      interventions:
-        run.busy && !run.approvingWorkflow && !run.pending.size && run.session.intervene
-          ? run.option.interventions
-          : [],
+      interventions: typing && run.session.intervene ? run.option.interventions : [],
+      ...(run.busy && { stop }),
     };
+  }
+
+  busy(key: SessionKey) {
+    return this.current(key).busy;
   }
 
   async intervene(key: SessionKey, action: Intervention, text: string) {
@@ -586,7 +626,73 @@ export class SessionManager {
       !run.session?.intervene
     )
       throw new SessionError("This intervention is unavailable for the current turn.");
-    await run.session.intervene(action, workerPrompt(run.spec, text));
+    const id = randomUUID();
+    run.lines.set(id, text);
+    // First: the adapter may report the line as taken before it returns.
+    this.send(run, { type: "line", id, state: "waiting", text });
+    try {
+      await run.session.intervene(action, workerPrompt(run.spec, text), id);
+    } catch (error) {
+      this.cancelLines(run, [id]);
+      throw error;
+    }
+  }
+
+  // Ids the run does not know, such as the prompt's own, are no typed lines.
+  private cancelLines(run: Run, ids: Iterable<string>) {
+    const texts: string[] = [];
+    for (const id of ids) {
+      const text = run.lines.get(id);
+      if (text === undefined) continue;
+      run.lines.delete(id);
+      this.send(run, { type: "line", id, state: "cancelled" });
+      texts.push(text);
+    }
+    return texts;
+  }
+
+  /** Ends the running turn and answers the texts of the lines that were still waiting. */
+  async interrupt(key: SessionKey): Promise<string[]> {
+    const run = this.current(key);
+    const session = run.session;
+    if (!session || !run.busy || run.stopping) return [];
+    const end = (reason: string) => {
+      this.send(run, { type: "end", state: "interrupted", reason });
+      this.end(run, "interrupted");
+    };
+    if (!session.interrupt) {
+      // First, so that the turn the session takes down does not read as failed.
+      end("Stopped by you.");
+      await session.stop();
+      return [];
+    }
+    const over = new Promise<void>((resolve) => (run.stopping = resolve));
+    const texts: string[] = [];
+    const stopped = session.interrupt().then((ids) => {
+      texts.push(...this.cancelLines(run, ids));
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        Promise.all([stopped, over]),
+        new Promise((_, reject) => {
+          timer = setTimeout(reject, 10_000);
+        }),
+      ]);
+    } catch {
+      // A client that fails to stop is treated like one that takes too long.
+      if (!run.ended) {
+        texts.push(...this.cancelLines(run, run.lines.keys()));
+        end(
+          "The worker did not stop in time, so its session was ended. Continue picks it up again.",
+        );
+        // Not awaited: it can hang in the same way.
+        void session.stop().catch(() => {});
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    return texts;
   }
 
   async stop(key: SessionKey) {

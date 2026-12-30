@@ -288,7 +288,7 @@ export class TaskRunner {
     const conversation = this.conversations.get(taskId);
     const view = conversation?.view();
     if (conversation && view && (requestLeft || view.reply || view.offers.length))
-      this.store.cards.sync(taskId, conversation.session.generation, view);
+      this.store.cards.sync(taskId, conversation.session.generation, view, conversation.held);
   }
 
   /** Keeps why a task failed: in memory, and on its card when the run is over. */
@@ -307,7 +307,9 @@ export class TaskRunner {
       this.current.set(taskId, key);
       const baseline = this.store.baseline(taskId);
       const previous = generation > 1 ? this.store.workflow(taskId) : undefined;
-      const conversation = new Conversation(key, spec, baseline, this.changed);
+      const conversation = new Conversation(key, spec, baseline, this.changed, (text, answer) =>
+        this.store.cards.said(taskId, generation, text, answer),
+      );
       if (previous?.phase === "approve-plan" || previous?.phase === "ship-plan")
         conversation.receive({ type: "approve-plan" });
       this.conversations.set(taskId, conversation);
@@ -340,9 +342,10 @@ export class TaskRunner {
     }
     conversation?.receive(data);
     this.workflows.get(taskId)?.receive(data);
-    if (data.type === "turn-end" && spec.readOnly) {
-      const answer = this.conversations.get(taskId)?.answer();
-      const image = data.attachments?.[0];
+    if (data.type === "turn-end" && spec.readOnly && !data.stopped) {
+      const answer = conversation?.answer();
+      // The view's, which keeps the image of a turn that this one only added to.
+      const image = conversation?.view().attachments?.[0];
       if (answer || image) this.store.saveAnswer(taskId, generation, answer ?? "", image?.id);
     }
     // Not on text or activity: they stream.
@@ -354,11 +357,12 @@ export class TaskRunner {
       if (!isRunning(data.state)) {
         // Before the conversation goes, and during a quit too: that ends sessions this way.
         this.saveCards(taskId);
+        // Before the run is settled, so an answer it still holds is older than how it ended.
+        this.conversations.get(taskId)?.close();
         this.store.cards.settle(taskId, generation, data.state, this.issues.get(taskId));
         const finalRead = this.workflows.get(taskId)?.close();
         this.workflows.delete(taskId);
         this.current.delete(taskId);
-        this.conversations.get(taskId)?.close();
         this.conversations.delete(taskId);
         // Let the final event unwind. Shutdown already asked the adapter to close.
         const nativeClose = this.closing
@@ -517,7 +521,9 @@ export class TaskRunner {
         if (conversation.reply && task.workflow?.helpers.some((h) => h.state === "running"))
           conversation.checkSession = false;
         const controls = this.sessions.controls(conversation.session);
-        conversation.controls = controls && conversation.review ? { interventions: [] } : controls;
+        // A review owns the words, but the turn under it can still be stopped.
+        conversation.controls =
+          controls && conversation.review ? { ...controls, interventions: [] } : controls;
         task.conversation = conversation;
         if (conversation.offers.length || conversation.review) task.state = "awaiting-input";
       } else if (cards) {
@@ -570,9 +576,12 @@ export class TaskRunner {
     const { session, action } = request;
     const conversation = this.conversation(session);
     if (!this.sessions.controls(session)) throw new SessionError("Session controls unavailable.");
-    if (action === "stop") return this.sessions.stop(session);
+    // Answers the lines that were still waiting, for the box they were typed in.
+    if (action === "stop") return this.sessions.interrupt(session);
     if (conversation.view().review) throw new SessionError("Finish the current review first.");
+    if (request.text.startsWith("/")) throw new SessionError("Reply in plain text.");
     await this.sessions.intervene(session, action, request.text);
+    return [];
   }
 
   respond(input: Response) {
@@ -756,6 +765,8 @@ export class TaskRunner {
       const reply = chat.view().reply;
       // Only now: a refused Continue keeps the card and the words.
       this.store.cards.close(taskId, text && displayText(text), card);
+      // Sent: the draft goes, or a window that closed meanwhile would move it to the next reply.
+      if (card) this.store.cards.saveDraft(`card:${taskId}:${card}`, null);
       // Continue: the reply becomes the first prompt of the new generation.
       if (prompt && reply)
         this.respond({ session: key, answer: { ...reply, kind: "question", text: prompt } });

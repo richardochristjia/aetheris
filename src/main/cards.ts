@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
@@ -24,6 +25,7 @@ const cardData = z.object({
   last: z.string().optional(),
   attachments: attachmentSet.optional(),
   diff: taskDiff.optional(),
+  stopped: z.literal(true).optional(),
 });
 const cardRow = z.object({
   taskId: z.string(),
@@ -84,6 +86,7 @@ export function savedView(cards: readonly StoredCard[]): SavedView | undefined {
     reply: { id: reply.ref.slice(0, cut), revision: Number(reply.ref.slice(cut + 1)) },
     text: reply.text,
     ...(reply.attachments && { attachments: reply.attachments }),
+    ...(reply.stopped && { stopped: true }),
   };
 }
 
@@ -114,11 +117,11 @@ export class CardStore {
       .run(taskId, generation, ref, kind, text, JSON.stringify(data), Date.now());
   }
 
-  /** Makes this generation's open cards match what the session shows now. */
-  sync(taskId: string, generation: number, live: SavedView) {
-    const { attachments } = live;
+  /** Makes this generation's open cards match what the session shows now. `held` stays open. */
+  sync(taskId: string, generation: number, live: SavedView, held?: string) {
+    const { attachments, stopped } = live;
     this.transaction(() => {
-      const refs: string[] = [];
+      const refs = held ? [held] : [];
       for (const offer of live.offers) {
         const ref = cardRef(offer);
         refs.push(ref);
@@ -140,13 +143,42 @@ export class CardStore {
       if (live.reply) {
         const ref = cardRef(live.reply);
         refs.push(ref);
-        this.insert(taskId, generation, ref, "reply", live.text, { attachments });
+        this.insert(taskId, generation, ref, "reply", live.text, { attachments, stopped });
+        // A longer turn keeps the card's ref, so its words can change. New words show the card
+        // again and make it the newest report, also within the same millisecond.
+        this.db
+          .prepare(`UPDATE cards SET
+              at = CASE WHEN text IS ?1 THEN at
+                ELSE max(?2, (SELECT max(at) + 1 FROM cards WHERE taskId = ?3)) END,
+              hidden = CASE WHEN text IS ?1 THEN hidden ELSE 0 END,
+              text = ?1,
+              data = json_patch(data, ?4)
+            WHERE taskId = ?3 AND generation = ?5 AND ref = ?6 AND closedAt IS NULL
+              AND json_valid(data)`)
+          .run(
+            live.text,
+            Date.now(),
+            taskId,
+            // json_patch removes a key that is null.
+            JSON.stringify({ attachments: attachments ?? null, stopped: stopped ?? null }),
+            generation,
+            ref,
+          );
       }
       this.db
         .prepare(`UPDATE cards SET closedAt = ? WHERE taskId = ? AND generation = ?
           AND closedAt IS NULL AND kind != 'end' AND ref NOT IN (SELECT value FROM json_each(?))`)
         .run(Date.now(), taskId, generation, JSON.stringify(refs));
     });
+  }
+
+  /** An answer the turn went on from: a closed reply card with the line typed after it. */
+  said(taskId: string, generation: number, text: string, answer?: string) {
+    const at = Date.now();
+    this.db
+      .prepare(`INSERT INTO cards (taskId, generation, ref, kind, text, data, at, closedAt, answer)
+        VALUES (?, ?, ?, 'reply', ?, '{}', ?, ?, ?)`)
+      .run(taskId, generation, `${randomUUID()}:1`, text, at, at, answer ?? null);
   }
 
   /** A run ended, or failed before it started. Other states change nothing. */

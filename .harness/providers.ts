@@ -119,7 +119,8 @@ export function offlineAdapter(
                 ? ["worker"]
                 : ["worker", "first-mate"],
             resume: true,
-            interventions: backend === "pi" ? ["steer", "follow-up"] : [],
+            interventions:
+              backend === "pi" ? ["steer", "follow-up"] : backend === "claude" ? ["steer"] : [],
             workflow,
           },
           ...(backend === "claude" && process.env.AETHERIS_FIXTURE_ALTERNATE_WORKER === "1"
@@ -129,7 +130,7 @@ export function offlineAdapter(
                   label: alternateWorkerLabel,
                   roles: ["worker" as const],
                   resume: true,
-                  interventions: [],
+                  interventions: ["steer" as const],
                   workflow,
                 },
               ]
@@ -162,6 +163,61 @@ export function offlineAdapter(
         },
         async close() {},
         async stop() {},
+      };
+    },
+  };
+}
+
+/**
+ * The same worker with a Stop that keeps its session, and with line events. For the app's fixture:
+ * unit tests keep their scenarios as written, with no turn signal between.
+ */
+export function stoppableAdapter(backend: SessionBackend, scenario: Scenario): SessionAdapter {
+  return {
+    ...offlineAdapter(backend),
+    async open(spec, context, resume) {
+      let turn = new AbortController();
+      let stopped = false;
+      // Typed lines that a `[later]` mark keeps from being taken, for Stop to hand back.
+      const waiting: string[] = [];
+      const inTurn: Scenario = async (spec, context, text) => {
+        // The next message after a Stop is answered, whatever the brief's scenario was.
+        if (stopped && !text.startsWith("/")) {
+          context.emit({ type: "text", text: `New reply received: ${text}` });
+          return;
+        }
+        turn = new AbortController();
+        const { signal } = turn;
+        const over = new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        // A stopped scenario goes quiet, also one that waits for an answer.
+        const live: SessionContext = {
+          ...context,
+          signal: AbortSignal.any([context.signal, signal]),
+          emit: (data, eventId) => {
+            if (!signal.aborted) context.emit(data, eventId);
+          },
+          request: async (offer) => (signal.aborted ? undefined : context.request(offer)),
+        };
+        await Promise.race([scenario(spec, live, text), over]);
+      };
+      const session = await offlineAdapter(backend, inTurn).open(spec, context, resume);
+      return {
+        ...session,
+        async intervene(action, text, id) {
+          if (text.includes("[later]")) {
+            waiting.push(id);
+            return;
+          }
+          context.emit({ type: "line", id, state: "taken" });
+          await session.intervene?.(action, text, id);
+        },
+        async interrupt() {
+          stopped = true;
+          turn.abort();
+          return waiting.splice(0);
+        },
       };
     },
   };

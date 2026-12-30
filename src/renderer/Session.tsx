@@ -13,7 +13,7 @@ import { AnswerMarkdown } from "./AnswerMarkdown";
 import { AttachmentGallery } from "./AttachmentGallery";
 import { Avatar } from "./home/Avatar";
 import { CardFooter, CardFrame } from "./home/CardFrame";
-import { type DraftHandle, pickedWords } from "./home/drafts";
+import { type DraftHandle, joinLines, pickedWords, type Unsent } from "./home/drafts";
 import { CREW_NAMES, clockTime } from "./home/model";
 import { AutoAllowNote, PermissionCall, shown } from "./home/PermissionCall";
 import { endCard, errorText, openFor } from "./task-labels";
@@ -60,6 +60,7 @@ export function Session({
   task,
   onShowCard,
   draftOf,
+  unsent,
   autoAllowed,
   onAutoAllow,
   header,
@@ -68,6 +69,7 @@ export function Session({
   task: TaskSummary;
   onShowCard?: () => void;
   draftOf: (ref: string) => DraftHandle;
+  unsent: Unsent;
   autoAllowed?: boolean;
   onAutoAllow: () => void;
   header: ReactNode;
@@ -77,7 +79,6 @@ export function Session({
   const formId = useId();
   const [resumeDraft, setResumeDraft] = useState("");
   const [picked, setPicked] = useState<string>();
-  const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [chosen, setChosen] = useState<Intervention>();
   const [whole, setWhole] = useState(false);
@@ -112,6 +113,13 @@ export function Session({
   const note = draft.trim();
   const interventions = conversation?.controls?.interventions ?? [];
   const action = chosen && interventions.includes(chosen) ? chosen : interventions.at(-1);
+  const stop = conversation?.controls?.stop;
+  const waiting = conversation?.lines;
+  // Its own: a line that hangs must not take Stop with it.
+  const stopping = useRequest();
+  const message = unsent.text;
+  // A permission has no composer: a row of Stop's own would push the command out of view.
+  const besideNote = !action && decision?.kind === "permission";
   const review = conversation?.review;
   const latest = conversation?.text;
   const showLatest =
@@ -133,11 +141,34 @@ export function Session({
 
   async function intervene(action: Intervention, session: ConversationView["session"]) {
     setNotice("");
-    if (await send(() => window.aetheris.control({ session, action, text: message }))) {
-      setMessage("");
-      setNotice(action === "steer" ? "Direction sent." : "Follow-up queued.");
-    }
+    // Out of the box before it goes: a turn that ends meanwhile must not move a sent line on.
+    unsent.edit(() => "");
+    const sent = await send(async () => {
+      await window.aetheris.control({ session, action, text: message });
+    });
+    if (sent) setNotice(action === "steer" ? "Direction sent." : "Follow-up queued.");
+    else unsent.edit((now) => joinLines(message, now));
   }
+
+  function stopTurn(session: ConversationView["session"]) {
+    setNotice("");
+    return stopping.send(async () => {
+      const cancelled = await window.aetheris.control({ session, action: "stop" });
+      if (cancelled.length) unsent.edit((now) => joinLines(...cancelled, now));
+    });
+  }
+
+  const stopButton = conversation && stop && (
+    <button
+      type="button"
+      className="hm-cbtn hm-cbtn-small hm-cbtn-danger"
+      data-unnumbered
+      disabled={stopping.busy}
+      onClick={() => stopTurn(conversation.session)}
+    >
+      {stop === "turn" ? "Stop" : "Stop session"}
+    </button>
+  );
 
   function allow({ id, revision }: Offer, all?: true) {
     return respond({ id, revision, kind: "permission", allow: true, ...(all && { all }) });
@@ -151,63 +182,86 @@ export function Session({
           <CardFooter
             above={
               conversation &&
-              action && (
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void intervene(action, conversation.session);
-                  }}
-                >
-                  <fieldset className="controls rec-composer" disabled={busy}>
-                    {interventions.length > 1 && (
-                      <fieldset className="rec-switch" aria-label="When to deliver">
-                        {interventions.map((name) => (
-                          <button
-                            key={name}
-                            type="button"
-                            aria-pressed={name === action}
-                            onClick={() => setChosen(name)}
-                          >
-                            {name === "steer" ? "Steer now" : "Queue follow-up"}
-                          </button>
-                        ))}
-                      </fieldset>
-                    )}
-                    <label>
-                      Message the worker
-                      <input
-                        className="rec-field"
-                        placeholder="Message the worker"
-                        maxLength={8000}
-                        value={message}
-                        onChange={(event) => setMessage(event.target.value)}
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      className="rec-send"
-                      aria-label={`Send to ${CREW_NAMES[task.crew]}`}
-                      title={`Send to ${CREW_NAMES[task.crew]}`}
-                      disabled={!message.trim()}
-                    >
-                      <svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        aria-hidden="true"
+              !besideNote &&
+              (action || stop || waiting) && (
+                <>
+                  <div className="rec-typing">
+                    {action && (
+                      <form
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void intervene(action, conversation.session);
+                        }}
                       >
-                        <path
-                          d="M12 19V5M5 12l7-7 7 7"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </button>
-                  </fieldset>
-                </form>
+                        <fieldset className="controls rec-composer" disabled={busy}>
+                          {interventions.length > 1 && (
+                            <fieldset className="rec-switch" aria-label="When to deliver">
+                              {interventions.map((name) => (
+                                <button
+                                  key={name}
+                                  type="button"
+                                  aria-pressed={name === action}
+                                  onClick={() => setChosen(name)}
+                                >
+                                  {name === "steer" ? "Steer now" : "Queue follow-up"}
+                                </button>
+                              ))}
+                            </fieldset>
+                          )}
+                          <label>
+                            Message the worker
+                            <input
+                              className="rec-field"
+                              placeholder="Message the worker"
+                              maxLength={8000}
+                              // An input would drop the line breaks of lines that came back.
+                              value={message.replaceAll("\n", " ")}
+                              onChange={(event) => {
+                                const { value } = event.target;
+                                unsent.edit(() => value);
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="rec-send"
+                            aria-label={`Send to ${CREW_NAMES[task.crew]}`}
+                            title={`Send to ${CREW_NAMES[task.crew]}`}
+                            disabled={!message.trim()}
+                          >
+                            <svg
+                              width="14"
+                              height="14"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M12 19V5M5 12l7-7 7 7"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          </button>
+                        </fieldset>
+                      </form>
+                    )}
+                    {stopButton}
+                  </div>
+                  {waiting && (
+                    <ul className="rec-waiting" aria-label="Waiting lines">
+                      {waiting.map((line, i) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: the same line can wait twice
+                        <li key={i}>
+                          <span title={line}>{line}</span>
+                          <span className="muted">Waiting</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )
             }
             leading={
@@ -247,17 +301,21 @@ export function Session({
               )
             }
             feedback={
+              stopping.error ||
               error ||
               (task.refusal && <p role="alert">{task.refusal}</p>) ||
               (notice && <p role="status">{notice}</p>)
             }
             note={
               decision?.kind === "permission" && (
-                <AutoAllowNote
-                  repository={task.repository}
-                  on={autoAllowed}
-                  onAutoAllow={onAutoAllow}
-                />
+                <div className="rec-note">
+                  <AutoAllowNote
+                    repository={task.repository}
+                    on={autoAllowed}
+                    onAutoAllow={onAutoAllow}
+                  />
+                  {besideNote && stopButton}
+                </div>
               )
             }
           >
@@ -382,7 +440,8 @@ export function Session({
                   maxLength={8000}
                   placeholder="Reply to continue…"
                   disabled={busy}
-                  value={resumeText}
+                  // The words that moved here can be several lines.
+                  value={resumeText.replaceAll("\n", " ")}
                   onChange={(event) =>
                     ending
                       ? ending.edit({ text: event.target.value })

@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { type DraftWrite, findingsSource, homeAsk, type TaskSummary } from "../../shared/contracts";
 import { cardRef, type QuestionOption, selection } from "../../shared/session";
+import { endCard } from "../../shared/waiting";
 import type { Proposal, StackEntry, Turn } from "./model";
 
 /** The unsent words and picks of one card. `answers` is keyed by question: JSON has no holes. */
@@ -22,6 +23,14 @@ export interface DraftHandle {
 }
 
 export const cardKey = (taskId: string, ref: string) => `card:${taskId}:${ref}`;
+
+/** The words typed to a running worker and not sent. */
+export interface Unsent {
+  text: string;
+  edit(next: (old: string) => string): void;
+}
+
+export const joinLines = (...parts: (string | undefined)[]) => parts.filter(Boolean).join("\n");
 
 /** The words picked options send, in the worker's order. */
 export const pickedWords = (picked: readonly number[] = [], options?: readonly QuestionOption[]) =>
@@ -164,14 +173,20 @@ export function draftValues({
   };
 }
 
+// Only a running turn can be stopped.
+const turnRuns = (task: TaskSummary) => !!task.conversation?.controls?.stop;
+
 /** Card drafts without those whose card closed; returns `cards` itself when none did. */
 export function openDrafts(cards: Drafts["cards"], tasks: readonly TaskSummary[]) {
   const open = new Map(
-    tasks.map((task) => {
-      const { offers = [], reply } = task.conversation ?? {};
-      const live = [...offers, ...(reply ? [reply] : [])].map(cardRef);
-      return [task.id, new Set([...(task.cards ?? []).map((c) => c.ref), ...live])];
-    }),
+    // A task whose turn runs keeps them all: the card that takes the words is not there yet.
+    tasks
+      .filter((task) => !turnRuns(task))
+      .map((task) => {
+        const { offers = [], reply } = task.conversation ?? {};
+        const live = [...offers, ...(reply ? [reply] : [])].map(cardRef);
+        return [task.id, new Set([...(task.cards ?? []).map((c) => c.ref), ...live])];
+      }),
   );
   const kept = Object.entries(cards).filter(([key]) => {
     const [, taskId = "", ...ref] = key.split(":");
@@ -179,6 +194,49 @@ export function openDrafts(cards: Drafts["cards"], tasks: readonly TaskSummary[]
     return open.get(taskId)?.has(ref.join(":")) ?? true;
   });
   return kept.length === Object.keys(cards).length ? cards : Object.fromEntries(kept);
+}
+
+/** What the user typed and has not sent: by card, and to a running worker by task. */
+export interface Words {
+  cards: Drafts["cards"];
+  unsent: Record<string, string>;
+}
+
+/** The card that takes words now: where Continue sends them, else the reply, plan or question. */
+function nextCard(task: TaskSummary) {
+  const end = endCard(task);
+  if (end) return end.ref;
+  const view = task.conversation ?? task.saved;
+  const next = view?.reply ?? view?.offers.find((offer) => offer.kind !== "permission");
+  return next && cardRef(next);
+}
+
+/**
+ * Once a turn is over, moves the words that lost their place to the card that takes them: the
+ * unsent line, then the text of a card that closed, then what that card already holds. Picks
+ * stay behind, as they count the closed card's options. Returns `words` itself when unchanged.
+ */
+export function settleWords(words: Words, tasks: readonly TaskSummary[]): Words {
+  const kept = openDrafts(words.cards, tasks);
+  let cards = kept;
+  let { unsent } = words;
+  for (const task of tasks) {
+    const ref = turnRuns(task) ? undefined : nextCard(task);
+    if (!ref) continue;
+    const prefix = cardKey(task.id, "");
+    const lost = Object.entries(words.cards).flatMap(([key, draft]) =>
+      key.startsWith(prefix) && !(key in kept) && draft.text ? [draft.text] : [],
+    );
+    const { [task.id]: typed, ...rest } = unsent;
+    if (!typed?.trim() && lost.length === 0) continue;
+    const key = cardKey(task.id, ref);
+    cards = {
+      ...cards,
+      [key]: { ...cards[key], text: joinLines(typed, ...lost, cards[key]?.text) },
+    };
+    unsent = rest;
+  }
+  return cards === words.cards && unsent === words.unsent ? words : { cards, unsent };
 }
 
 /**

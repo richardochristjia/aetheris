@@ -24,6 +24,7 @@ import {
   cardText,
   findingsDraft,
   type NewTaskDraft,
+  STOPPED_TEXT,
   type TaskCard,
   type ThreadEntry,
 } from "./model";
@@ -96,11 +97,13 @@ export function CardBody({
   const cause = card.kind === "check-in" ? card.cause : undefined;
   const readOnlyAnswer = card.kind === "check-in" && card.task.readOnly;
   const shownAnswer = card.kind === "check-in" ? cardText(card) : undefined;
+  // A stopped turn found nothing to use.
+  const stopped = card.kind === "check-in" && cause === undefined && !!view?.stopped;
   const answerBody = useRef<HTMLDivElement>(null);
   const [hasFindings, setHasFindings] = useState(false);
   useLayoutEffect(() => {
-    setHasFindings(Boolean(shownAnswer && answerBody.current?.textContent?.trim()));
-  }, [shownAnswer]);
+    setHasFindings(Boolean(!stopped && shownAnswer && answerBody.current?.textContent?.trim()));
+  }, [shownAnswer, stopped]);
   const typed = text.trim();
   const report = useMemo(() => parseReport(view?.text ?? ""), [view?.text]);
 
@@ -487,6 +490,7 @@ export function CardBody({
               <AnswerMarkdown text={shownAnswer} />
             </div>
           )}
+          {stopped && !shownAnswer?.trim() && <p>{STOPPED_TEXT}</p>}
           {lost}
         </>
       );

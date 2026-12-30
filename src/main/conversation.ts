@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationView, ReviewRequest } from "../shared/contracts";
-import type { Answer, ImageAttachment, Offer, SessionEvent, SessionKey } from "../shared/session";
+import {
+  type Answer,
+  cardRef,
+  type ImageAttachment,
+  type Offer,
+  type SessionEvent,
+  type SessionKey,
+} from "../shared/session";
 import type { EvidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { LavishReview } from "./lavish";
@@ -45,12 +52,24 @@ export class Conversation {
   private nextSegment = false;
   private serial = 0;
   private approved = false;
+  // Words the worker already answered with, inside a turn that may still go on.
+  private settled?: string;
+  // Those of them that no card holds yet.
+  private unsaved?: string;
+  private gap = false;
+  // The reply card that stays open while an unprompted turn runs.
+  private holding?: Chat;
+  private stopped = false;
+  // Typed lines the worker has not taken yet, masked.
+  private readonly lines = new Map<string, string>();
 
   constructor(
     readonly session: SessionKey,
     spec: SessionSpec,
     baseline: EvidenceBaseline | undefined,
     changed: () => void,
+    // Stores an answer the turn went on from, with the line typed after it.
+    private readonly said: (text: string, answer?: string) => void,
   ) {
     if (spec.role === "worker") this.worktree = spec.worktree;
     if (spec.role === "worker" && spec.workflow && baseline) {
@@ -63,14 +82,45 @@ export class Conversation {
     switch (data.type) {
       case "text": {
         this.chat = undefined;
-        if (this.nextSegment) {
-          this.text = "";
-          this.truncated = false;
-          this.nextSegment = false;
-        }
+        if (this.nextSegment) this.drop();
+        // Added with the next words, so a follow-up that says nothing changes no card.
+        else if (this.gap) this.text += "\n\n";
+        this.gap = false;
         const next = this.text + data.text;
         this.truncated ||= next.length > textLimit;
         this.text = next.slice(-textLimit);
+        break;
+      }
+      case "answered": {
+        // Without new words what was settled before still stands.
+        if (this.nextSegment) break;
+        const answer = this.answer();
+        if (!answer) break;
+        this.settled = this.unsaved = answer;
+        this.gap = true;
+        break;
+      }
+      case "turn-start": {
+        // The words on the open card: the new turn's words join them.
+        const shown = this.chat && this.view().text.trim();
+        if (shown) {
+          this.settled = shown;
+          this.gap = true;
+        }
+        this.holding = this.chat?.kind === "session" ? this.chat : undefined;
+        this.chat = undefined;
+        this.stopped = false;
+        break;
+      }
+      case "line": {
+        if (data.state === "waiting") {
+          this.lines.set(data.id, displayText(data.text));
+          break;
+        }
+        const words = this.lines.get(data.id);
+        this.lines.delete(data.id);
+        // Without an answer before it the worker was still working.
+        if (data.state === "taken" && this.settled) this.drop(words);
         break;
       }
       case "approve-plan":
@@ -101,11 +151,22 @@ export class Conversation {
         this.review?.clear(data.file);
         break;
       case "turn-end": {
-        this.attachments = data.attachments;
-        if (this.native.size) return;
-        // A review owns the decision. Once it expires, only allow a new plain reply.
-        if (this.review?.pending || this.review?.needsInspection) return this.resume();
-        const text = this.nextSegment ? "" : this.text.trim();
+        // A held card keeps its images when the turn that nobody prompted brought none.
+        this.attachments = data.attachments ?? (this.holding && this.attachments);
+        this.stopped = !!data.stopped;
+        this.unsaved = undefined;
+        this.gap = false;
+        if (this.native.size) {
+          this.holding = undefined;
+          return;
+        }
+        const held = this.holding;
+        this.holding = undefined;
+        // A stopped turn is a plain reply. So is one under a review, which owns the decision
+        // until it expires.
+        if (this.stopped || this.review?.pending || this.review?.needsInspection)
+          return this.resume(held);
+        const text = this.answer();
         const plan =
           this.approvePlan &&
           !this.approved &&
@@ -123,20 +184,37 @@ export class Conversation {
           : this.approvePlan && !this.truncated && text.endsWith("?")
             ? "question"
             : "session";
-        this.chat = { id: randomUUID(), revision: ++this.serial, kind };
+        if (kind === "session") this.resume(held);
+        else this.chat = { id: randomUUID(), revision: ++this.serial, kind };
         break;
       }
     }
   }
 
   // Restored history has no actionable offer. The user can start a new turn.
-  resume() {
-    this.chat = { id: randomUUID(), revision: ++this.serial, kind: "session" };
+  resume(held?: Chat) {
+    this.chat = held ?? { id: randomUUID(), revision: ++this.serial, kind: "session" };
   }
 
-  // The final answer is the current text segment, empty after a tool call or an offer.
+  // The one place where answered words leave the current segment.
+  private drop(words?: string) {
+    if (this.settled) this.said(this.settled, words);
+    this.settled = this.unsaved = undefined;
+    this.text = "";
+    this.truncated = false;
+    this.nextSegment = false;
+    this.gap = false;
+  }
+
+  // The final answer is the current text segment. After a tool call or an offer it is what the
+  // turn had already answered, if anything.
   answer() {
-    return this.nextSegment ? "" : displayText(this.text).trim();
+    return displayText(this.nextSegment ? (this.settled ?? "") : this.text).trim();
+  }
+
+  /** The ref of the reply card that must stay open although the view does not list it. */
+  get held() {
+    return this.holding && cardRef(this.holding);
   }
 
   private get availableChat() {
@@ -157,6 +235,8 @@ export class Conversation {
       ...(this.attachments && { attachments: this.attachments }),
       review: this.review?.ref,
       reply: chat?.kind === "session" ? { id: chat.id, revision: chat.revision } : undefined,
+      ...(this.stopped && { stopped: true as const }),
+      ...(this.lines.size && { lines: [...this.lines.values()] }),
       checkSession: chat?.kind === "session" || !!this.review?.needsInspection,
     };
   }
@@ -187,6 +267,9 @@ export class Conversation {
     this.text = "";
     this.attachments = undefined;
     this.truncated = false;
+    this.settled = this.unsaved = undefined;
+    this.holding = undefined;
+    this.gap = this.stopped = false;
     return text;
   }
 
@@ -196,6 +279,9 @@ export class Conversation {
   }
 
   close() {
+    // A turn that failed or was cut off must not take an answer it had already given.
+    if (this.unsaved) this.said(this.unsaved);
+    this.unsaved = undefined;
     this.review?.clear();
   }
 }

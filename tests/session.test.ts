@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import {
   type SessionAdapter,
   type SessionContext,
+  SessionError,
   SessionManager,
   type SessionResume,
   type SessionSpec,
@@ -407,4 +409,209 @@ test("First Mate cannot receive or approve requests; unavailable clients are iso
   );
   assert.equal(lookups, 0);
   await manager.close(key);
+});
+
+test("a turn nobody prompted is one like any other, unless the run cannot take it", async () => {
+  const { manager, contexts, events, calls } = fixture();
+  const key = await manager.open(spec);
+  const [ctx] = contexts;
+  const data = () => events.map((e) => e.data);
+  let finish = () => {};
+  const work = () => new Promise<void>((resolve) => (finish = resolve));
+  let from = events.length;
+  ctx.turn(work);
+  ctx.turn(() => assert.fail("busy"));
+  await assert.rejects(manager.prompt(key, "early"), /active turn/);
+  assert.deepEqual(manager.controls(key), { interventions: ["steer"], stop: "session" });
+  finish();
+  await setImmediate();
+  assert.deepEqual(data().slice(from), [{ type: "turn-start" }, { type: "turn-end" }]);
+
+  // An unknown failure has no words for the card.
+  from = events.length;
+  ctx.turn(() => Promise.reject(new Error("private")));
+  await setImmediate();
+  assert.deepEqual(data().slice(from), [
+    { type: "turn-start" },
+    { type: "state", state: "failed" },
+  ]);
+  ctx.turn(() => assert.fail("ended"));
+  await manager.close(key);
+
+  const resumed = await manager.resume(
+    { ...spec, generation: 2 },
+    { backend: "pi", sessionFile: "history" },
+  );
+  contexts[1].turn(() => assert.fail("waits for its first prompt"));
+  from = events.length;
+  await manager.prompt(resumed, "go on");
+  contexts[1].turn(() => Promise.reject(new SessionError("The limit was reached.")));
+  await setImmediate();
+  assert.deepEqual(data().slice(from), [
+    { type: "turn-end" },
+    { type: "turn-start" },
+    { type: "end", state: "failed", reason: "The limit was reached." },
+    { type: "state", state: "failed" },
+  ]);
+  assert.deepEqual(calls, ["open", "close", "resume", "go on"]);
+  await manager.close(resumed);
+});
+
+test("a typed line waits until the worker takes it, or is cancelled when it is refused", async () => {
+  const { manager, adapter, contexts, events } = fixture();
+  const taken: string[] = [];
+  let finish = () => {};
+  const open = adapter.open;
+  adapter.open = async (...args) => ({
+    ...(await open(...args)),
+    prompt: () => new Promise<void>((resolve) => (finish = resolve)),
+    async intervene(_action, text, id) {
+      if (text === "refused") throw new SessionError("Too late.");
+      taken.push(id);
+    },
+  });
+  const key = await manager.open(spec);
+  const prompt = manager.prompt(key, "review");
+  const from = events.length;
+  await manager.intervene(key, "steer", "only docs");
+  contexts[0].emit({ type: "line", id: taken[0], state: "taken" });
+  await assert.rejects(manager.intervene(key, "steer", "refused"), /Too late/);
+  const lines = events.slice(from).flatMap(({ data }) => (data.type === "line" ? [data] : []));
+  assert.deepEqual(lines, [
+    { type: "line", id: taken[0], state: "waiting", text: "only docs" },
+    { type: "line", id: taken[0], state: "taken" },
+    { type: "line", id: lines[2]?.id, state: "waiting", text: "refused" },
+    { type: "line", id: lines[2]?.id, state: "cancelled" },
+  ]);
+  finish();
+  await prompt;
+  await manager.close(key);
+});
+
+test("an approved plan's turn takes typed lines again once it has answered", async () => {
+  const { manager, adapter, contexts } = fixture({ workflow: true });
+  adapter.preflightWorkflow = async () => ({
+    skillRoots: ["/skills/forge"],
+    commands: { forge: "forge", approvePlan: "approve-plan", shipPlan: "ship-plan" },
+  });
+  let finish = () => {};
+  const open = adapter.open;
+  adapter.open = async (...args) => ({
+    ...(await open(...args)),
+    prompt: (text) =>
+      text.startsWith("/approve-plan")
+        ? new Promise<void>((resolve) => (finish = resolve))
+        : Promise.resolve(),
+  });
+  const key = await manager.open({ ...spec, workflow: await manager.preflightWorkflow("pi") });
+  await manager.invokeWorkflow(key, { kind: "forge", brief: "Notes" });
+  const approved = manager.invokeWorkflow(key, { kind: "approvePlan" });
+  assert.deepEqual(manager.controls(key), { interventions: [], stop: "session" });
+  contexts[0].emit({ type: "answered" });
+  assert.deepEqual(manager.controls(key), { interventions: ["steer"], stop: "session" });
+  finish();
+  await approved;
+  await manager.close(key);
+});
+
+// An adapter whose turns stay open until the test or its Stop ends them.
+function held(interrupt?: (finish: () => void) => Promise<string[]>) {
+  const f = fixture();
+  let finish = () => {};
+  const lines: string[] = [];
+  const open = f.adapter.open;
+  f.adapter.open = async (...args) => ({
+    ...(await open(...args)),
+    prompt: () => new Promise<void>((resolve) => (finish = resolve)),
+    async intervene(_action, _text, id) {
+      lines.push(id);
+    },
+    ...(interrupt && { interrupt: () => interrupt(() => finish()) }),
+  });
+  const data = () => f.events.map((e) => e.data);
+  return { ...f, lines, data, finish: () => finish() };
+}
+
+test("Stop ends the turn, expires its request and leaves the next one able to ask", async () => {
+  let cancelled: string[] = [];
+  let stop = () => {};
+  const x = held((finish) => {
+    stop = finish;
+    return Promise.resolve(cancelled);
+  });
+  const key = await x.manager.open(spec);
+  const [ctx] = x.contexts;
+  const prompt = x.manager.prompt(key, "review");
+  assert.equal(x.manager.busy(key), true);
+  await x.manager.intervene(key, "steer", "only docs");
+  cancelled = [...x.lines, "unknown"];
+  const asked = ctx.request(permission);
+  assert.deepEqual(x.manager.controls(key), { interventions: [], stop: "turn" });
+  const stopped = x.manager.interrupt(key);
+  assert.deepEqual(await x.manager.interrupt(key), []);
+  assert.equal(await ctx.request({ ...permission, id: "late" }), undefined);
+  await setImmediate();
+  stop();
+  assert.deepEqual(await stopped, ["only docs"]);
+  await prompt;
+  assert.equal(await asked, undefined);
+  assert.equal(x.manager.busy(key), false);
+  assert.deepEqual(x.data().slice(-4), [
+    { type: "line", id: x.lines[0], state: "cancelled" },
+    { type: "expired", id: permission.id, revision: 1 },
+    { type: "state", state: "active" },
+    { type: "turn-end", stopped: true },
+  ]);
+  // Nothing is running, so there is nothing to stop.
+  assert.deepEqual(await x.manager.interrupt(key), []);
+
+  const next = x.manager.prompt(key, "go on");
+  const again = ctx.request({ ...permission, id: "next" });
+  x.manager.answer(key, { kind: "permission", id: "next", revision: 1, allow: true });
+  assert.partialDeepStrictEqual(await again, { allow: true });
+  x.finish();
+  await next;
+  assert.deepEqual(x.data().at(-1), { type: "turn-end" });
+  await x.manager.close(key);
+});
+
+test("a worker that does not stop in 10 seconds loses its session, not the typed words", async (t) => {
+  const x = held(() => new Promise(() => {}));
+  const key = await x.manager.open(spec);
+  void x.manager.prompt(key, "review");
+  await x.manager.intervene(key, "steer", "only docs");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const from = x.events.length;
+  const stopped = x.manager.interrupt(key);
+  t.mock.timers.tick(9999);
+  await setImmediate();
+  assert.equal(x.events.length, from);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await stopped, ["only docs"]);
+  assert.deepEqual(x.data().slice(from), [
+    { type: "line", id: x.lines[0], state: "cancelled" },
+    {
+      type: "end",
+      state: "interrupted",
+      reason:
+        "The worker did not stop in time, so its session was ended. Continue picks it up again.",
+    },
+    { type: "state", state: "interrupted" },
+  ]);
+  assert.equal(x.calls.at(-1), "stop");
+  await x.manager.close(key);
+});
+
+test("Stop ends the session of a worker that cannot stop one turn", async () => {
+  const x = held();
+  const key = await x.manager.open(spec);
+  void x.manager.prompt(key, "review");
+  const from = x.events.length;
+  assert.deepEqual(await x.manager.interrupt(key), []);
+  assert.deepEqual(x.data().slice(from), [
+    { type: "end", state: "interrupted", reason: "Stopped by you." },
+    { type: "state", state: "interrupted" },
+  ]);
+  assert.equal(x.calls.at(-1), "stop");
+  await x.manager.close(key);
 });

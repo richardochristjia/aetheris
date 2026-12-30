@@ -61,6 +61,8 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   "register-repository": 45_000,
   "init-repository": 45_000,
   "set-repository-branch": 45_000,
+  // Stop waits up to 10 seconds for the worker's turn to end.
+  control: 20_000,
 };
 
 function startWorker(onChanged: () => void, onWaiting: (next: Waiting) => void) {
