@@ -116,12 +116,22 @@ export const answer = z.discriminatedUnion("kind", [
 ]);
 export type Answer = z.infer<typeof answer>;
 
+export type ActionDetail =
+  | { kind: "command"; command: string }
+  | { kind: "edit"; path: string; created?: true; patch?: string }
+  | { kind: "tool"; name: string; target?: string };
+
 export type SessionUpdate =
   | { type: "text"; text: string }
   | { type: "activity"; text: string }
   | { type: "approve-plan" }
   | { type: "review"; file: string; url: string }
   | { type: "review-end"; file: string }
+  | { type: "action"; id: string; helper?: true; detail: ActionDetail }
+  | { type: "action-end"; id: string; failed?: true; patch?: string }
+  // A model turn ended inside a longer turn.
+  | { type: "answered" }
+  | { type: "line"; id: string; state: "taken" }
   | {
       type: "helper";
       id: string;
@@ -140,5 +150,9 @@ export type SessionEvent = SessionKey & {
     | { type: "offer"; offer: Offer }
     // `ended`: the session is closing, so nobody answered or withdrew the request.
     | { type: "expired"; id: string; revision: number; ended?: true }
-    | { type: "turn-end"; attachments?: ImageAttachment[] };
+    // Only for a turn that nobody prompted.
+    | { type: "turn-start" }
+    | { type: "line"; id: string; state: "waiting"; text: string }
+    | { type: "line"; id: string; state: "cancelled" }
+    | { type: "turn-end"; attachments?: ImageAttachment[]; stopped?: true };
 };

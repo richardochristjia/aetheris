@@ -626,6 +626,8 @@ export function questionLine(task: TaskSummary): {
       showCard: open,
       failed: true,
     };
+  if (task.readOnly && (task.conversation ?? task.saved)?.stopped)
+    return { text: `${task.key} was stopped`, showCard: true, failed: false };
   // Use findings promoted the answered question in place: the card is now the editing run.
   if (!task.readOnly)
     return {
@@ -1105,7 +1107,8 @@ function cardsOf(task: TaskSummary): TaskCard[] {
   const delivered = status === "reported" || status === "verified";
   const images = !!view.attachments?.length;
   const imagesOnly = images && !work && !delivered;
-  if (task.readOnly || (!work && !delivered && !images)) {
+  // A stopped turn is never a result: the worker did not finish.
+  if (view.stopped || task.readOnly || (!work && !delivered && !images)) {
     return [
       {
         ...base,
@@ -1116,8 +1119,9 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         stamp,
         kind: "check-in",
         word: "check-in",
-        title:
-          task.readOnly && (view.text.trim() || images)
+        title: view.stopped
+          ? "Stopped by you"
+          : task.readOnly && (view.text.trim() || images)
             ? `${name} answered`
             : `${name} is waiting for you`,
         reply,
@@ -1211,6 +1215,8 @@ export function ageLabel(ms: number) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+export const STOPPED_TEXT = "This turn was stopped. Tell the worker what to do next.";
+
 /** The worker's words a check-in or result shows, live or saved. */
 export const cardText = ({ task, ...card }: TaskCard) =>
   card.kind === "check-in" && card.cause !== undefined
@@ -1228,7 +1234,10 @@ export function snapshotText(card: TaskCard) {
     case "failure":
       return card.cause;
     default:
-      return cardText(card)?.trim() ?? "";
+      return (
+        cardText(card)?.trim() ||
+        ((card.task.conversation ?? card.task.saved)?.stopped ? STOPPED_TEXT : "")
+      );
   }
 }
 

@@ -449,6 +449,34 @@ test("a saved card keeps its id and words, and replies only with a saved session
   assert.equal(first?.title, "Helium was cut off");
 });
 
+test("a stopped turn is a check-in that says so, never a result", () => {
+  const stopped = (text: string, patch: Partial<TaskSummary> = {}) =>
+    summary({
+      recovery: "try-resume",
+      saved: { offers: [], reply: { id: "r", revision: 1 }, text, stopped: true },
+      cards: [{ ref: "r:1", kind: "reply", hidden: false, at: 5 }],
+      diff: {
+        files: [{ path: "a.ts", added: 1, removed: 0 }],
+        more: 0,
+        added: 1,
+        removed: 0,
+        git: { ahead: false, dirty: true, pushed: false },
+      },
+      ...patch,
+    });
+  const card = must(cardsFrom([stopped("Half way.")], [], new Map())[0]) as TaskCard;
+  assert.deepEqual([card.kind, card.title], ["check-in", "Stopped by you"]);
+  assert.match(render(card), /Half way\./);
+  assert.doesNotMatch(render(card), /This turn was stopped/);
+  const empty = stopped("", { readOnly: true });
+  const silent = must(cardsFrom([empty], [], new Map())[0]) as TaskCard;
+  assert.equal(silent.title, "Stopped by you");
+  assert.equal(snapshotText(silent), "This turn was stopped. Tell the worker what to do next.");
+  assert.match(render(silent), /This turn was stopped\. Tell the worker what to do next\./);
+  assert.equal(openFor(empty)?.label, "Say what next");
+  assert.equal(questionLine(empty).text, `${empty.key} was stopped`);
+});
+
 test("a saved plan asks to be shown again, and saved questions keep the step flow", () => {
   const saved = (kind: "plan" | "question", text: string) =>
     summary({
@@ -2323,6 +2351,7 @@ test("a hidden delivered task with a live session shows no live strip", () => {
       createElement(Session, {
         task,
         draftOf: () => ({ draft: {}, edit() {} }),
+        unsent: { text: "", edit() {} },
         onAutoAllow() {},
         header: null,
         notices: null,
@@ -2338,6 +2367,35 @@ test("a hidden delivered task with a live session shows no live strip", () => {
   assert.doesNotMatch(show(hidden), /rec-live/);
 });
 
+test("the record offers Stop during a permission, and lists the lines that wait", () => {
+  const show = (
+    controls: { interventions: ["steer"] | []; stop: "turn" | "session" },
+    asks = true,
+  ) => {
+    const task = withOffers(summary(), ...(asks ? [offer("x", "permission")] : []));
+    must(task.conversation).controls = controls;
+    must(task.conversation).lines = ["Use the other file"];
+    return renderToStaticMarkup(
+      createElement(Session, {
+        task,
+        draftOf: () => ({ draft: {}, edit() {} }),
+        unsent: { text: "first\nsecond", edit() {} },
+        onAutoAllow() {},
+        header: null,
+        notices: null,
+      }),
+    );
+  };
+  const asking = show({ interventions: [], stop: "turn" });
+  assert.match(asking, /data-unnumbered="true">Stop<\/button>/);
+  // A permission has no composer, and the lines go below it: they wait for the answer.
+  assert.doesNotMatch(asking, /Message the worker|Waiting lines/);
+  assert.match(show({ interventions: [], stop: "session" }), />Stop session<\/button>/);
+  const typing = show({ interventions: ["steer"], stop: "turn" }, false);
+  assert.match(typing, /value="first second"/);
+  assert.match(typing, /Use the other file<\/span><span class="muted">Waiting/);
+});
+
 test("beside a decision, the record numbers only the buttons that its card has", () => {
   const numbered = (task: TaskSummary) => {
     must(task.conversation).review = { id: "r", revision: 1 };
@@ -2345,6 +2403,7 @@ test("beside a decision, the record numbers only the buttons that its card has",
       createElement(Session, {
         task,
         draftOf: () => ({ draft: {}, edit() {} }),
+        unsent: { text: "", edit() {} },
         onAutoAllow() {},
         onShowCard() {},
         header: null,

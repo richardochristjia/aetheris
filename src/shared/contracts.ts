@@ -119,7 +119,7 @@ export const controlRequest = z.discriminatedUnion("action", [
 export type ControlRequest = z.infer<typeof controlRequest>;
 
 export interface ConversationView {
-  controls?: { interventions: readonly Intervention[] };
+  controls?: { interventions: readonly Intervention[]; stop?: "turn" | "session" };
   session: SessionKey;
   /** For the permission card only: it shows paths inside the worktree without it. */
   worktree?: string;
@@ -130,6 +130,10 @@ export interface ConversationView {
   text: string;
   attachments?: ImageAttachment[];
   checkSession: boolean;
+  /** The user stopped the last turn. */
+  stopped?: true;
+  /** Typed lines the worker has not taken yet, masked. */
+  lines?: string[];
 }
 
 // Project only structured evidence. Raw tool payloads, native task IDs and
@@ -213,7 +217,10 @@ export interface OpenCard {
 }
 
 /** What the user last saw on a task without a live session, rebuilt from its open cards. */
-export type SavedView = Pick<ConversationView, "offers" | "reply" | "text" | "attachments">;
+export type SavedView = Pick<
+  ConversationView,
+  "offers" | "reply" | "text" | "attachments" | "stopped"
+>;
 
 /** One entry of the Cards tab. Every text is masked. */
 export interface CardRecord {
@@ -227,6 +234,8 @@ export interface CardRecord {
   attachments?: ImageAttachment[];
   diff?: TaskDiff;
   answer?: string;
+  /** The user stopped the turn that left this reply. */
+  stopped?: true;
 }
 /** Card search returns this many matches at most, the newest. */
 export const cardMatchLimit = 20;
@@ -381,7 +390,8 @@ export interface DesktopBridge {
   readAttachment(input: AttachmentRequest): Promise<string | null>;
   resume(input: ResumeRequest): Promise<void>;
   closeTask(input: CloseRequest): Promise<void>;
-  control(input: ControlRequest): Promise<void>;
+  /** Stop answers the lines it cancelled; nothing else answers any. */
+  control(input: ControlRequest): Promise<string[]>;
   respond(input: Response): Promise<void>;
   openReview(request: ReviewRequest): Promise<void>;
   openLink(request: LinkRequest): Promise<void>;

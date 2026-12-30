@@ -308,19 +308,44 @@ function connect(
   worker: boolean,
   workflow?: (invocation: WorkflowInvocation) => Promise<void>,
 ): ModelSession {
+  // Lines typed into the running turn that Pi has not taken yet.
+  const queued: { id: string; text: string }[] = [];
+  const unqueue = (text: string) => {
+    const at = queued.findIndex((line) => line.text === text);
+    return at < 0 ? undefined : queued.splice(at, 1)[0].id;
+  };
+  let stopping = false;
   const unsubscribe = session.subscribe((event) => {
+    // `abort()` does nothing before the run is active, so a Stop that came early is repeated.
+    if (event.type === "agent_start" && stopping) void session.abort();
+    if (event.type === "message_start" && event.message.role === "user") {
+      const { content } = event.message;
+      const id = unqueue(
+        typeof content === "string"
+          ? content
+          : content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+      );
+      if (id) {
+        const last = session.messages.at(-1);
+        // A follow-up is taken after the worker has answered.
+        if (last?.role === "assistant" && last.stopReason === "stop")
+          context.emit({ type: "answered" });
+        context.emit({ type: "line", id, state: "taken" });
+      }
+    }
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta")
       context.emit({ type: "text", text: event.assistantMessageEvent.delta });
     if (event.type === "tool_execution_start" && event.toolName !== ATTACH_IMAGE_TOOL)
       context.emit({ type: "activity", text: event.toolName });
   });
   const run = async (prompt: () => Promise<void>) => {
+    stopping = false;
     try {
       await prompt();
       const last = session.messages.at(-1);
       if (
         last?.role === "assistant" &&
-        (last.stopReason === "error" || last.stopReason === "aborted")
+        (last.stopReason === "error" || (last.stopReason === "aborted" && !stopping))
       )
         throw new Error(last.errorMessage);
     } catch (error) {
@@ -331,13 +356,28 @@ function connect(
   return {
     prompt: (text) => run(() => session.prompt(text, { expandPromptTemplates: false })),
     ...(workflow && { invokeWorkflow: (invocation) => run(() => workflow(invocation)) }),
-    async intervene(action, text) {
+    async intervene(action, text, id) {
       if (!worker || !session.isStreaming)
         throw new SessionError("Pi is not running a worker turn.");
-      await session.prompt(text, {
-        expandPromptTemplates: false,
-        streamingBehavior: action === "steer" ? "steer" : "followUp",
-      });
+      // Before the call: Pi may take the line before it returns.
+      queued.push({ id, text });
+      try {
+        await session.prompt(text, {
+          expandPromptTemplates: false,
+          streamingBehavior: action === "steer" ? "steer" : "followUp",
+        });
+      } catch (error) {
+        unqueue(text);
+        throw error;
+      }
+    },
+    async interrupt() {
+      stopping = true;
+      // First: an abort alone would leave the waiting lines for the next turn.
+      const { steering, followUp } = session.clearQueue();
+      const cancelled = [...steering, ...followUp].flatMap((text) => unqueue(text) ?? []);
+      await session.abort();
+      return cancelled;
     },
     stop: () => session.abort(),
     async close() {

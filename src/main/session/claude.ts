@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, type UUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import {
   type AccountInfo,
   type CanUseTool,
@@ -136,6 +137,9 @@ const grepInput = globInput.extend({
   multiline: z.boolean().optional(),
 });
 
+// The tool result of a helper that runs in the background.
+const asyncLaunch = z.object({ isAsync: z.literal(true) });
+const interruptReceipt = z.object({ cancelled: z.array(z.string()).optional() });
 const writeInput = z.strictObject({ file_path: z.string(), content: z.string() });
 const editInput = z.strictObject({
   file_path: z.string(),
@@ -274,7 +278,7 @@ function choices(
       roles: ["worker", "first-mate"],
       workflow: init.agents.some((a) => a.name === "general-purpose"),
       resume: true,
-      interventions: [],
+      interventions: ["steer"],
     }));
 }
 
@@ -325,7 +329,8 @@ interface ClaudeQuery extends AsyncIterable<SDKMessage> {
     >
   >;
   close(): void;
-  interrupt(): Promise<unknown>;
+  // The SDK sends `cancelQueued` but does not type it.
+  interrupt(options?: { cancelQueued?: boolean }): Promise<unknown>;
 }
 interface Client {
   executable(): Promise<string | undefined>;
@@ -420,7 +425,22 @@ function conversation(
   id: string,
   dispose: () => Promise<void>,
 ): ModelSession {
+  // One turn lasts until the client has nothing left that would make it speak again.
   let turn: { resolve: () => void; reject: (reason: Error) => void } | undefined;
+  let modelTurn = false;
+  // Lines written to the client and not echoed yet, and the last prompt's own.
+  const unread = new Set<string>();
+  let own: UUID | undefined;
+  // Running top-level helpers by task id. A background one still owes a report when it ends.
+  const helpers = new Map<string, { call?: string; background?: boolean }>();
+  const launched = new Set<string>();
+  // The client's last full list of background tasks, task id to run id.
+  let live = new Map<string, string | undefined>();
+  // Reports on their way, task id to run id.
+  const owed = new Map<string, string | undefined>();
+  let report: NodeJS.Timeout | undefined;
+  // A Stop is under way until its turn settles: no failure and no report to wait for.
+  let stopping = false;
   let limit: SDKRateLimitInfo | undefined;
   let failure: SDKAssistantMessageError | undefined;
   let detail = "";
@@ -429,11 +449,50 @@ function conversation(
   const approvals = new Set<string>();
   const activeAgents = new Set<string>();
   const commands = spec.workflow?.commands;
+  const begin = () =>
+    new Promise<void>((resolve, reject) => {
+      stopping = false;
+      turn = { resolve, reject };
+    });
+  const finish = (error?: Error) => {
+    clearTimeout(report);
+    const open = turn;
+    turn = undefined;
+    if (error) open?.reject(error);
+    else open?.resolve();
+  };
+  const settle = () => {
+    clearTimeout(report);
+    if (!turn || modelTurn || unread.size || helpers.size) return;
+    if (!owed.size) return finish();
+    // A report that never comes must not hold the turn.
+    report = setTimeout(() => {
+      owed.clear();
+      settle();
+    }, 2000);
+  };
   const consume = async () => {
     try {
       for await (const frame of stream) {
         if (context.signal.aborted) break;
         if (frame.session_id && frame.session_id !== id) throw new SessionError(missing);
+        const held = turn;
+        if (frame.type === "system" && frame.subtype === "init") {
+          modelTurn = true;
+          clearTimeout(report);
+          // No turn is open, so the client started this one, as after a background shell ends.
+          if (!turn) context.turn(begin);
+        }
+        // The echo of a line the client took, or of a helper's notice.
+        if (frame.type === "user" && "isReplay" in frame && frame.isReplay) {
+          if (unread.delete(frame.uuid)) {
+            if (frame.uuid !== own) context.emit({ type: "line", id: frame.uuid, state: "taken" });
+          } else if (typeof frame.message.content === "string") {
+            const task = /<task-id>([^<]+)<\/task-id>/.exec(frame.message.content)?.[1];
+            if (task) owed.delete(task);
+          }
+          continue;
+        }
         if (frame.type === "rate_limit_event") {
           limit = frame.rate_limit_info.status === "rejected" ? frame.rate_limit_info : undefined;
         }
@@ -474,6 +533,12 @@ function conversation(
         ) {
           for (const part of frame.message.content) {
             if (part.type !== "tool_result") continue;
+            if (asyncLaunch.safeParse(frame.tool_use_result).success)
+              launched.add(part.tool_use_id);
+            // A waiting helper is over with its result, also when no notice of its end comes.
+            else
+              for (const [task, helper] of helpers)
+                if (helper.call === part.tool_use_id && !helper.background) helpers.delete(task);
             if (approvals.delete(part.tool_use_id) && !part.is_error)
               context.emit({ type: "approve-plan" }, `approve-${part.tool_use_id}`);
             if (!reviews.delete(part.tool_use_id) || part.is_error) continue;
@@ -495,6 +560,11 @@ function conversation(
               (frame.tool_use_id ? agents.get(frame.tool_use_id) : undefined) ??
               shipPlanSlug(spec, frame.prompt);
             activeAgents.add(frame.task_id);
+            if (!frame.parent_task_id)
+              helpers.set(frame.task_id, {
+                call: frame.tool_use_id,
+                background: frame.is_backgrounded,
+              });
             context.emit(
               {
                 type: "helper",
@@ -526,38 +596,103 @@ function conversation(
             },
             frame.uuid,
           );
-        if (frame.type === "result" && turn) {
-          if (frame.subtype !== "success" || frame.is_error) {
-            turn.reject(new SessionError(claudeFailure(failure, limit, detail)));
-          } else turn.resolve();
-          turn = undefined;
+        if (frame.type === "system" && frame.subtype === "task_updated") {
+          const helper = helpers.get(frame.task_id);
+          if (helper && frame.patch.is_backgrounded) helper.background = true;
         }
+        // A helper that left the list has ended, also when no notice of that comes.
+        if (frame.type === "system" && frame.subtype === "background_tasks_changed") {
+          const listed = new Map(frame.tasks.map((task) => [task.task_id, task.run_id]));
+          for (const [task, runId] of live) {
+            if (listed.has(task) || !helpers.delete(task)) continue;
+            if (!stopping) owed.set(task, runId);
+            settle();
+          }
+          live = listed;
+        }
+        if (frame.type === "system" && frame.subtype === "task_notification") {
+          const helper = helpers.get(frame.task_id);
+          if (helper) {
+            // A stopped helper gets no turn for its report.
+            const background = helper.background || launched.has(helper.call ?? "");
+            if (background && frame.status !== "stopped" && !stopping)
+              owed.set(frame.task_id, frame.run_id);
+            helpers.delete(frame.task_id);
+            settle();
+          }
+        }
+        if (frame.type === "result") {
+          modelTurn = false;
+          const origin = frame.origin;
+          // A turn the client started by itself says nothing about the prompt.
+          if (origin?.kind !== "task-notification") {
+            if (own) unread.delete(own);
+          } else if (origin.runId) {
+            for (const [task, runId] of owed) if (runId === origin.runId) owed.delete(task);
+          }
+          // A stopped turn took its waiting helpers with it, with or without a word about them.
+          if (stopping)
+            for (const [task, helper] of helpers)
+              if (!helper.background && !launched.has(helper.call ?? "")) helpers.delete(task);
+          if (turn && !stopping && (frame.subtype !== "success" || frame.is_error))
+            finish(new SessionError(claudeFailure(failure, limit, detail)));
+          else {
+            settle();
+            if (turn) context.emit({ type: "answered" });
+          }
+          // Not only at a prompt: an old cause must not explain an unprompted turn.
+          failure = limit = undefined;
+          detail = "";
+        }
+        // The manager needs a moment to free the run, and the client's next turn may be waiting.
+        if (held && !turn) await setImmediate();
       }
     } catch {
       // Unexpected EOF and process failures are both interruptions. Stderr can contain credentials.
     } finally {
       if (!context.signal.aborted)
         context.emit({ type: "end", state: "interrupted", reason: failed });
-      turn?.resolve();
-      turn = undefined;
+      finish();
       await dispose();
     }
   };
   void consume();
+  const write = (text: string, uuid: UUID) =>
+    input.write({
+      type: "user",
+      message: { role: "user", content: text },
+      parent_tool_use_id: null,
+      session_id: id,
+      uuid,
+      priority: "next",
+    } satisfies SDKUserMessage);
   return {
     async prompt(text) {
       if (turn || context.signal.aborted) throw new SessionError("Claude is busy or disconnected.");
       failure = limit = undefined;
       detail = "";
-      await new Promise<void>((resolve, reject) => {
-        turn = { resolve, reject };
-        input.write({
-          type: "user",
-          message: { role: "user", content: text },
-          parent_tool_use_id: null,
-          session_id: id,
-        } satisfies SDKUserMessage);
-      });
+      own = randomUUID();
+      unread.add(own);
+      const done = begin();
+      write(text, own);
+      await done;
+    },
+    async intervene(_action, text, line) {
+      if (!turn || context.signal.aborted)
+        throw new SessionError("Claude is not running a worker turn.");
+      unread.add(line);
+      write(text, line);
+    },
+    async interrupt() {
+      stopping = true;
+      owed.clear();
+      // Without it, a waiting line would run as the next turn. Older clients answer nothing.
+      const receipt = interruptReceipt.safeParse(await stream.interrupt({ cancelQueued: true }));
+      const cancelled = receipt.data?.cancelled ?? [];
+      for (const line of cancelled) unread.delete(line);
+      // Also when the stopped turn's `result` was read first.
+      settle();
+      return cancelled;
     },
     async stop() {
       try {
@@ -744,6 +879,8 @@ export class ClaudeAdapter implements SessionAdapter {
         ...options,
         ...(attach && attachmentOptions(attach)),
         model: spec.selection.model,
+        // The echo of each written line, which tells when the client took it.
+        ...(spec.role === "worker" && { extraArgs: { "replay-user-messages": null } }),
         ...(resume ? { resume: id } : { sessionId: id }),
       },
       spec.workflow?.skillRoots,

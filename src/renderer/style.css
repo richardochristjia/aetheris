@@ -4587,6 +4587,59 @@ h3.rec-k {
   background: var(--well);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
+.rec-typing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.rec-typing form {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+/* Beside the two ways to send, Stop would leave the field no width. */
+.rec-typing form:has(.rec-switch) {
+  flex-basis: 100%;
+}
+.rec-typing .rec-composer {
+  margin: 0;
+}
+.rec-note {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 8px;
+}
+.hm-foot-feedback .rec-note > p.hm-allow-note {
+  flex: 1;
+  min-width: 0;
+}
+.record.fx .rec-note > .hm-cbtn-small {
+  flex: none;
+  margin-bottom: 8px;
+}
+.rec-waiting {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.rec-waiting li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rec-waiting li > :last-child {
+  flex: none;
+}
+.rec-waiting li > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .record.fx .rec-composer label {
   flex: 1;
   min-width: 0;

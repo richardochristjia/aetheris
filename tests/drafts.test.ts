@@ -9,6 +9,8 @@ import {
   openDrafts,
   pickedWords,
   restore,
+  settleWords,
+  type Words,
 } from "../src/renderer/home/drafts";
 import { type DraftWrite, draftWrite, type TaskSummary } from "../src/shared/contracts";
 
@@ -126,6 +128,85 @@ test("a card draft is dropped only when its card is no longer open", () => {
     "card:unknown:x:1",
   ]);
   assert.equal(openDrafts(other, [task]), other);
+});
+
+const session = { taskId: "t", backend: "claude", sessionId: "s", generation: 1 } as const;
+const stored = (ref: string, kind: string) => ({ ref, kind, hidden: false, at: 1 });
+// One task, "t": what its snapshot holds.
+const summary = (task: object) => ({ id: "t", cards: [], ...task }) as unknown as TaskSummary;
+const talking = (view: object, task: object = {}) =>
+  summary({ conversation: { session, offers: [], text: "", ...view }, ...task });
+const on = (ref: string) => cardKey("t", ref);
+
+test("unsent words go to the reply once the turn is over, before the words already there", () => {
+  const words: Words = { cards: { [on("r:1")]: { text: "typed on the card" } }, unsent: {} };
+  words.unsent = { t: "typed to the worker", other: "kept" };
+  const running = talking({ controls: { interventions: ["steer"], stop: "turn" } });
+  assert.equal(settleWords(words, [running]), words);
+
+  const over = talking({ reply: { id: "r", revision: 1 } });
+  const moved = settleWords(words, [over]);
+  assert.deepEqual(moved.cards, {
+    [on("r:1")]: { text: "typed to the worker\ntyped on the card" },
+  });
+  assert.deepEqual(moved.unsent, { other: "kept" });
+  assert.equal(settleWords(moved, [over]), moved);
+
+  // Stop's answer can come after the list: the lines it gives back still go first.
+  const late = settleWords({ ...moved, unsent: { ...moved.unsent, t: "cancelled" } }, [over]);
+  assert.equal(late.cards[on("r:1")]?.text, "cancelled\ntyped to the worker\ntyped on the card");
+});
+
+test("after a failed turn the words go to the card where Continue sends them", () => {
+  const words: Words = { cards: {}, unsent: { t: "try again" } };
+  const failed = summary({ state: "failed", cards: [stored("end:1", "end")] });
+  assert.deepEqual(settleWords(words, [failed]), {
+    cards: { [on("end:1")]: { text: "try again" } },
+    unsent: {},
+  });
+  // Cut off with its reply card still open: there is no end card, so that card takes them.
+  const cut = summary({
+    state: "interrupted",
+    cards: [stored("r:1", "reply")],
+    saved: { offers: [], reply: { id: "r", revision: 1 }, text: "" },
+  });
+  assert.deepEqual(Object.keys(settleWords(words, [cut]).cards), [on("r:1")]);
+  // A closed task has no card: nothing takes them, and its own drafts go.
+  const closed = settleWords({ cards: { [on("r:1")]: { text: "old" } }, unsent: {} }, [
+    summary({}),
+  ]);
+  assert.deepEqual(closed.cards, {});
+});
+
+test("a held card's draft moves to the card that replaced it, without its picks", () => {
+  const words: Words = {
+    cards: { [on("r:1")]: { text: "half a reply", picked: [1], step: 1 } },
+    unsent: {},
+  };
+  // While the unprompted turn runs, the held card is stored but no longer the live reply.
+  const running = talking(
+    { controls: { interventions: [], stop: "turn" } },
+    { cards: [stored("r:1", "reply"), stored("ask:1", "permission")] },
+  );
+  assert.equal(settleWords(words, [running]), words);
+  // A card that closed during the turn waits too: nothing can take its words yet.
+  const closed = talking({ controls: { interventions: [], stop: "turn" } });
+  assert.equal(settleWords(words, [closed]), words);
+
+  const failed = summary({ cards: [stored("end:1", "end")] });
+  const plan = talking({ offers: [{ id: "p", revision: 2, kind: "plan", text: "" }] });
+  const question = talking({
+    offers: [
+      { id: "ask", revision: 1, kind: "permission" },
+      { id: "q", revision: 3, kind: "question", text: "" },
+    ],
+  });
+  for (const [task, ref] of [
+    [failed, "end:1"],
+    [plan, "p:2"],
+    [question, "q:3"],
+  ] as const)
+    assert.deepEqual(settleWords(words, [task]).cards, { [on(ref)]: { text: "half a reply" } });
 });
 
 test("picked options send their labels in the worker's order", () => {

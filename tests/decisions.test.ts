@@ -405,6 +405,31 @@ test("only the current nested Lavish page can be opened, and a new revision revo
   await runner.shutdown();
 });
 
+test("a review takes the words of a running turn but leaves its Stop", async (t) => {
+  const { project, profile } = gitFixture(t);
+  const runner = new TaskRunner(profile, [
+    offlineAdapter("claude", async (spec, context) => {
+      assert.ok(spec.worktree);
+      const file = join(spec.worktree, "approval.html");
+      writeFileSync(file, "review");
+      context.emit({ type: "review", file, url: url(file) });
+      await new Promise<void>((resolve) =>
+        context.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    }),
+  ]);
+  try {
+    await runner.discover();
+    await runner.start({ ...details, project });
+    const view = () => runner.list()[0].conversation;
+    for (let i = 0; i < 200 && !view()?.review; i++) await setTimeout(5);
+    assert.ok(view()?.review);
+    assert.deepEqual(view()?.controls, { interventions: [], stop: "session" });
+  } finally {
+    await runner.shutdown();
+  }
+});
+
 test("a finished turn permits a plain reply after its Lavish review expires", async (t) => {
   const { project, profile } = gitFixture(t);
   let file = "";

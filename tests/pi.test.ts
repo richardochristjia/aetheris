@@ -515,7 +515,7 @@ test("Pi discovery without a login does not create a credential store", async (t
 test("Pi routes steer and follow-up through the live worker turn", {
   timeout: 10000,
 }, async (t) => {
-  const { manager, spec, client } = await fixture(t);
+  const { manager, spec, client, events } = await fixture(t);
   const key = await manager.open(spec);
   let input = "";
   client.setResponses([
@@ -536,6 +536,80 @@ test("Pi routes steer and follow-up through the live worker turn", {
   await manager.prompt(key, "start");
   assert.match(input, /steering message/);
   assert.match(input, /next message/);
+  // Each line is taken after an answer, and neither prompt nor answer counts as a line.
+  assert.deepEqual(
+    events.flatMap(({ data }) => {
+      if (data.type === "line") return [data.state];
+      return data.type === "answered" ? [data.type] : [];
+    }),
+    ["waiting", "waiting", "answered", "taken", "answered", "taken"],
+  );
+  await manager.close(key);
+});
+
+test("Pi Stop drops the waiting line, also before its run starts, and the next prompt works", {
+  timeout: 10000,
+}, async (t) => {
+  const { manager, spec, client, events } = await fixture(t);
+  const key = await manager.open(spec);
+  const ends = () => events.flatMap(({ data }) => (data.type === "turn-end" ? [data] : []));
+  let stopped: Promise<string[]> | undefined;
+  client.setResponses([
+    async () => {
+      await manager.intervene(key, "steer", "waiting words");
+      stopped = manager.interrupt(key);
+      return assistant("cut off");
+    },
+  ]);
+  await manager.prompt(key, "start");
+  assert.deepEqual(await stopped, ["waiting words"]);
+  let input = "";
+  const answers = (ctx: unknown) => {
+    input = JSON.stringify(ctx);
+    return assistant("answered again");
+  };
+  client.setResponses([answers]);
+  await manager.prompt(key, "again");
+  assert.match(input, /again/);
+  assert.doesNotMatch(input, /waiting words/);
+
+  client.setResponses([assistant("never shown")]);
+  const early = manager.prompt(key, "stop at once");
+  await manager.interrupt(key);
+  await early;
+  client.setResponses([answers]);
+  await manager.prompt(key, "once more");
+  assert.match(input, /once more/);
+  assert.deepEqual(ends(), [
+    { type: "turn-end", stopped: true },
+    { type: "turn-end" },
+    { type: "turn-end", stopped: true },
+    { type: "turn-end" },
+  ]);
+  const text = events.flatMap(({ data }) => (data.type === "text" ? [data.text] : [])).join("");
+  assert.doesNotMatch(text, /never shown/);
+  await manager.close(key);
+});
+
+test("Pi Stop with a permission pending expires it and runs nothing", {
+  timeout: 10000,
+}, async (t) => {
+  const { manager, spec, client, events, handle } = await fixture(t);
+  const key = await manager.open(spec);
+  let stopped: Promise<string[]> | undefined;
+  handle(() => {
+    stopped = manager.interrupt(key);
+  });
+  client.setResponses([
+    assistant(fauxToolCall("bash", { command: "printf done > never" }), { stopReason: "toolUse" }),
+  ]);
+  await manager.prompt(key, "write");
+  assert.deepEqual(await stopped, []);
+  assert.ok(events.some((e) => e.data.type === "expired"));
+  await assert.rejects(stat(join(spec.worktree, "never")), { code: "ENOENT" });
+  client.setResponses([assistant("fine")]);
+  await manager.prompt(key, "next");
+  assert.deepEqual(events.at(-1)?.data, { type: "turn-end" });
   await manager.close(key);
 });
 
@@ -626,6 +700,7 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
       emit() {},
       reference() {},
       withdraw() {},
+      turn() {},
       ready: () => true,
       async request() {
         return undefined;
@@ -637,8 +712,8 @@ test("Pi expands only explicitly dispatched skills, not ordinary, steer or follo
   client.setResponses([
     async ({ messages }) => {
       seen.push(JSON.stringify(messages));
-      await session.intervene?.("steer", "/skill:approve-plan steer");
-      await session.intervene?.("follow-up", "/skill:ship-plan follow-up");
+      await session.intervene?.("steer", "/skill:approve-plan steer", crypto.randomUUID());
+      await session.intervene?.("follow-up", "/skill:ship-plan follow-up", crypto.randomUUID());
       return assistant("steering");
     },
     assistant("follow-up"),
@@ -834,4 +909,34 @@ test("Pi attaches only through its app tool with a bounded text receipt", async 
     await manager.close(key);
   }
   assert.ok(!events.some(({ data }) => data.type === "offer" || data.type === "activity"));
+});
+
+test("Pi Stop ends a running helper and returns the line that was still waiting", {
+  timeout: 10000,
+}, async (t) => {
+  const { manager, spec, client, skillDirectory, events, handle } = await fixture(t);
+  await installWorkflow(skillDirectory);
+  const workflow = await manager.preflightWorkflow("pi");
+  const key = await manager.open({ ...spec, workflow });
+  handle(({ id, revision }) => {
+    manager.answer(key, { kind: "permission", id, revision, allow: true });
+  });
+  let stopped: Promise<string[]> | undefined;
+  client.setResponses([
+    assistant(fauxToolCall("workflow_research", { brief: "Inspect" }), { stopReason: "toolUse" }),
+    // The helper's own answer, with the worker waiting for it.
+    async () => {
+      await manager.intervene(key, "steer", "waiting words");
+      stopped = manager.interrupt(key);
+      return assistant("cut off");
+    },
+  ]);
+  await manager.invokeWorkflow(key, { kind: "forge", brief: "Plan changes" });
+  assert.deepEqual(await stopped, ["waiting words"]);
+  assert.deepEqual(
+    events.flatMap(({ data }) => (data.type === "helper" ? [data.state] : [])),
+    ["running", "stopped"],
+  );
+  assert.partialDeepStrictEqual(events.at(-1)?.data, { type: "turn-end", stopped: true });
+  await manager.close(key);
 });

@@ -19,7 +19,15 @@ import { CardStack, type CardView } from "./CardStack";
 import { ChatBar } from "./ChatBar";
 import { type CoreState, CoreTile } from "./CoreTile";
 import { CrewOrbit } from "./CrewOrbit";
-import { type CardDraft, cardKey, type Drafts, draftValues, openDrafts } from "./drafts";
+import {
+  type CardDraft,
+  cardKey,
+  type Drafts,
+  draftValues,
+  settleWords,
+  type Unsent,
+  type Words,
+} from "./drafts";
 import {
   type ActivityLine,
   activityFrom,
@@ -118,7 +126,9 @@ export function Home({
   const previous = useRef<TaskSummary[] | null>(null);
   const [turns, setTurns] = useState(saved.turns);
   const [ask, setAsk] = useState(saved.ask);
-  const [cardDrafts, setCardDrafts] = useState(saved.cards);
+  // One state: a move from the unsent line to a card must not lose or double the words.
+  const [words, setWords] = useState<Words>({ cards: saved.cards, unsent: {} });
+  const cardDrafts = words.cards;
   const [sent, setSent] = useState<ReadonlyMap<string, { card: Card; index: number }>>(new Map());
   // The card the user asked for, and the one that was last on show.
   const [current, setCurrent] = useState<string>();
@@ -307,20 +317,32 @@ export function Home({
     save(draftValues({ entries, proposals, turns, ask, cards: cardDrafts }));
   }, [save, entries, proposals, turns, ask, cardDrafts]);
 
-  // A card can close without a send (Close as done, the record, expiry). Its draft goes too,
-  // or a later card with the same ref would show it.
+  // A card can close without a send (Close as done, the record, expiry). Its words move to the
+  // card that takes them, or go, or a later card with the same ref would show them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a line that comes back moves too
   useEffect(() => {
-    if (live) setCardDrafts((all) => openDrafts(all, live));
-  }, [live]);
+    if (live) setWords((now) => settleWords(now, live));
+  }, [live, words.unsent]);
 
   function draftOf(taskId: string, ref: string) {
     const key = cardKey(taskId, ref);
     return {
       draft: cardDrafts[key] ?? {},
       edit: (patch?: CardDraft) =>
-        setCardDrafts(({ [key]: old, ...rest }) =>
-          patch ? { ...rest, [key]: { ...old, ...patch } } : rest,
-        ),
+        setWords(({ cards: { [key]: old, ...rest }, unsent }) => ({
+          cards: patch ? { ...rest, [key]: { ...old, ...patch } } : rest,
+          unsent,
+        })),
+    };
+  }
+  function unsentOf(taskId: string): Unsent {
+    return {
+      text: words.unsent[taskId] ?? "",
+      edit: (next) =>
+        setWords(({ cards, unsent }) => ({
+          cards,
+          unsent: { ...unsent, [taskId]: next(unsent[taskId] ?? "") },
+        })),
     };
   }
   // A focus id that left the registry means no focus.
@@ -510,10 +532,12 @@ export function Home({
     for (const card of all) {
       if (card.kind === "proposal") continue;
       if (!firstStamp.current.has(card.id)) firstStamp.current.set(card.id, card.stamp);
-      const id = `${card.id}|${card.stamp}`;
+      const text = snapshotText(card);
+      // A longer turn changes a reply's words under the same stamp.
+      const words = card.kind === "check-in" || card.kind === "result" ? `|${text}` : "";
+      const id = `${card.id}|${card.stamp}${words}`;
       if (snapped.current.has(id)) continue;
       snapped.current.add(id);
-      const text = snapshotText(card);
       const answer = card.kind === "check-in" && !!card.task.readOnly;
       if (text)
         added[card.task.id] = [...(added[card.task.id] ?? []), { id, who: "worker", text, answer }];
@@ -606,6 +630,7 @@ export function Home({
           task={task}
           onShowCard={waits ? () => showCard(task.id) : undefined}
           draftOf={(ref) => draftOf(task.id, ref)}
+          unsent={unsentOf(task.id)}
           asked={card.asked}
           autoAllowed={autoAllowed(task)}
           onAutoAllow={() => onSettings("repositories")}

@@ -5,7 +5,7 @@ import { setTimeout } from "node:timers/promises";
 import { SessionError } from "../src/main/session/manager";
 import { runWorker } from "../src/main/worker";
 import { git } from "./fixture";
-import { offlineAdapter, type Scenario, working } from "./providers";
+import { offlineAdapter, type Scenario, stoppableAdapter, working } from "./providers";
 
 // The simulated harness owns approval and handoff, just as the real plugin does.
 const pull = new Set<string>();
@@ -110,6 +110,16 @@ const forge: Scenario = async (spec, context, text) => {
       tool: "Edit",
       detail: "Update notes.txt",
     });
+    return;
+  }
+  // [helper] answers while its helper still runs, so the turn stays open until Stop.
+  if (spec.role === "worker" && text.includes("[helper]")) {
+    context.emit({ type: "helper", id: "watch", name: "Watcher", state: "running" });
+    context.emit({ type: "text", text: "A helper is still checking the notes." });
+    context.emit({ type: "answered" });
+    await new Promise<void>((resolve) =>
+      context.signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
     return;
   }
   // [permissions] asks for three commands at once, then one more, and says what was allowed.
@@ -312,8 +322,8 @@ function withAttachments(fallback: Scenario): Scenario {
 }
 
 runWorker(process.argv[2], [
-  offlineAdapter("pi", withAttachments(forge)),
-  offlineAdapter("claude", withAttachments(forge)),
+  stoppableAdapter("pi", withAttachments(forge)),
+  stoppableAdapter("claude", withAttachments(forge)),
   offlineAdapter("antigravity", async (_spec, context, text) => {
     context.emit({ type: "text", text: `I have paused here. Prompt: ${text}` });
   }),

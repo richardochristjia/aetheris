@@ -5403,3 +5403,53 @@ test("desktop: a first arrival bounces once, quitting brings the app forward and
   await second.page.waitForTimeout(500);
   await attentionIs(second.app, { count: 1, bounces: 0, front: false });
 });
+
+test("desktop: a running Claude worker reads a typed line, Stop hands a waiting one back and the next message is answered", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "[helper] Watch the notes", "claude");
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  const open = () => tasks.getByRole("button", { name: /Watch the notes/ }).click();
+  await open();
+  const record = recordOf(page);
+  // The worker has answered, and its helper keeps the turn open.
+  await record.getByText("A helper is still checking the notes.").waitFor();
+  const [running] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.equal(running.state, "active");
+  assert.equal(running.conversation?.reply, undefined);
+
+  const box = record.getByLabel("Message the worker");
+  await settled(page);
+  await box.fill("Check the dates");
+  await box.press("Enter");
+  await record.getByText(/steer received: Check the dates/).waitFor();
+  assert.equal(await box.inputValue(), "");
+  // The fixture never takes a line with this mark.
+  await box.fill("[later] Keep the archive");
+  await box.press("Enter");
+  const waiting = record.getByRole("list", { name: "Waiting lines" });
+  await waiting.getByText("[later] Keep the archive").waitFor();
+  await waiting.getByText("Waiting", { exact: true }).waitFor();
+  await auditControls(page);
+
+  await record.getByRole("button", { name: "Stop", exact: true }).click();
+  const answer = record.getByLabel("Reply to worker");
+  await answer.waitFor();
+  // The line comes back a moment after the turn ends.
+  await page.waitForFunction(
+    (field) => (field as HTMLTextAreaElement).value !== "",
+    await answer.elementHandle(),
+  );
+  assert.equal(await answer.inputValue(), "[later] Keep the archive");
+  assert.equal(await box.count(), 0);
+  assert.equal(await waiting.count(), 0);
+  await button(/^Hide$/).click();
+  await page.getByRole("article").getByText("Stopped by you").waitFor();
+  await tasks.getByRole("button", { name: /Watch the notes.*Say what next/ }).waitFor();
+
+  await open();
+  await answer.waitFor();
+  await settled(page);
+  await record.getByRole("button", { name: "Send reply" }).click();
+  await record.getByText("New reply received: [later] Keep the archive").waitFor();
+});

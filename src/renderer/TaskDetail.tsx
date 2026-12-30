@@ -5,7 +5,7 @@ import { FirstMate } from "./FirstMate";
 import { Avatar } from "./home/Avatar";
 import { CardFrame } from "./home/CardFrame";
 import { Session } from "./Session";
-import type { DraftHandle } from "./home/drafts";
+import type { DraftHandle, Unsent } from "./home/drafts";
 import { CREW_NAMES } from "./home/model";
 import {
   attention,
@@ -50,6 +50,7 @@ export function TaskDetail({
   task,
   onShowCard,
   draftOf,
+  unsent,
   asked,
   autoAllowed,
   onAutoAllow,
@@ -58,6 +59,7 @@ export function TaskDetail({
   onShowCard?: () => void;
   /** Home's draft of one of this task's cards. */
   draftOf: (ref: string) => DraftHandle;
+  unsent: Unsent;
   /** When a search result last asked this record to show its cards. */
   asked?: number;
   /** Auto-allow is on for the task's repository. */
@@ -158,6 +160,7 @@ export function TaskDetail({
           task={task}
           onShowCard={onShowCard}
           draftOf={draftOf}
+          unsent={unsent}
           autoAllowed={autoAllowed}
           onAutoAllow={onAutoAllow}
           header={header}

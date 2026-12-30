@@ -68,7 +68,7 @@ export type Results = {
   "read-attachment": Uint8Array | null;
   resume: undefined;
   close: undefined;
-  control: undefined;
+  control: string[];
   respond: undefined;
   review: string;
   "open-link": string;
@@ -162,7 +162,7 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
       case "close":
         return runner.close(command.input);
       case "control":
-        return runner.control(command.input).then(() => undefined);
+        return runner.control(command.input);
       case "respond":
         runner.respond(command.input);
         return undefined;

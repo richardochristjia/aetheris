@@ -11,8 +11,9 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { PassThrough, Readable } from "node:stream";
 import { AgentApp, type ClientConnection, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { askHome } from "../src/main/briefing";
@@ -40,13 +41,36 @@ import {
 } from "./scope-tree";
 import type { SessionEvent } from "../src/shared/session";
 
+// Like the SDK's stream: a buffered frame is read with no wait, so what a finished turn
+// starts has not run yet. An array from the source is frames the client has buffered.
+function sdkStream(source: AsyncIterator<SDKMessage | SDKMessage[]>): AsyncIterator<SDKMessage> {
+  const buffered: SDKMessage[] = [];
+  const next = (): Promise<IteratorResult<SDKMessage>> => {
+    const value = buffered.shift();
+    if (value) return Promise.resolve({ done: false, value });
+    return source.next().then((read) => {
+      if (read.done) return read;
+      buffered.push(...[read.value].flat());
+      return next();
+    });
+  };
+  return { next };
+}
+
 function mockClaude(profile = "/fixture") {
   const calls: Options[] = [];
   const frames: unknown[] = [];
   const prompts: string[] = [];
   const decisions: string[] = [];
   const denials: string[] = [];
+  const written: { uuid?: string; priority?: string }[] = [];
+  // The stream of a "script" prompt: the test writes every frame itself.
+  let script: PassThrough | undefined;
   let interrupts = 0;
+  const interruptOptions: unknown[] = [];
+  let receipt = async (): Promise<unknown> => undefined;
+  // What the client has been sent and the mock has not read yet.
+  let readInput = (): unknown => null;
   let installed = true;
   let history = true;
   const helpers = [{ name: "general-purpose", description: "test" }];
@@ -64,7 +88,171 @@ function mockClaude(profile = "/fixture") {
       history: async (sessionId, { dir }) => (history ? { sessionId, cwd: dir } : undefined),
       launch({ prompt, options }) {
         calls.push(options);
+        if (prompt instanceof Readable) readInput = () => prompt.read();
         const session_id = options.sessionId ?? options.resume;
+        let own: PassThrough | undefined;
+        async function* replies(): AsyncGenerator<SDKMessage | SDKMessage[]> {
+          for await (const message of prompt) {
+            const text = String(message.message.content);
+            prompts.push(text);
+            written.push(message);
+            if (text === "script") {
+              own = script = new PassThrough({ objectMode: true });
+              for await (const item of own) {
+                if (item === "eof") throw new Error("private error");
+                const frames = [item].flat();
+                yield frames.map(
+                  (f) => ({ session_id, uuid: crypto.randomUUID(), ...f }) as SDKMessage,
+                );
+              }
+              continue;
+            }
+            yield { type: "system", subtype: "init", session_id } as SDKMessage;
+            yield {
+              type: "user",
+              isReplay: true,
+              session_id,
+              uuid: message.uuid,
+              message: message.message,
+            } as SDKMessage;
+            if (text === "disconnect") throw new Error("private error");
+            if (text === "hold") continue;
+            if (text.includes(longTicket)) {
+              yield { type: "result", session_id, subtype: "success" } as SDKMessage;
+              continue;
+            }
+            if (text === "events" || text === "fail" || text.startsWith("You are Xenon")) {
+              for (const frame of frames)
+                yield {
+                  session_id,
+                  uuid: crypto.randomUUID(),
+                  ...(frame as object),
+                } as SDKMessage;
+              yield {
+                type: "result",
+                session_id,
+                subtype: "success",
+                is_error: text !== "events",
+              } as SDKMessage;
+              continue;
+            }
+            if (text === "lavish") {
+              const output =
+                'session:\n  file: /fixture/local reviews/plan.html\n  url: "http://127.0.0.1:4387/session/9384783478347834"\n  status: opened\nnext_step: Poll for feedback.';
+              yield {
+                type: "assistant",
+                session_id,
+                uuid: crypto.randomUUID(),
+                parent_tool_use_id: null,
+                message: {
+                  content: [
+                    {
+                      type: "tool_use",
+                      id: "review",
+                      name: "Bash",
+                      input: { command: 'bunx lavish-axi "local reviews/plan.html"' },
+                    },
+                  ],
+                },
+              } as SDKMessage;
+              for (const tool_use_id of ["unrelated", "review", "review"]) {
+                yield {
+                  type: "user",
+                  session_id,
+                  message: {
+                    role: "user",
+                    content: [{ type: "tool_result", tool_use_id, content: output }],
+                  },
+                } as SDKMessage;
+              }
+              yield {
+                type: "result",
+                session_id,
+                subtype: "success",
+                is_error: false,
+              } as SDKMessage;
+              continue;
+            }
+            const long = text === "long";
+            const asking = text === "question" || long;
+            const many = text === "questions";
+            const reply = await options.canUseTool?.(
+              asking || many ? "AskUserQuestion" : "Bash",
+              many
+                ? {
+                    questions: [
+                      {
+                        question: "Keep?",
+                        options: [
+                          {
+                            label: "Keep (Recommended)",
+                            description: "As is",
+                            preview: "a -> a",
+                          },
+                          { label: "Drop" },
+                        ],
+                      },
+                      { question: "Which?", multiSelect: true, options: [{ label: "A" }] },
+                      { question: "Why?", options: [{ label: "B" }] },
+                    ],
+                  }
+                : asking
+                  ? {
+                      questions: [
+                        {
+                          question: "Pick",
+                          options: [
+                            { label: "One", ...(long && { preview: "x".repeat(4001) }) },
+                            { label: "Two" },
+                          ],
+                        },
+                      ],
+                    }
+                  : { command: "pwd" },
+              { signal: new AbortController().signal, toolUseID: text, requestId: text },
+            );
+            if (reply?.behavior === "allow" && asking)
+              assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
+            if (reply?.behavior === "allow" && many)
+              assert.deepEqual(reply.updatedInput?.answers, {
+                "Keep?": "Two",
+                "Which?": "Two",
+                "Why?": "Two",
+              });
+            if (!many) decisions.push(reply?.behavior ?? "none");
+            if (reply?.behavior === "deny") denials.push(reply.message);
+            yield {
+              type: "assistant",
+              session_id,
+              uuid: text,
+              message: { content: [{ type: "text", text }] },
+            } as SDKMessage;
+            yield {
+              type: "system",
+              session_id,
+              uuid: `${text}-start`,
+              subtype: "task_started",
+              task_type: "local_agent",
+              task_id: "child",
+              description: "review",
+            } as SDKMessage;
+            yield {
+              type: "system",
+              session_id,
+              uuid: `${text}-end`,
+              subtype: "task_notification",
+              task_id: "child",
+              summary: "review",
+              status: "completed",
+            } as SDKMessage;
+            yield {
+              type: "result",
+              session_id,
+              subtype: "success",
+              is_error: false,
+            } as SDKMessage;
+          }
+        }
         return {
           async initializationResult() {
             return {
@@ -74,152 +262,15 @@ function mockClaude(profile = "/fixture") {
               commands,
             };
           },
-          async *[Symbol.asyncIterator]() {
-            for await (const message of prompt) {
-              const text = String(message.message.content);
-              prompts.push(text);
-              if (text === "disconnect") throw new Error("private error");
-              if (text === "hold") continue;
-              if (text.includes(longTicket)) {
-                yield { type: "result", session_id, subtype: "success" } as SDKMessage;
-                continue;
-              }
-              if (text === "events" || text === "fail" || text.startsWith("You are Xenon")) {
-                for (const frame of frames)
-                  yield {
-                    session_id,
-                    uuid: crypto.randomUUID(),
-                    ...(frame as object),
-                  } as SDKMessage;
-                yield {
-                  type: "result",
-                  session_id,
-                  subtype: "success",
-                  is_error: text !== "events",
-                } as SDKMessage;
-                continue;
-              }
-              if (text === "lavish") {
-                const output =
-                  'session:\n  file: /fixture/local reviews/plan.html\n  url: "http://127.0.0.1:4387/session/9384783478347834"\n  status: opened\nnext_step: Poll for feedback.';
-                yield {
-                  type: "assistant",
-                  session_id,
-                  uuid: crypto.randomUUID(),
-                  parent_tool_use_id: null,
-                  message: {
-                    content: [
-                      {
-                        type: "tool_use",
-                        id: "review",
-                        name: "Bash",
-                        input: { command: 'bunx lavish-axi "local reviews/plan.html"' },
-                      },
-                    ],
-                  },
-                } as SDKMessage;
-                for (const tool_use_id of ["unrelated", "review", "review"]) {
-                  yield {
-                    type: "user",
-                    session_id,
-                    message: {
-                      role: "user",
-                      content: [{ type: "tool_result", tool_use_id, content: output }],
-                    },
-                  } as SDKMessage;
-                }
-                yield {
-                  type: "result",
-                  session_id,
-                  subtype: "success",
-                  is_error: false,
-                } as SDKMessage;
-                continue;
-              }
-              const long = text === "long";
-              const asking = text === "question" || long;
-              const many = text === "questions";
-              const reply = await options.canUseTool?.(
-                asking || many ? "AskUserQuestion" : "Bash",
-                many
-                  ? {
-                      questions: [
-                        {
-                          question: "Keep?",
-                          options: [
-                            {
-                              label: "Keep (Recommended)",
-                              description: "As is",
-                              preview: "a -> a",
-                            },
-                            { label: "Drop" },
-                          ],
-                        },
-                        { question: "Which?", multiSelect: true, options: [{ label: "A" }] },
-                        { question: "Why?", options: [{ label: "B" }] },
-                      ],
-                    }
-                  : asking
-                    ? {
-                        questions: [
-                          {
-                            question: "Pick",
-                            options: [
-                              { label: "One", ...(long && { preview: "x".repeat(4001) }) },
-                              { label: "Two" },
-                            ],
-                          },
-                        ],
-                      }
-                    : { command: "pwd" },
-                { signal: new AbortController().signal, toolUseID: text, requestId: text },
-              );
-              if (reply?.behavior === "allow" && asking)
-                assert.deepEqual(reply.updatedInput?.answers, { Pick: "Two" });
-              if (reply?.behavior === "allow" && many)
-                assert.deepEqual(reply.updatedInput?.answers, {
-                  "Keep?": "Two",
-                  "Which?": "Two",
-                  "Why?": "Two",
-                });
-              if (!many) decisions.push(reply?.behavior ?? "none");
-              if (reply?.behavior === "deny") denials.push(reply.message);
-              yield {
-                type: "assistant",
-                session_id,
-                uuid: text,
-                message: { content: [{ type: "text", text }] },
-              } as SDKMessage;
-              yield {
-                type: "system",
-                session_id,
-                uuid: `${text}-start`,
-                subtype: "task_started",
-                task_type: "local_agent",
-                task_id: "child",
-                description: "review",
-              } as SDKMessage;
-              yield {
-                type: "system",
-                session_id,
-                uuid: `${text}-end`,
-                subtype: "task_notification",
-                task_id: "child",
-                summary: "review",
-                status: "completed",
-              } as SDKMessage;
-              yield {
-                type: "result",
-                session_id,
-                subtype: "success",
-                is_error: false,
-              } as SDKMessage;
-            }
-          },
-          async interrupt() {
+          [Symbol.asyncIterator]: () => sdkStream(replies()),
+          async interrupt(options?: unknown) {
             interrupts++;
+            interruptOptions.push(options);
+            return receipt();
           },
-          close() {},
+          close() {
+            own?.end();
+          },
         };
       },
     },
@@ -232,9 +283,21 @@ function mockClaude(profile = "/fixture") {
     commands,
     calls,
     prompts,
+    written,
     decisions,
     denials,
     interrupts: () => interrupts,
+    interruptOptions,
+    readInput: () => readInput(),
+    onInterrupt: (answer: () => Promise<unknown>) => {
+      receipt = answer;
+    },
+    // Both turns of the event loop: one for the frames, one for what a finished turn starts.
+    async send(...frames: unknown[]) {
+      for (const frame of frames) script?.write(frame);
+      await setImmediate();
+      await setImmediate();
+    },
     remove: () => {
       installed = false;
     },
@@ -335,7 +398,8 @@ async function setup(adapter: SessionAdapter) {
     [adapter],
     (e) => {
       events.push(e);
-      if (e.data.type !== "offer") return;
+      // "pending" stays unanswered.
+      if (e.data.type !== "offer" || e.data.offer.id === "pending") return;
       const { offer } = e.data;
       queueMicrotask(() => {
         const key = { id: offer.id, revision: offer.revision };
@@ -1013,6 +1077,13 @@ test("Claude binds approval and the runner to parent tool calls, and excludes no
       prompt: "run ship-plan /outside/.plans/other phased",
     },
     { type: "system", subtype: "task_notification", status: "stopped", task_id: "b", run_id: "02" },
+    ...["a", "single", "ambiguous", "unbound"].map((task_id) => ({
+      type: "system",
+      subtype: "task_notification",
+      status: "completed",
+      task_id,
+      run_id: "01",
+    })),
   );
   await manager.prompt(key, "events");
   assert.equal(events.filter((e) => e.data.type === "approve-plan").length, 1);
@@ -1029,6 +1100,13 @@ test("Claude binds approval and the runner to parent tool calls, and excludes no
       ["unbound", "01", undefined, "running", undefined],
       ["b", "02", "a", "running", undefined],
       ["b", "02", undefined, "stopped", undefined],
+      ...["a", "single", "ambiguous", "unbound"].map((id) => [
+        id,
+        "01",
+        undefined,
+        "completed",
+        undefined,
+      ]),
     ],
   );
   await manager.close(key);
@@ -1164,6 +1242,7 @@ test("Claude exposes only its in-process attachment MCP tool to eligible workers
     emit() {},
     reference() {},
     withdraw() {},
+    turn() {},
     ready: () => true,
     async request() {
       return undefined;
@@ -1248,4 +1327,464 @@ test("Claude exposes only its in-process attachment MCP tool to eligible workers
   assert.deepEqual(f.calls.at(-1)?.mcpServers, {});
   assert.equal(f.calls.at(-1)?.allowedTools, undefined);
   await mate.close();
+});
+
+// Frames of a Claude turn, as the client sends them.
+const init = { type: "system", subtype: "init" };
+const result = (runId?: string) => ({
+  type: "result",
+  subtype: "success",
+  is_error: false,
+  ...(runId && { origin: { kind: "task-notification", runId } }),
+});
+const says = (text: string) => ({
+  type: "assistant",
+  parent_tool_use_id: null,
+  message: { content: [{ type: "text", text }] },
+});
+const started = (task: string, extra: object = {}) => ({
+  type: "system",
+  subtype: "task_started",
+  task_type: "local_agent",
+  task_id: task,
+  run_id: `${task}-run`,
+  tool_use_id: `${task}-call`,
+  description: "review",
+  ...extra,
+});
+const ended = (task: string, status = "completed") => ({
+  type: "system",
+  subtype: "task_notification",
+  task_id: task,
+  run_id: `${task}-run`,
+  status,
+  summary: "review",
+});
+const toolResult = (task: string, tool_use_result: object) => ({
+  type: "user",
+  parent_tool_use_id: null,
+  tool_use_result,
+  message: {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: `${task}-call`, content: "done" }],
+  },
+});
+const launched = (task: string) => toolResult(task, { isAsync: true, status: "async_launched" });
+const returned = (task: string) => toolResult(task, { status: "completed" });
+const echo = (uuid: string | undefined, content = "script") => ({
+  type: "user",
+  isReplay: true,
+  ...(uuid && { uuid }),
+  message: { role: "user", content },
+});
+
+/** An open turn whose frames the test writes, with the 2-second fallback on a mocked clock. */
+async function scripted(t: TestContext) {
+  const f = mockClaude();
+  const { manager, events, spec } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  const prompt = manager.prompt(key, "script");
+  // A test that expects a failed turn awaits it; the others must not report it unhandled.
+  prompt.catch(() => {});
+  await setImmediate();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const seen = () =>
+    events.flatMap(({ data }) => {
+      if (data.type === "text") return [data.text];
+      if (data.type === "helper") return [`${data.id} ${data.state}`];
+      if (data.type === "end") return [`end ${data.state}: ${data.reason}`];
+      return data.type === "state" ? [] : [data.type];
+    });
+  const turns = () => seen().filter((entry) => entry === "turn-end").length;
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await setImmediate();
+  };
+  return { ...f, manager, events, key, prompt, seen, turns, tick };
+}
+
+test("Claude workers ask for the echo of each line, and First Mate does not", async () => {
+  const f = mockClaude();
+  const { manager, spec } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  assert.deepEqual(f.calls.at(-1)?.extraArgs, { "replay-user-messages": null });
+  await manager.prompt(key, "allow");
+  assert.equal(f.written[0].priority, "next");
+  assert.match(f.written[0].uuid ?? "", /^[0-9a-f-]{36}$/);
+  await manager.close(key);
+  const mate = await manager.open({
+    taskId: "other",
+    generation: 1,
+    selection: spec.selection,
+    role: "first-mate",
+  });
+  assert.equal(f.calls.at(-1)?.extraArgs, undefined);
+  await manager.close(mate);
+});
+
+test("a background helper that outlives the first result keeps one turn open for its report", async (t) => {
+  const x = await scripted(t);
+  await x.send(init, started("a"), launched("a"), says("started"), result());
+  assert.equal(x.turns(), 0);
+  await assert.rejects(x.manager.prompt(x.key, "early"), /active turn/);
+  await x.send(ended("a"));
+  await x.tick(1999);
+  // The report's own turn stops the fallback.
+  await x.send(init);
+  await x.tick(5000);
+  assert.equal(x.turns(), 0);
+  await x.send(says("report"), result("a-run"));
+  await x.prompt;
+  assert.deepEqual(x.seen(), [
+    "a running",
+    "started",
+    "answered",
+    "a completed",
+    "report",
+    "turn-end",
+  ]);
+  await x.manager.close(x.key);
+});
+
+test("two helpers that end together each get their report into the one turn", async (t) => {
+  const x = await scripted(t);
+  // The launch result may come before the helper's start.
+  await x.send(init, launched("a"), started("a"), started("b"), launched("b"), result());
+  await x.send(ended("a"), ended("b"), init, says("report a"));
+  // A long report turn: the fallback must not forget the second report meanwhile.
+  await x.tick(5000);
+  await x.send(result("a-run"));
+  await x.tick(1999);
+  assert.equal(x.turns(), 0);
+  await x.send(init, says("report b"), result("b-run"));
+  await x.prompt;
+  assert.equal(x.turns(), 1);
+  assert.equal(x.seen().at(-2), "report b");
+  await x.manager.close(x.key);
+});
+
+test("a helper that ends inside a turn is read there, and the turn ends without a wait", async (t) => {
+  const x = await scripted(t);
+  await x.send(
+    init,
+    started("a", { is_backgrounded: true }),
+    // A background helper is one by either sign.
+    returned("a"),
+    ended("a"),
+    echo(undefined, "<task-notification>\n<task-id>a</task-id>\n</task-notification>"),
+    says("report"),
+    result(),
+  );
+  await x.prompt;
+  assert.deepEqual(x.seen(), ["a running", "a completed", "report", "turn-end"]);
+  await x.manager.close(x.key);
+});
+
+test("a helper the turn waits for is owed no report, with or without a notice of its end", async (t) => {
+  for (const notice of [[ended("a")], []]) {
+    const x = await scripted(t);
+    // Nested helpers and shells never hold a turn.
+    await x.send(
+      init,
+      started("a"),
+      started("nested", { parent_task_id: "a" }),
+      started("shell", { task_type: "local_bash" }),
+      ...notice,
+      returned("a"),
+      result(),
+    );
+    await x.prompt;
+    assert.equal(x.turns(), 1);
+    await x.manager.close(x.key);
+    t.mock.timers.reset();
+  }
+});
+
+test("a helper that leaves the client's background list is owed its report", async (t) => {
+  const x = await scripted(t);
+  const list = (...tasks: string[]) => ({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: tasks.map((task) => ({ task_id: task, run_id: `${task}-run` })),
+  });
+  // "b" is never listed, so a list without it says nothing.
+  await x.send(init, started("a"), launched("a"), started("b"), launched("b"), list("a"), result());
+  await x.send(list());
+  await x.tick(5000);
+  assert.equal(x.turns(), 0);
+  await x.send(ended("b", "stopped"));
+  await x.tick(1999);
+  assert.equal(x.turns(), 0);
+  await x.tick(1);
+  await x.prompt;
+  assert.equal(x.turns(), 1);
+  await x.manager.close(x.key);
+});
+
+test("the notice of a helper's end after it left the list changes nothing", async (t) => {
+  const x = await scripted(t);
+  const tasks = [{ task_id: "a", run_id: "a-run" }];
+  const list = { type: "system", subtype: "background_tasks_changed" };
+  await x.send(init, started("a"), launched("a"), { ...list, tasks }, result());
+  await x.send({ ...list, tasks: [] }, ended("a"), init, says("report"), result("a-run"));
+  await x.prompt;
+  await x.tick(5000);
+  assert.equal(x.turns(), 1);
+  assert.equal(x.seen().at(-2), "report");
+  await x.manager.close(x.key);
+});
+
+test("a waiting helper that moves to the background is waited for", async (t) => {
+  const x = await scripted(t);
+  const moved = {
+    type: "system",
+    subtype: "task_updated",
+    task_id: "a",
+    patch: { is_backgrounded: true },
+  };
+  await x.send(init, started("a"), moved, returned("a"), result());
+  assert.equal(x.turns(), 0);
+  await x.send(ended("a"), init, result("a-run"));
+  await x.prompt;
+  assert.equal(x.turns(), 1);
+  await x.manager.close(x.key);
+});
+
+test("a shell that ends later starts a turn nobody prompted", async (t) => {
+  const x = await scripted(t);
+  await x.send(init, started("shell", { task_type: "local_bash" }), result());
+  await x.prompt;
+  assert.equal(x.turns(), 1);
+  await x.send(ended("shell"));
+  await x.send(init);
+  await assert.rejects(x.manager.prompt(x.key, "early"), /active turn/);
+  await x.send(says("the shell ended"), result("shell-run"));
+  assert.deepEqual(x.seen(), ["turn-end", "turn-start", "the shell ended", "turn-end"]);
+  await x.manager.close(x.key);
+});
+
+test("a helper report that never comes ends the turn after 2 seconds", async (t) => {
+  const x = await scripted(t);
+  await x.send(init, started("a"), launched("a"), result(), ended("a"));
+  await x.tick(1999);
+  assert.equal(x.turns(), 0);
+  await x.tick(1);
+  await x.prompt;
+  assert.equal(x.turns(), 1);
+  await x.manager.close(x.key);
+});
+
+test("the client's next turn is not lost when it follows the end of a turn at once", async (t) => {
+  // Ended by a result, and by the notice of a stopped helper, which gets no report.
+  for (const [before, last] of [
+    [[init], result()],
+    [[init, started("a"), launched("a"), result()], ended("a", "stopped")],
+  ] as const) {
+    const x = await scripted(t);
+    await x.send(...before);
+    await x.send([last, init, says("more"), result("x-run")]);
+    assert.deepEqual(
+      x.seen().filter((entry) => entry.startsWith("turn") || entry === "more"),
+      ["turn-end", "turn-start", "more", "turn-end"],
+    );
+    await x.manager.close(x.key);
+    t.mock.timers.reset();
+  }
+});
+
+test("a prompt written as the client speaks by itself stays open for its own answer", async (t) => {
+  const x = await scripted(t);
+  await x.send(init, says("the shell ended"), result("shell-run"));
+  assert.equal(x.turns(), 0);
+  await x.send(init, echo(x.written[0].uuid), says("mine"), result("other-run"));
+  await x.prompt;
+  // Its own line is no typed line, and an echoed one needs no result of its own.
+  assert.deepEqual(x.seen(), ["the shell ended", "answered", "mine", "turn-end"]);
+  await x.manager.close(x.key);
+});
+
+test("a Claude turn that waits for a helper still ends once on Stop, lost stream and error", async (t) => {
+  for (const [last, state] of [
+    [undefined, "stopped"],
+    ["eof", "interrupted"],
+    [{ type: "result", subtype: "error_during_execution", is_error: true }, "failed"],
+  ] as const) {
+    // With a helper running, and with the fallback's timer running.
+    for (const rest of [[], [ended("a")]]) {
+      const x = await scripted(t);
+      await x.send(init, started("a"), launched("a"), result(), ...rest);
+      if (last) await x.send(last);
+      else await x.manager.stop(x.key);
+      if (state === "failed") await assert.rejects(x.prompt, /couldn’t finish/);
+      else await x.prompt;
+      const events = x.events.length;
+      await x.tick(5000);
+      assert.equal(x.events.length, events);
+      assert.equal(x.turns(), 0);
+      assert.deepEqual(x.events.findLast((e) => e.data.type === "state")?.data, {
+        type: "state",
+        state,
+      });
+      await x.manager.close(x.key);
+      t.mock.timers.reset();
+    }
+  }
+});
+
+test("a failed unprompted turn names its own cause, not an earlier one", async (t) => {
+  const x = await scripted(t);
+  await x.send(init, {
+    type: "rate_limit_event",
+    rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
+  });
+  await x.send(result());
+  await x.prompt;
+  await x.send(init, { type: "result", subtype: "success", is_error: true });
+  assert.deepEqual(x.seen(), [
+    "turn-end",
+    "turn-start",
+    "end failed: Claude couldn’t finish the request. Try again or choose another model.",
+  ]);
+  assert.deepEqual(x.events.at(-1)?.data, { type: "state", state: "failed" });
+  await x.manager.close(x.key);
+});
+
+const failure = { type: "result", subtype: "error_during_execution", is_error: true };
+const backgroundTasks = (...tasks: string[]) => ({
+  type: "system",
+  subtype: "background_tasks_changed",
+  tasks: tasks.map((task) => ({ task_id: task, run_id: `${task}-run`, task_type: "local_agent" })),
+});
+const lineIds = (events: SessionEvent[]) =>
+  events.flatMap(({ data }) => (data.type === "line" && data.state === "waiting" ? [data.id] : []));
+
+test("a line typed during a command and one typed as the turn ends stay in one turn", async (t) => {
+  const x = await scripted(t);
+  await x.send(init);
+  assert.deepEqual(x.manager.controls(x.key), { interventions: ["steer"], stop: "turn" });
+  await x.manager.intervene(x.key, "steer", "only docs");
+  const [first] = lineIds(x.events);
+  assert.partialDeepStrictEqual(x.readInput(), {
+    uuid: first,
+    priority: "next",
+    message: { content: "only docs" },
+  });
+  await x.send(echo(first, "only docs"), says("docs only"));
+  await x.manager.intervene(x.key, "steer", "and tests");
+  const [, second] = lineIds(x.events);
+  await x.send(result());
+  assert.equal(x.turns(), 0);
+  await x.send(echo(second, "and tests"), init, says("tests too"), result());
+  await x.prompt;
+  assert.deepEqual(x.seen(), [
+    "line",
+    "line",
+    "docs only",
+    "line",
+    "answered",
+    "line",
+    "tests too",
+    "turn-end",
+  ]);
+  await x.manager.close(x.key);
+});
+
+test("Claude Stop withdraws the waiting line, ends the helpers and returns the words", async (t) => {
+  const x = await scripted(t);
+  await x.send(
+    init,
+    started("a", { is_backgrounded: true }),
+    launched("a"),
+    backgroundTasks("a"),
+    // A waiting helper that sends no word of its end.
+    started("b"),
+  );
+  await x.manager.intervene(x.key, "steer", "only docs");
+  const [line] = lineIds(x.events);
+  let answer = (_receipt: unknown) => {};
+  x.onInterrupt(() => new Promise((resolve) => (answer = resolve)));
+  const stopped = x.manager.interrupt(x.key);
+  assert.deepEqual(x.interruptOptions, [{ cancelQueued: true }]);
+  assert.deepEqual(x.manager.controls(x.key), { interventions: [], stop: "turn" });
+  // The stopped turn's result is read before the receipt, and the list shrinks before the notice.
+  await x.send(failure, backgroundTasks(), ended("a", "stopped"));
+  assert.equal(x.turns(), 0);
+  answer({ still_queued: [], cancelled: [line, "unknown"] });
+  assert.deepEqual(await stopped, ["only docs"]);
+  await x.prompt;
+  assert.deepEqual(x.events.findLast((e) => e.data.type === "turn-end")?.data, {
+    type: "turn-end",
+    stopped: true,
+  });
+  assert.ok(!x.seen().some((entry) => entry.startsWith("end ")));
+  await x.manager.close(x.key);
+});
+
+test("a Stop that crosses a result hides only its own turn's error", async (t) => {
+  const x = await scripted(t);
+  await x.send(init);
+  await x.manager.intervene(x.key, "steer", "only docs");
+  const [line] = lineIds(x.events);
+  // An older client answers nothing, so the line still runs.
+  const stopped = x.manager.interrupt(x.key);
+  const signal = new AbortController().signal;
+  const ask = (toolUseID: string) =>
+    x.calls.at(-1)?.canUseTool?.("Bash", {}, { signal, toolUseID, requestId: toolUseID });
+  assert.equal((await ask("stopping"))?.behavior, "deny");
+  await x.send(result());
+  assert.equal(x.turns(), 0);
+  await x.send(echo(line, "only docs"), init, failure);
+  assert.deepEqual(await stopped, []);
+  await x.prompt;
+  assert.equal(x.turns(), 1);
+
+  const next = assert.rejects(x.manager.prompt(x.key, "script"), /couldn’t finish/);
+  // The next message itself raises a permission, and it reaches the user.
+  assert.equal((await ask("allow"))?.behavior, "allow");
+  await x.send(init, failure);
+  await next;
+  assert.equal(x.events.filter((e) => e.data.type === "offer").length, 1);
+  await x.manager.close(x.key);
+});
+
+test("Claude Stop with a permission pending expires it, and the next one reaches the user", async (t) => {
+  const x = await scripted(t);
+  await x.send(init);
+  const client = new AbortController();
+  const ask = (toolUseID: string) =>
+    x.calls
+      .at(-1)
+      ?.canUseTool?.("Bash", {}, { signal: client.signal, toolUseID, requestId: toolUseID });
+  const asked = ask("pending");
+  await setImmediate();
+  assert.equal(x.events.filter((e) => e.data.type === "offer").length, 1);
+  // The client aborts the waiting call at once.
+  x.onInterrupt(async () => {
+    client.abort();
+    return { still_queued: [], cancelled: [] };
+  });
+  const stopped = x.manager.interrupt(x.key);
+  assert.equal((await asked)?.behavior, "deny");
+  await x.send(failure);
+  await stopped;
+  await x.prompt;
+  assert.ok(x.events.some((e) => e.data.type === "expired"));
+  assert.deepEqual(x.events.findLast((e) => e.data.type === "turn-end")?.data, {
+    type: "turn-end",
+    stopped: true,
+  });
+  assert.ok(!x.seen().some((entry) => entry.startsWith("end ")));
+
+  const next = x.manager.prompt(x.key, "script");
+  const allowed = x.calls
+    .at(-1)
+    ?.canUseTool?.(
+      "Bash",
+      {},
+      { signal: new AbortController().signal, toolUseID: "allow", requestId: "allow" },
+    );
+  assert.equal((await allowed)?.behavior, "allow");
+  await x.send(init, result());
+  await next;
+  await x.manager.close(x.key);
 });

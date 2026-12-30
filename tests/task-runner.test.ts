@@ -18,11 +18,19 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import sharp from "sharp";
 import { git, gitFixture, localRemote, threeRepositories } from "../.harness/fixture";
 import { offlineAdapter, type Scenario } from "../.harness/providers";
-import { SessionError, type SessionContext, type SessionSpec } from "../src/main/session/manager";
+import {
+  type ModelSession,
+  SessionError,
+  type SessionContext,
+  SessionManager,
+  type SessionSpec,
+} from "../src/main/session/manager";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
+import { cardKey, settleWords } from "../src/renderer/home/drafts";
 import { TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
-import { attachmentLimits, type AttachmentReceipt } from "../src/shared/session";
+import { openFor } from "../src/shared/waiting";
+import { attachmentLimits, cardRef, type AttachmentReceipt } from "../src/shared/session";
 
 const selection = {
   provider: "offline",
@@ -1538,6 +1546,318 @@ test("a turn cut off by a quit leaves one card that waits", async (t) => {
   assert.equal(taskOf(second, id).issue, undefined);
 });
 
+test("a turn nobody prompted that fails puts its cause on the card", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Done." }));
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  fx.last().turn(async () => {
+    throw new SessionError(`The usage limit was reached for sk-${"a1".repeat(10)}.`);
+  });
+  await until(() => taskOf(runner, id).state === "failed");
+  const cause = "The usage limit was reached for [credential].";
+  assert.equal(taskOf(runner, id).issue, cause);
+  assert.deepEqual(
+    runner.listCards(id).map((card) => [card.kind, card.kind === "end" ? card.text : ""]),
+    [
+      ["end", cause],
+      ["reply", ""],
+    ],
+  );
+});
+
+test("unsent text after a failed turn is stored on the card that Continue sends", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Done." }));
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  const held = `card:${id}:${replyRef(runner, id)}`;
+  fx.last().turn(async () => {
+    throw new SessionError("The usage limit was reached.");
+  });
+  await until(() => taskOf(runner, id).state === "failed");
+  const words = settleWords(
+    { cards: { [held]: { text: "half a reply" } }, unsent: { [id]: "typed to the worker" } },
+    runner.list(),
+  );
+  const key = cardKey(id, "end:1");
+  assert.deepEqual(words, {
+    cards: { [key]: { text: "typed to the worker\nhalf a reply" } },
+    unsent: {},
+  });
+  runner.saveDraft({ key, value: words.cards[key] });
+  const second = await fx.relaunch();
+  assert.deepEqual(second.drafts()[key], words.cards[key]);
+});
+
+test("Stop answers the lines that still waited, keeps the task, and a slash is refused", async (t) => {
+  const fx = cardFixture(t);
+  let release = () => {};
+  const sent: string[] = [];
+  withSession(fx, {
+    async intervene(_action, _text, line) {
+      sent.push(line);
+    },
+    async interrupt() {
+      release();
+      return sent;
+    },
+  });
+  fx.scenario(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const runner = await fx.launch();
+  const id = await fx.start();
+  const session = taskOf(runner, id).conversation?.session;
+  assert.ok(session);
+  await assert.rejects(
+    runner.control({ session, action: "steer", text: " /approve" }),
+    /Reply in plain text/,
+  );
+  assert.deepEqual(await runner.control({ session, action: "steer", text: "Use this" }), []);
+  const cancelled = await runner.control({ session, action: "stop" });
+  assert.deepEqual(cancelled, ["Use this"]);
+  await nextTurn();
+  const task = taskOf(runner, id);
+  assert.equal(task.state, "active");
+  assert.equal(task.conversation?.stopped, true);
+  assert.equal(task.conversation?.lines, undefined);
+  const words = settleWords({ cards: {}, unsent: { [id]: cancelled.join("\n") } }, runner.list());
+  assert.deepEqual(words.cards, { [cardKey(id, replyRef(runner, id))]: { text: "Use this" } });
+});
+
+const replyRef = (runner: TaskRunner, id: string) => {
+  const reply = taskOf(runner, id).conversation?.reply;
+  assert.ok(reply);
+  return cardRef(reply);
+};
+const openRefs = (runner: TaskRunner, id: string) => taskOf(runner, id).cards?.map((c) => c.ref);
+const replies = (runner: TaskRunner, id: string) =>
+  runner
+    .listCards(id)
+    .map((c) => [c.kind, c.text, c.closedAt === undefined, c.answer ?? null])
+    .reverse();
+// Methods the offline session lacks, added before the runner opens it.
+function withSession(fx: ReturnType<typeof cardFixture>, more: Partial<ModelSession>) {
+  const open = fx.adapter.open;
+  fx.adapter.open = async (...args) => ({ ...(await open(...args)), ...more });
+}
+
+test("an unprompted turn keeps the reply card, its draft and its totals", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context, _text, spec) => {
+    assert.ok(spec.role === "worker");
+    writeFileSync(join(spec.worktree, "notes.txt"), "edited\n");
+    context.emit({ type: "text", text: "Report" });
+  });
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(runner, id).diff);
+  const ref = replyRef(runner, id);
+  const key = `card:${id}:${ref}`;
+  runner.saveDraft({ key, value: "half a reply" });
+
+  let release = () => {};
+  const context = fx.last();
+  context.turn(async () => {
+    await context.request({
+      kind: "permission",
+      id: "edit",
+      revision: 1,
+      tool: "Edit",
+      detail: "notes.txt",
+    });
+    context.emit({ type: "text", text: "The helper is done." });
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  });
+  assert.equal(taskOf(runner, id).conversation?.reply, undefined);
+  assert.deepEqual(openRefs(runner, id), [ref, "edit:1"]);
+  const session = taskOf(runner, id).conversation?.session;
+  assert.ok(session);
+  runner.respond({ session, answer: { kind: "permission", id: "edit", revision: 1, allow: true } });
+  await nextTurn();
+  assert.deepEqual(openRefs(runner, id), [ref]);
+
+  release();
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  assert.equal(replyRef(runner, id), ref);
+  assert.deepEqual(openRefs(runner, id), [ref]);
+  const card = runner.listCards(id).find((c) => c.ref === ref);
+  assert.equal(card?.text, "The helper is done.");
+  // The request ended the text the card had, so that answer got a card of its own.
+  assert.deepEqual(
+    replies(runner, id).filter(([kind]) => kind === "reply"),
+    [
+      ["reply", "Report", false, null],
+      ["reply", "The helper is done.", true, null],
+    ],
+  );
+  assert.deepEqual(
+    card?.diff?.files.map((f) => f.path),
+    ["notes.txt"],
+  );
+  assert.equal(runner.drafts()[key], "half a reply");
+
+  const second = await fx.relaunch();
+  assert.equal(taskOf(second, id).saved?.text, "The helper is done.");
+  assert.equal(second.drafts()[key], "half a reply");
+});
+
+test("new words show a held card again, and a dropped answer keeps a card of its own", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Done." }));
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  const ref = replyRef(runner, id);
+  runner.hideCards({ cards: [{ taskId: id, ref }], hidden: true });
+  const before = taskOf(runner, id).cards;
+
+  fx.last().turn(async () => {});
+  await nextTurn();
+  assert.deepEqual(taskOf(runner, id).cards, before);
+
+  const context = fx.last();
+  context.turn(async () => context.emit({ type: "text", text: "And checked." }));
+  await nextTurn();
+  assert.equal(replyRef(runner, id), ref);
+  assert.equal(taskOf(runner, id).conversation?.text, "Done.\n\nAnd checked.");
+  assert.deepEqual(replies(runner, id), [["reply", "Done.\n\nAnd checked.", true, null]]);
+
+  context.turn(async () => {
+    context.emit({ type: "activity", text: "Read" });
+    context.emit({ type: "text", text: `Now opened ${PR}.` });
+  });
+  await nextTurn();
+  assert.deepEqual(
+    taskOf(runner, id).cards?.map((c) => [c.ref, c.hidden]),
+    [[ref, false]],
+  );
+  assert.deepEqual(replies(runner, id), [
+    ["reply", "Done.\n\nAnd checked.", false, null],
+    ["reply", `Now opened ${PR}.`, true, null],
+  ]);
+  const second = await fx.relaunch();
+  assert.equal(second.openLink({ taskId: id, url: PR }), PR);
+});
+
+test("a line taken after an answer keeps the answer and the line's words", async (t) => {
+  const fx = cardFixture(t);
+  const key = `sk-${"a1".repeat(10)}`;
+  let line: string | undefined;
+  withSession(fx, {
+    async intervene(_action, _text, sent) {
+      line = sent;
+    },
+  });
+  let release = () => {};
+  fx.scenario(async (context) => {
+    context.emit({ type: "text", text: "First answer." });
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    context.emit({ type: "answered" });
+    assert.ok(line);
+    context.emit({ type: "line", id: line, state: "taken" });
+    context.emit({ type: "text", text: "Second answer." });
+  });
+  const runner = await fx.launch();
+  const id = await fx.start();
+  const session = taskOf(runner, id).conversation?.session;
+  assert.ok(session);
+  await runner.control({ session, action: "steer", text: `Use ${key}` });
+  assert.deepEqual(taskOf(runner, id).conversation?.lines, ["Use [credential]"]);
+  release();
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  assert.equal(taskOf(runner, id).conversation?.lines, undefined);
+  assert.deepEqual(replies(runner, id), [
+    ["reply", "First answer.", false, "Use [credential]"],
+    ["reply", "Second answer.", true, null],
+  ]);
+});
+
+test("an answer given inside a turn survives its failure", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => {
+    context.emit({ type: "text", text: "First answer." });
+    context.emit({ type: "answered" });
+    throw new SessionError("The usage limit was reached.");
+  });
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => taskOf(runner, id).state === "failed");
+  assert.deepEqual(
+    replies(runner, id).map(([kind, text]) => [kind, text]),
+    [
+      ["reply", "First answer."],
+      ["end", "The usage limit was reached."],
+    ],
+  );
+});
+
+test("a failed turn that added no words stores no second report", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => context.emit({ type: "text", text: "Done." }));
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  const context = fx.last();
+  context.turn(async () => {
+    context.emit({ type: "activity", text: "Read" });
+    context.emit({ type: "answered" });
+    throw new SessionError("The usage limit was reached.");
+  });
+  await until(() => taskOf(runner, id).state === "failed");
+  assert.deepEqual(
+    replies(runner, id).map(([kind, text]) => [kind, text]),
+    [
+      ["reply", "Done."],
+      ["end", "The usage limit was reached."],
+    ],
+  );
+});
+
+test("a stopped turn waits for what to say next, also after a relaunch", async (t) => {
+  const fx = cardFixture(t);
+  let release = () => {};
+  withSession(fx, {
+    async interrupt() {
+      release();
+      return [];
+    },
+  });
+  fx.scenario(async (context) => {
+    context.emit({ type: "text", text: "Half way." });
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  });
+  const runner = await fx.launch();
+  const id = await fx.start("Explain", true);
+  const sessions: unknown = Reflect.get(runner, "sessions");
+  assert.ok(sessions instanceof SessionManager);
+  const session = taskOf(runner, id).conversation?.session;
+  assert.ok(session);
+  await sessions.interrupt(session);
+  await nextTurn();
+  const task = taskOf(runner, id);
+  assert.equal(task.conversation?.stopped, true);
+  assert.equal(openFor(task)?.label, "Say what next");
+  assert.equal(task.answer, undefined);
+
+  const second = await fx.relaunch();
+  const saved = taskOf(second, id);
+  assert.equal(saved.saved?.stopped, true);
+  assert.equal(openFor(saved)?.label, "Say what next");
+});
+
 test("a failure keeps its cause and its card through a refused Continue", async (t) => {
   const fx = cardFixture(t);
   const key = `sk-${"a1".repeat(10)}`;
@@ -1557,10 +1877,13 @@ test("a failure keeps its cause and its card through a refused Continue", async 
   assert.deepEqual(history(second, id), [["end:1", "end", null]]);
   const discover = fx.adapter.discover;
   fx.adapter.discover = async () => ({ backend: "pi", options: [] });
+  const draft = `card:${id}:end:1`;
+  second.saveDraft({ key: draft, value: { text: "Go on" } });
   await assert.rejects(
     second.resume({ taskId: id, generation: 1, text: "Go on", card: "end:1" }),
     /unavailable/,
   );
+  assert.deepEqual(second.drafts()[draft], { text: "Go on" });
   const refused = taskOf(second, id);
   assert.equal(refused.state, "failed");
   assert.equal(refused.issue, cause);
@@ -1579,6 +1902,8 @@ test("a failure keeps its cause and its card through a refused Continue", async 
   fx.adapter.discover = discover;
   fx.scenario(async () => undefined);
   await third.resume({ taskId: id, generation: 3, text: "Go on", card: "end:1" });
+  // Sent: a window that closed meanwhile must not find the words again.
+  assert.equal(third.drafts()[draft], undefined);
   assert.equal(taskOf(third, id).refusal, undefined);
   assert.deepEqual(history(third, id)[0], ["end:1", "end", "Go on"]);
 });
