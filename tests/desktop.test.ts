@@ -3396,6 +3396,8 @@ test("desktop: New task is a stack entry that Esc hides with its brief and Disca
     await page.keyboard.press(`Meta+${digit}`);
   }
   assert.equal(await page.getByLabel("Brief").inputValue(), "Keep this brief");
+  // ⌘2 pressed Refresh, and a card that is still loading ignores Escape.
+  await draftForm(page).locator('[aria-label="Refresh connections"]:enabled').waitFor();
   // Escape closes the stack; explicitly opening New task shows the same draft.
   await page.getByLabel("Brief").focus();
   await page.keyboard.press("Escape");
