@@ -14,6 +14,7 @@ import {
   SessionError,
   type WorkflowInvocation,
 } from "./manager";
+import { emitPiAction } from "./pi-actions";
 
 export const piWorkflowCommands = {
   forge: "forge",
@@ -191,6 +192,7 @@ export class PiWorkflow {
       signal.addEventListener("abort", abort, { once: true });
       const unsubscribe = session.subscribe((event) => {
         if (event.type === "agent_start" && signal.aborted) abort();
+        emitPiAction(event, this.context.emit, id);
       });
       started = true;
       this.context.emit({

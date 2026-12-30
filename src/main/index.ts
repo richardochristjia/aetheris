@@ -2,6 +2,7 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
 import {
+  actionsRequest,
   attachmentRequest,
   briefingRequest,
   cardQuery,
@@ -324,13 +325,19 @@ function start() {
     if (!input.success) throw new Error("Invalid card request.");
     return worker.request({ type: "hide-cards", input: input.data });
   });
-  // The three reads are harmless, and a draft typed behind the open quit dialog must still be
-  // saved, so these four answer while the app is quitting.
+  // The reads are harmless, and a draft typed behind the open quit dialog must still be saved,
+  // so these answer while the app is quitting.
   ipcMain.handle("cards:list", (event, ...args) => {
     validate(event, args.length, 1, true);
     const taskId = cardTask.safeParse(args[0]);
     if (!taskId.success) throw new Error("Invalid card request.");
     return worker.request({ type: "list-cards", taskId: taskId.data });
+  });
+  ipcMain.handle("actions:list", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const input = actionsRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid live session request.");
+    return worker.request({ type: "list-actions", input: input.data });
   });
   ipcMain.handle("cards:find", (event, ...args) => {
     validate(event, args.length, 1, true);

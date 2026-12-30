@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  type ActionDetail,
   answer,
   backend,
   selection,
@@ -273,6 +274,36 @@ export interface TaskOverlap {
   more: number;
 }
 
+export const actionsRequest = z.strictObject({
+  taskId: z.uuid(),
+  since: z.int().nonnegative(),
+});
+export type ActionsRequest = z.infer<typeof actionsRequest>;
+export type LiveDetail =
+  | Exclude<ActionDetail, { kind: "edit" }>
+  // `hidden` shows no contents; the counts are of the whole change, before any cut.
+  | (Extract<ActionDetail, { kind: "edit" }> & {
+      hidden?: true;
+      added?: number;
+      removed?: number;
+    })
+  | { kind: "line"; text: string };
+/** One entry of a task's live session: masked, and kept in memory only. */
+export interface LiveAction {
+  id: number;
+  /** Counts up with every change, so a read asks only for what is new. */
+  rev: number;
+  at: number;
+  helper?: true;
+  state: "running" | "ok" | "failed" | "stopped";
+  cut?: true;
+  detail: LiveDetail;
+}
+export interface ActionsReply {
+  actions: LiveAction[];
+  rev: number;
+}
+
 export interface TaskSummary {
   readOnly: boolean;
   projectName: string;
@@ -284,6 +315,8 @@ export interface TaskSummary {
   findings?: { repositoryId: string; base: string; selection: z.infer<typeof selection> };
   workflow?: WorkflowView;
   conversation?: ConversationView;
+  /** The live list's revision, once it has an entry. */
+  actions?: number;
   diff?: TaskDiff;
   cards?: OpenCard[];
   saved?: SavedView;
@@ -397,6 +430,7 @@ export interface DesktopBridge {
   openLink(request: LinkRequest): Promise<void>;
   hideCards(input: HideRequest): Promise<void>;
   listCards(taskId: string): Promise<CardRecord[]>;
+  listActions(input: ActionsRequest): Promise<ActionsReply>;
   findCards(query: string): Promise<CardMatch[]>;
   getDrafts(): Promise<Record<string, unknown>>;
   saveDraft(input: DraftWrite): Promise<void>;

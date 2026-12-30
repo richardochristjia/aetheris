@@ -1783,6 +1783,47 @@ test("a line taken after an answer keeps the answer and the line's words", async
   ]);
 });
 
+test("the live list is masked, read by revision and ends with its session", async (t) => {
+  const fx = cardFixture(t);
+  const key = `sk-${"a1".repeat(10)}`;
+  fx.scenario(async (context, _text, spec) => {
+    assert.ok(spec.role === "worker");
+    context.emit({
+      type: "action",
+      id: "a",
+      detail: { kind: "command", command: `curl -H ${key} ${spec.worktree}/x` },
+    });
+    context.emit({
+      type: "action",
+      id: "b",
+      detail: { kind: "tool", name: "read", target: `${spec.worktree}/notes.txt` },
+    });
+    context.emit({ type: "action-end", id: "a" });
+    await forever(context);
+  });
+  const runner = await fx.launch();
+  const id = await fx.start();
+  await until(() => taskOf(runner, id).actions === 3);
+  const { actions, rev } = runner.listActions({ taskId: id, since: 0 });
+  assert.equal(rev, 3);
+  assert.deepEqual(
+    actions.map(({ state, detail }) => [state, detail.kind]),
+    [
+      ["ok", "command"],
+      ["running", "tool"],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(actions), new RegExp(key));
+  assert.deepEqual(actions[1].detail, { kind: "tool", name: "read", target: "notes.txt" });
+
+  fx.last().emit({ type: "end", state: "interrupted" });
+  await until(() => taskOf(runner, id).state === "interrupted");
+  assert.deepEqual(
+    runner.listActions({ taskId: id, since: rev }).actions.map(({ id, state }) => [id, state]),
+    [[2, "stopped"]],
+  );
+});
+
 test("an answer given inside a turn survives its failure", async (t) => {
   const fx = cardFixture(t);
   fx.scenario(async (context) => {

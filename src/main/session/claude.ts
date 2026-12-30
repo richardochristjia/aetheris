@@ -11,6 +11,7 @@ import {
   getSessionInfo,
   type Options,
   query,
+  type SDKAssistantMessage,
   type SDKAssistantMessageError,
   type SDKRateLimitInfo,
   type SDKControlInitializeResponse,
@@ -19,7 +20,12 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { attachmentInput, type Connection, type ModelOption } from "../../shared/session";
+import {
+  type ActionDetail,
+  attachmentInput,
+  type Connection,
+  type ModelOption,
+} from "../../shared/session";
 import { lavishResult } from "../lavish";
 import { resolveCommands, resolveSkillRoots, workflowResources } from "../skills";
 import { ask, findClient, startup } from "./client";
@@ -28,11 +34,14 @@ import {
   ATTACH_IMAGE_TOOL,
   attachmentReceiptText,
   type ModelSession,
+  patchLines,
   type SessionAdapter,
   type SessionContext,
   SessionError,
   type SessionResume,
   type SessionSpec,
+  toolAction,
+  toolInput,
   WORKER_ATTACHMENT_RULE,
   WORKER_CARD_RULE,
   deliveryRule,
@@ -140,6 +149,85 @@ const grepInput = globInput.extend({
 // The tool result of a helper that runs in the background.
 const asyncLaunch = z.object({ isAsync: z.literal(true) });
 const interruptReceipt = z.object({ cancelled: z.array(z.string()).optional() });
+// What a main thread's tool result tells about a file. Helpers report none of it.
+const fileResult = z.object({
+  type: z.string().optional(),
+  structuredPatch: z
+    .array(
+      z.object({
+        oldStart: z.number(),
+        oldLines: z.number(),
+        newStart: z.number(),
+        newLines: z.number(),
+        lines: z.array(z.string()),
+      }),
+    )
+    .optional(),
+});
+
+function claudeAction(tool: string, input: unknown): ActionDetail | undefined {
+  if (tool === "AskUserQuestion" || tool === attachmentTool) return;
+  const field = toolInput(input);
+  const command = field("command");
+  if (tool === "Bash" && command !== undefined) return { kind: "command", command };
+  const path = field("file_path");
+  if (tool === "Edit" && path !== undefined) {
+    const lines = [
+      ...patchLines("-", field("old_string")),
+      ...patchLines("+", field("new_string")),
+    ];
+    return { kind: "edit", path, patch: lines.join("\n") };
+  }
+  if (tool === "Write" && path !== undefined)
+    return {
+      kind: "edit",
+      path,
+      write: true,
+      patch: patchLines("+", field("content")).join("\n"),
+    };
+  return toolAction(tool, input);
+}
+
+// The live list's entries, for the worker's own tool calls and its helpers'.
+function emitActions(frame: SDKAssistantMessage | SDKUserMessage, context: SessionContext) {
+  const helper = !!frame.parent_tool_use_id;
+  const { content } = frame.message;
+  if (!Array.isArray(content)) return;
+  if (frame.type === "assistant") {
+    for (const part of frame.message.content) {
+      if (part.type !== "tool_use") continue;
+      const detail = claudeAction(part.name, part.input);
+      if (detail)
+        context.emit(
+          { type: "action", id: part.id, ...(helper && { helper }), detail },
+          `action-${part.id}`,
+        );
+    }
+    return;
+  }
+  const results = content.flatMap((part) => (part.type === "tool_result" ? [part] : []));
+  // One per frame, so it can only be laid on a call when the frame has one.
+  const result =
+    !helper && results.length === 1 ? fileResult.safeParse(frame.tool_use_result).data : undefined;
+  const patch = result?.structuredPatch
+    ?.flatMap((hunk) => [
+      `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+      ...hunk.lines,
+    ])
+    .join("\n");
+  for (const { tool_use_id: id, is_error } of results)
+    context.emit(
+      {
+        type: "action-end",
+        id,
+        ...(is_error && { failed: true }),
+        ...(patch && { patch }),
+        ...(result?.type === "create" && { created: true }),
+      },
+      `action-end-${id}`,
+    );
+}
+
 const writeInput = z.strictObject({ file_path: z.string(), content: z.string() });
 const editInput = z.strictObject({
   file_path: z.string(),
@@ -493,6 +581,7 @@ function conversation(
           }
           continue;
         }
+        if (frame.type === "assistant" || frame.type === "user") emitActions(frame, context);
         if (frame.type === "rate_limit_event") {
           limit = frame.rate_limit_info.status === "rejected" ? frame.rate_limit_info : undefined;
         }

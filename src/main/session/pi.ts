@@ -35,6 +35,7 @@ import {
   WORKER_ATTACHMENT_RULE,
   deliveryRule,
 } from "./manager";
+import { emitPiAction } from "./pi-actions";
 import { piReadTools } from "./pi-read-tools";
 import { piWorkflowCommands, PiWorkflow } from "./pi-workflow";
 import { type EditScope, editScope } from "./worktree-scope";
@@ -337,6 +338,7 @@ function connect(
       context.emit({ type: "text", text: event.assistantMessageEvent.delta });
     if (event.type === "tool_execution_start" && event.toolName !== ATTACH_IMAGE_TOOL)
       context.emit({ type: "activity", text: event.toolName });
+    emitPiAction(event, context.emit);
   });
   const run = async (prompt: () => Promise<void>) => {
     stopping = false;

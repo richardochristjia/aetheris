@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { SessionError } from "../src/main/session/manager";
 import { runWorker } from "../src/main/worker";
+import type { ActionDetail } from "../src/shared/session";
 import { git } from "./fixture";
 import { offlineAdapter, type Scenario, stoppableAdapter, working } from "./providers";
 
@@ -120,6 +121,41 @@ const forge: Scenario = async (spec, context, text) => {
     await new Promise<void>((resolve) =>
       context.signal.addEventListener("abort", () => resolve(), { once: true }),
     );
+    return;
+  }
+  // [actions] runs commands and edits, one on a private file and two with a token.
+  if (spec.role === "worker" && text.includes("[actions]")) {
+    const token = `ghp_${"a1".repeat(18)}`;
+    const file = (name: string) => join(spec.worktree, name);
+    const run = (
+      id: string,
+      detail: ActionDetail,
+      end: { failed?: true; patch?: string; created?: true } = {},
+    ) => {
+      context.emit({ type: "action", id, detail });
+      context.emit({ type: "action-end", id, ...end });
+    };
+    run("test", { kind: "command", command: "npm test" });
+    run(
+      "push",
+      { kind: "command", command: `git push https://app:${token}@example.invalid/notes.git` },
+      { failed: true },
+    );
+    run("read", { kind: "tool", name: "Read", target: file("notes.txt") });
+    const lines = Array.from({ length: 15 }, (_, i) => `+line ${i + 1}`);
+    run("edit", { kind: "edit", path: file("notes.txt"), patch: ["-old", ...lines].join("\n") });
+    // The real patch of a private file must stay out as well.
+    run(
+      "env",
+      { kind: "edit", path: file(".env"), patch: "+PIN=1234" },
+      { patch: "@@ -1 +1 @@\n-PIN=1234\n+PIN=5678" },
+    );
+    run(
+      "key",
+      { kind: "edit", path: file("config.ts"), write: true, patch: `+const key = "${token}";` },
+      { created: true },
+    );
+    context.emit({ type: "text", text: "The notes are updated." });
     return;
   }
   // [permissions] asks for three commands at once, then one more, and says what was allowed.

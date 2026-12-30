@@ -126,8 +126,14 @@ export class AntigravityAdapter implements SessionAdapter {
         const u = params.update;
         if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text")
           context.emit({ type: "text", text: u.content.text });
-        if ((u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && u.title)
-          context.emit({ type: "activity", text: u.title });
+        if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return;
+        if (u.title) context.emit({ type: "activity", text: u.title });
+        const id = u.toolCallId;
+        if (u.sessionUpdate === "tool_call")
+          context.emit({ type: "action", id, detail: { kind: "tool", name: u.title } });
+        // A call can be over in its first report, and a later one may bring no title.
+        if (u.status === "completed" || u.status === "failed")
+          context.emit({ type: "action-end", id, ...(u.status === "failed" && { failed: true }) });
       })
       .onRequest(
         "session/request_permission",

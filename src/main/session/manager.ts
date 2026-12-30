@@ -2,6 +2,7 @@ import { randomUUID, type UUID } from "node:crypto";
 import { z } from "zod";
 import type { ActionPermissionMode, BriefingModel, SessionBackend } from "../../shared/contracts";
 import {
+  type ActionDetail,
   answer,
   attachmentLimits,
   type Answer,
@@ -104,6 +105,29 @@ export const WORKER_CARD_RULE =
   "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user with AskUserQuestion and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";
 export const PI_WORKER_CARD_RULE =
   "You run inside Aetheris, which shows your questions and plans on its own cards. Ask the user in chat, ending with a question mark, and put plans in chat as markdown. Never open lavish pages for questions or plans. Lavish is only for visual mocks such as screenshots.";
+
+/** A tool input is parsed JSON of any shape: its text fields by name. */
+export function toolInput(input: unknown) {
+  const args = z.record(z.string(), z.unknown()).safeParse(input).data ?? {};
+  return (key: string) => {
+    const value = args[key];
+    return typeof value === "string" ? value : undefined;
+  };
+}
+/** The live list's entry for a tool that is neither a command nor an edit. */
+export function toolAction(name: string, input: unknown): ActionDetail {
+  const field = toolInput(input);
+  const target = field("file_path") ?? field("path") ?? field("pattern") ?? field("description");
+  return { kind: "tool", name, ...(target !== undefined && { target }) };
+}
+/** One side of an input's change, as lines of a patch. */
+export function patchLines(mark: "+" | "-", text = "") {
+  if (!text) return [];
+  return text
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((line) => mark + line);
+}
 
 export type WorkflowInvocation =
   { kind: "forge"; brief: string } | { kind: "approvePlan"; note?: string };
@@ -342,6 +366,8 @@ export class SessionManager {
           return;
         if (eventId !== undefined) run.seen.add(eventId);
         if (data.type === "line") run.lines.delete(data.id);
+        // Only here is a Stop known: what fails now failed because of it.
+        if (data.type === "action-end" && run.stopping) data = { ...data, stopped: true };
         // The approved plan's first answer is out, so the user can type again.
         if (data.type === "answered") run.approvingWorkflow = false;
         this.send(run, data, eventId);

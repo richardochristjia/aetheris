@@ -911,6 +911,54 @@ test("Pi attaches only through its app tool with a bounded text receipt", async 
   assert.ok(!events.some(({ data }) => data.type === "offer" || data.type === "activity"));
 });
 
+test("Pi reports the calls of the worker and its helpers, with the patch an edit brings", {
+  timeout: 15000,
+}, async (t) => {
+  const { manager, spec, client, skillDirectory, events, handle } = await fixture(t);
+  await installWorkflow(skillDirectory);
+  await writeFile(join(spec.worktree, "notes.txt"), "old\n");
+  const key = await manager.open({ ...spec, workflow: await manager.preflightWorkflow("pi") });
+  handle(({ id, revision }) => {
+    manager.answer(key, { kind: "permission", id, revision, allow: true });
+  });
+  client.setResponses([
+    assistant(
+      [
+        fauxToolCall("bash", { command: "exit 1" }),
+        // One edit at the top level, as some models send it: Pi takes it, so the list must too.
+        fauxToolCall("edit", { path: "notes.txt", oldText: "old", newText: "new" }),
+        fauxToolCall("write", { path: "more.txt", content: "one\n" }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    assistant(fauxToolCall("workflow_research", { brief: "Inspect" }), { stopReason: "toolUse" }),
+    assistant(fauxToolCall("read", { path: "notes.txt" }), { stopReason: "toolUse" }),
+    assistant("inspected"),
+    assistant("done"),
+  ]);
+  await manager.invokeWorkflow(key, { kind: "forge", brief: "Plan changes" });
+  const starts = events.flatMap(({ data }) => (data.type === "action" ? [data] : []));
+  const ends = events.flatMap(({ data }) => (data.type === "action-end" ? [data] : []));
+  assert.deepEqual(
+    starts.map(({ detail, helper }) => [detail, !!helper]),
+    [
+      [{ kind: "command", command: "exit 1" }, false],
+      [{ kind: "edit", path: "notes.txt", patch: "-old\n+new" }, false],
+      [{ kind: "edit", path: "more.txt", write: true, patch: "+one" }, false],
+      [{ kind: "tool", name: "workflow_research" }, false],
+      [{ kind: "tool", name: "read", target: "notes.txt" }, true],
+    ],
+  );
+  const end = (i: number) => ends.find(({ id }) => id === starts[i].id);
+  assert.equal(end(0)?.failed, true);
+  assert.match(end(1)?.patch ?? "", /^@@ [^\n]+ @@\n-old\n\+new$/);
+  assert.equal(end(2)?.patch, undefined);
+  // A helper's call ids are its own, so they never meet the worker's.
+  assert.match(starts[4].id, /^[0-9a-f-]{36}:/);
+  assert.equal(end(4)?.failed, undefined);
+  await manager.close(key);
+});
+
 test("Pi Stop ends a running helper and returns the line that was still waiting", {
   timeout: 10000,
 }, async (t) => {

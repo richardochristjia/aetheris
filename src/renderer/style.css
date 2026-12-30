@@ -4640,6 +4640,48 @@ h3.rec-k {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rec-actions ol {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.rec-actions li {
+  margin-bottom: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rec-actions li[data-quiet] {
+  color: var(--text-3);
+}
+.record.fx .rec-actions li > * {
+  margin: 0;
+}
+.rec-actions .rec-line {
+  white-space: pre-wrap;
+}
+.rec-actions .rec-action-note {
+  font: 11px var(--mono);
+  color: var(--text-3);
+}
+.rec-actions li:is([data-state="failed"], [data-state="stopped"]) .rec-action-note {
+  color: var(--danger);
+}
+.rec-diff {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--well-line);
+  border-radius: 8px;
+  background: var(--well);
+  font: 12px / 1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rec-diff [data-mark="+"] {
+  color: var(--ok);
+}
+.rec-diff [data-mark="-"] {
+  color: var(--danger);
+}
 .record.fx .rec-composer label {
   flex: 1;
   min-width: 0;

@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld("aetheris", {
   openLink: (input) => ipcRenderer.invoke("tasks:open-link", input),
   hideCards: (input) => ipcRenderer.invoke("cards:hide", input),
   listCards: (taskId) => ipcRenderer.invoke("cards:list", taskId),
+  listActions: (input) => ipcRenderer.invoke("actions:list", input),
   findCards: (query) => ipcRenderer.invoke("cards:find", query),
   getDrafts: () => ipcRenderer.invoke("drafts:list"),
   saveDraft: (input) => ipcRenderer.invoke("drafts:save", input),

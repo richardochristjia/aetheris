@@ -118,7 +118,8 @@ export type Answer = z.infer<typeof answer>;
 
 export type ActionDetail =
   | { kind: "command"; command: string }
-  | { kind: "edit"; path: string; created?: true; patch?: string }
+  // `write` replaces the whole file. Its end says whether the file is new: `created`.
+  | { kind: "edit"; path: string; write?: true; created?: true; patch?: string }
   | { kind: "tool"; name: string; target?: string };
 
 export type SessionUpdate =
@@ -128,7 +129,15 @@ export type SessionUpdate =
   | { type: "review"; file: string; url: string }
   | { type: "review-end"; file: string }
   | { type: "action"; id: string; helper?: true; detail: ActionDetail }
-  | { type: "action-end"; id: string; failed?: true; patch?: string }
+  // `stopped`: the manager saw it end while a Stop was under way.
+  | {
+      type: "action-end";
+      id: string;
+      failed?: true;
+      patch?: string;
+      created?: true;
+      stopped?: true;
+    }
   // A model turn ended inside a longer turn.
   | { type: "answered" }
   | { type: "line"; id: string; state: "taken" }

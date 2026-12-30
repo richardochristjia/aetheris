@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mask, maskCredentialFields } from "../src/main/masking";
+import { displayText, mask, maskCredentialFields } from "../src/main/masking";
 
 // The rules as they were before their patterns were bounded: the output must not change.
 const before = (text: string) =>
@@ -76,4 +76,23 @@ test("masking a 40,000 character paste stays fast", () => {
     const took = performance.now() - start;
     assert.ok(took < 200, `${unit} took ${took} ms`);
   }
+});
+
+test("shown text hides AWS keys, the password of a URL and a secret access key", () => {
+  const id = `AKIA${"A1".repeat(8)}`;
+  for (const [input, output] of [
+    [`aws login ${id}`, "aws login [credential]"],
+    [`ASIA${"Z9".repeat(8)}.`, "[credential]."],
+    ["AKIA and akiai are words", "AKIA and akiai are words"],
+    ["psql postgres://app:p4ss@db:5432/x", "psql postgres://app:[credential]@db:5432/x"],
+    ["redis://:p@ss@cache", "redis://:[credential]@cache"],
+    ["http://host:8080/@types/node", "http://host:8080/@types/node"],
+    ["git@github.com:o/r.git", "git@github.com:o/r.git"],
+    ["AWS_SECRET_ACCESS_KEY=abc/def aws s3 ls", "AWS_SECRET_ACCESS_KEY=[masked] aws s3 ls"],
+    ['{"SecretAccessKey": "abc"}', '{"SecretAccessKey": [masked]}'],
+    ['-H "Authorization: Basic dXNlcjpwYXNz" x', '-H "Authorization: [masked] [credential]" x'],
+    ["authorization: token 0pa-que", "authorization: [masked] [credential]"],
+    ["basic usage of a token file", "basic usage of a token file"],
+  ])
+    assert.equal(displayText(input), output, input);
 });
