@@ -5426,6 +5426,10 @@ test("desktop: a running Claude worker reads a typed line, Stop hands a waiting 
   await box.press("Enter");
   await record.getByText(/steer received: Check the dates/).waitFor();
   assert.equal(await box.inputValue(), "");
+  // Taken by the worker, so it joins the live list.
+  const live = record.getByRole("region", { name: "Live session" });
+  await live.getByText("Check the dates", { exact: true }).waitFor();
+  await live.getByText("You typed", { exact: true }).waitFor();
   // The fixture never takes a line with this mark.
   await box.fill("[later] Keep the archive");
   await box.press("Enter");
@@ -5454,4 +5458,54 @@ test("desktop: a running Claude worker reads a typed line, Stop hands a waiting 
   await settled(page);
   await record.getByRole("button", { name: "Send reply" }).click();
   await record.getByText("New reply received: [later] Keep the archive").waitFor();
+});
+
+test("desktop: the record lists each command and edit with secrets masked, and Home shows no list", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "[actions] Update the notes", "claude");
+  // Home: the report's card, and nothing of the list.
+  await page.getByRole("article").getByText("The notes are updated.").waitFor();
+  const live = page.getByRole("region", { name: "Live session" });
+  assert.equal(await live.count(), 0);
+  assert.equal(await page.getByText("npm test").count(), 0);
+  await settled(page);
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Update the notes/ })
+    .click();
+
+  const entries = live.getByRole("listitem");
+  await entries.first().waitFor();
+  // Newest first, each with its state as a word.
+  assert.deepEqual(
+    await entries.evaluateAll((items) =>
+      items.map((item) => [
+        item.firstElementChild?.textContent,
+        item.querySelector(".rec-action-note")?.textContent,
+      ]),
+    ),
+    [
+      ["Created config.ts +1 −0", "Done"],
+      ["Edited .env", "Done"],
+      ["Edited notes.txt +15 −1", "Done"],
+      ["Read notes.txt", "Done"],
+      ["$ git push https://app:[credential]@example.invalid/notes.git", "Failed"],
+      ["$ npm test", "Done"],
+    ],
+  );
+  await live.getByText("Contents hidden: this file can hold credentials.").waitFor();
+  await live.getByText('+const key = "[credential]";').waitFor();
+  assert.equal(await live.getByText("+line 12").count(), 0);
+  await live.getByRole("button", { name: "Show all 16 lines" }).click();
+  await live.getByText("+line 15").waitFor();
+  await auditControls(page);
+
+  const sent = await page.evaluate(async () => {
+    const [task] = await window.aetheris.listTasks();
+    return JSON.stringify(await window.aetheris.listActions({ taskId: task.id, since: 0 }));
+  });
+  assert.match(sent, /npm test/);
+  assert.doesNotMatch(sent, /ghp_|PIN|1234|5678/);
 });

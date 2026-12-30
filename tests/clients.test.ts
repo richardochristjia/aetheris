@@ -351,6 +351,21 @@ function mockAgy(loadSession = true) {
           return { stopReason: "cancelled" };
         }
         if (text === "hold") return new Promise<never>(() => {});
+        if (text === "tools") {
+          for (const update of [
+            { sessionUpdate: "tool_call", toolCallId: "one", title: "Run tests" },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "two",
+              title: "Read notes",
+              status: "completed",
+            },
+            { sessionUpdate: "tool_call_update", toolCallId: "one", status: "in_progress" },
+            { sessionUpdate: "tool_call_update", toolCallId: "one", status: "failed" },
+          ] as const)
+            await client.notify("session/update", { sessionId, update });
+          return { stopReason: "end_turn" };
+        }
         await client.notify("session/update", {
           sessionId: "other",
           update: {
@@ -1403,6 +1418,99 @@ async function scripted(t: TestContext) {
   return { ...f, manager, events, key, prompt, seen, turns, tick };
 }
 
+const calls = (parent: string | null, ...uses: [string, string, object][]) => ({
+  type: "assistant",
+  parent_tool_use_id: parent,
+  message: {
+    content: uses.map(([id, name, input]) => ({ type: "tool_use", id, name, input })),
+  },
+});
+const results = (parent: string | null, extra: object, ...ids: [string, boolean?][]) => ({
+  type: "user",
+  parent_tool_use_id: parent,
+  ...extra,
+  message: {
+    role: "user",
+    content: ids.map(([id, is_error]) => ({
+      type: "tool_result",
+      tool_use_id: id,
+      content: is_error ? "private output" : "done",
+      ...(is_error && { is_error }),
+    })),
+  },
+});
+
+test("Claude reports the calls of the worker and its helpers, with the patch a result brings", async (t) => {
+  const x = await scripted(t);
+  const hunk = { oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ["-old", "+new"] };
+  const edit = { file_path: "/fixture/a.ts", old_string: "old", new_string: "new\n" };
+  await x.send(
+    init,
+    calls(
+      null,
+      ["bash", "Bash", { command: "npm test" }],
+      ["edit", "Edit", edit],
+      ["write", "Write", { file_path: "/fixture/b.ts", content: "one\ntwo\n" }],
+      ["grep", "Grep", { pattern: "notes" }],
+      ["ask", "AskUserQuestion", { questions: [] }],
+    ),
+    calls("helper-call", ["inner", "Edit", edit]),
+    results(null, { tool_use_result: "Exit code 1: private output" }, ["bash", true]),
+    results(null, { tool_use_result: { structuredPatch: [hunk], originalFile: "secret" } }, [
+      "edit",
+    ]),
+    results(null, { tool_use_result: { type: "create", structuredPatch: [] } }, ["write"]),
+    // Two results in one frame: the one detail cannot be laid on either.
+    results(null, { tool_use_result: { structuredPatch: [hunk] } }, ["grep"], ["ask"]),
+    results("helper-call", {}, ["inner"]),
+    result(),
+  );
+  await x.prompt;
+  const input = { kind: "edit", path: "/fixture/a.ts", patch: "-old\n+new" };
+  assert.deepEqual(
+    x.events.flatMap(({ data }) =>
+      data.type === "action" || data.type === "action-end" ? [data] : [],
+    ),
+    [
+      { type: "action", id: "bash", detail: { kind: "command", command: "npm test" } },
+      { type: "action", id: "edit", detail: input },
+      {
+        type: "action",
+        id: "write",
+        detail: { kind: "edit", path: "/fixture/b.ts", write: true, patch: "+one\n+two" },
+      },
+      { type: "action", id: "grep", detail: { kind: "tool", name: "Grep", target: "notes" } },
+      { type: "action", id: "inner", helper: true, detail: input },
+      { type: "action-end", id: "bash", failed: true },
+      { type: "action-end", id: "edit", patch: "@@ -3,1 +3,1 @@\n-old\n+new" },
+      { type: "action-end", id: "write", created: true },
+      { type: "action-end", id: "grep" },
+      { type: "action-end", id: "ask" },
+      { type: "action-end", id: "inner" },
+    ],
+  );
+  await x.manager.close(x.key);
+});
+
+test("Antigravity lists each call by its title, over also in its first report", async () => {
+  const f = mockAgy();
+  const { manager, spec, events } = await setup(f.adapter);
+  const key = await manager.open(spec);
+  await manager.prompt(key, "tools");
+  assert.deepEqual(
+    events.flatMap(({ data }) =>
+      data.type === "action" || data.type === "action-end" ? [data] : [],
+    ),
+    [
+      { type: "action", id: "one", detail: { kind: "tool", name: "Run tests" } },
+      { type: "action", id: "two", detail: { kind: "tool", name: "Read notes" } },
+      { type: "action-end", id: "two" },
+      { type: "action-end", id: "one", failed: true },
+    ],
+  );
+  await manager.close(key);
+});
+
 test("Claude workers ask for the echo of each line, and First Mate does not", async () => {
   const f = mockClaude();
   const { manager, spec } = await setup(f.adapter);
@@ -1437,6 +1545,7 @@ test("a background helper that outlives the first result keeps one turn open for
   await x.prompt;
   assert.deepEqual(x.seen(), [
     "a running",
+    "action-end",
     "started",
     "answered",
     "a completed",
@@ -1476,7 +1585,7 @@ test("a helper that ends inside a turn is read there, and the turn ends without 
     result(),
   );
   await x.prompt;
-  assert.deepEqual(x.seen(), ["a running", "a completed", "report", "turn-end"]);
+  assert.deepEqual(x.seen(), ["a running", "action-end", "a completed", "report", "turn-end"]);
   await x.manager.close(x.key);
 });
 

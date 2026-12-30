@@ -1,4 +1,6 @@
 import type {
+  ActionsReply,
+  ActionsRequest,
   AttachmentRequest,
   Briefing,
   BriefingRequest,
@@ -44,6 +46,7 @@ export type Command =
   | { type: "open-link"; input: LinkRequest }
   | { type: "hide-cards"; input: HideRequest }
   | { type: "list-cards"; taskId: string }
+  | { type: "list-actions"; input: ActionsRequest }
   | { type: "find-cards"; query: string }
   | { type: "get-drafts" }
   | { type: "save-draft"; input: DraftWrite }
@@ -74,6 +77,7 @@ export type Results = {
   "open-link": string;
   "hide-cards": undefined;
   "list-cards": CardRecord[];
+  "list-actions": ActionsReply;
   "find-cards": CardMatch[];
   "get-drafts": Record<string, unknown>;
   "save-draft": undefined;
@@ -174,6 +178,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.hideCards(command.input);
       case "list-cards":
         return runner.listCards(command.taskId);
+      case "list-actions":
+        return runner.listActions(command.input);
       case "find-cards":
         return runner.findCards(command.query);
       case "get-drafts":

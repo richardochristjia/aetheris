@@ -9,6 +9,7 @@ import {
 } from "react";
 import { type ConversationView, isRunning, type TaskSummary } from "../shared/contracts";
 import { type Answer, cardRef, type Intervention, type Offer } from "../shared/session";
+import { ActionList } from "./ActionList";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { AttachmentGallery } from "./AttachmentGallery";
 import { Avatar } from "./home/Avatar";
@@ -526,6 +527,7 @@ export function Session({
           !conversation.attachments?.length &&
           !decisions.length &&
           !review && <p className="muted">No message available for this turn.</p>}
+        <ActionList key={task.id} task={task} />
       </CardFrame>
     </section>
   );

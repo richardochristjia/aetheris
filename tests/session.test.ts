@@ -575,6 +575,31 @@ test("Stop ends the turn, expires its request and leaves the next one able to as
   await x.manager.close(key);
 });
 
+test("a call that ends during a Stop says so", async () => {
+  let stop = () => {};
+  const x = held((finish) => {
+    stop = finish;
+    return Promise.resolve([]);
+  });
+  const key = await x.manager.open(spec);
+  const [ctx] = x.contexts;
+  const prompt = x.manager.prompt(key, "review");
+  ctx.emit({ type: "action-end", id: "before", failed: true });
+  const stopped = x.manager.interrupt(key);
+  ctx.emit({ type: "action-end", id: "during", failed: true });
+  stop();
+  await stopped;
+  await prompt;
+  assert.deepEqual(
+    x.data().flatMap((data) => (data.type === "action-end" ? [data] : [])),
+    [
+      { type: "action-end", id: "before", failed: true },
+      { type: "action-end", id: "during", failed: true, stopped: true },
+    ],
+  );
+  await x.manager.close(key);
+});
+
 test("a worker that does not stop in 10 seconds loses its session, not the typed words", async (t) => {
   const x = held(() => new Promise(() => {}));
   const key = await x.manager.open(spec);

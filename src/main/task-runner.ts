@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import {
+  type ActionsRequest,
   type AttachmentRequest,
   attachmentRequest,
   briefingRequest,
@@ -53,6 +54,7 @@ import {
   type SessionEvent,
   type SessionKey,
 } from "../shared/session";
+import { ActionLog } from "./actions";
 import { askFirstMate, askHome } from "./briefing";
 import { savedView, workerFailed } from "./cards";
 import { Conversation } from "./conversation";
@@ -187,6 +189,7 @@ export class TaskRunner {
   private readonly conversations = new Map<string, Conversation>();
   private readonly workflows = new Map<string, WorkflowObserver>();
   private readonly issues = new Map<string, string>();
+  private readonly actions = new ActionLog();
   private readonly refusals = new Map<string, string>();
   // Starts that came from a draft, by their whole request, and the drafts whose task is stored.
   private readonly starts = new Map<string, Promise<TaskSummary>>();
@@ -340,6 +343,7 @@ export class TaskRunner {
       const view = conversation?.view();
       if (view && !view.reply && !view.offers.length) conversation?.receive({ type: "turn-end" });
     }
+    this.actions.receive(taskId, spec.worktree ?? "", data);
     conversation?.receive(data);
     this.workflows.get(taskId)?.receive(data);
     if (data.type === "turn-end" && spec.readOnly && !data.stopped) {
@@ -357,6 +361,7 @@ export class TaskRunner {
       if (!isRunning(data.state)) {
         // Before the conversation goes, and during a quit too: that ends sessions this way.
         this.saveCards(taskId);
+        this.actions.end(taskId);
         // Before the run is settled, so an answer it still holds is older than how it ended.
         this.conversations.get(taskId)?.close();
         this.store.cards.settle(taskId, generation, data.state, this.issues.get(taskId));
@@ -516,6 +521,8 @@ export class TaskRunner {
         this.diffs.get(task.id) ?? cards?.findLast((card) => card.kind === "reply")?.diff;
       if (diff) task.diff = diff;
       if (cards) task.cards = cards.map(({ ref, kind, hidden, at }) => ({ ref, kind, hidden, at }));
+      const actions = this.actions.rev(task.id);
+      if (actions) task.actions = actions;
       const conversation = this.conversations.get(task.id)?.view();
       if (conversation) {
         if (conversation.reply && task.workflow?.helpers.some((h) => h.state === "running"))
@@ -632,6 +639,10 @@ export class TaskRunner {
     for (const taskId of new Set(cards.map((card) => card.taskId))) this.saveCards(taskId);
     this.store.cards.hide(cards, hidden);
     this.changed();
+  }
+
+  listActions({ taskId, since }: ActionsRequest) {
+    return this.actions.since(taskId, since);
   }
 
   listCards(taskId: string) {
