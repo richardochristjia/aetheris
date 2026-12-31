@@ -3009,6 +3009,8 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   });
   await result.getByText("Notes keep their dates.").waitFor();
   await result.getByText(/added: keep the old API/).waitFor();
+  // Nobody asked GitHub about the report's pull request.
+  await result.getByText("PR #19 · as stated").waitFor();
   const alert = result.locator(".hm-alert");
   const [a, b] = [await alert.boundingBox(), await result.locator(".hm-result-body").boundingBox()];
   assert.ok(a && b);
@@ -3093,7 +3095,7 @@ async function pushNotes(t: TestContext) {
       (globalThis as unknown as { attention: Attention }).attention.activate(false),
     );
   const trashed = join(profile, "trash", task.id);
-  return { app, page, project, task, worktree, trashed, result, merge, leave };
+  return { app, page, profile, project, task, worktree, trashed, result, merge, leave };
 }
 
 test("desktop: a pushed task reads as merged, closes once you leave it and trashes its worktree", async (t) => {
@@ -3122,6 +3124,51 @@ test("desktop: a pushed task reads as merged, closes once you leave it and trash
   const section = record.getByRole("region", { name: "Worktree" });
   await section.getByText("The worktree was removed.").waitFor();
   assert.equal(await section.getByRole("button").count(), 0);
+  await app.close();
+});
+
+test("desktop: a pushed task shows the pull request GitHub reports, and opens it", async (t) => {
+  const { app, page, profile, worktree, result } = await pushNotes(t);
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    Object.assign(globalThis, { opened });
+    shell.openExternal = async (url: string) => void opened.push(url);
+  });
+  const url = "https://github.com/notes/repo/pull/57";
+  const pull = { number: 57, url, state: "open", checks: "failed", review: "changes" };
+  // The fixture's GitHub answers only for the commit its file names.
+  const tip = git(worktree, "rev-parse", "HEAD");
+  const reports = (more: object) =>
+    writeFileSync(join(profile, "pull.json"), JSON.stringify({ tip, ...pull, ...more }));
+  assert.equal(await result.getByText(/PR #/).count(), 0);
+
+  reports({});
+  const head = result.locator(".hm-plan-head");
+  await head.getByText("PR #57 open").waitFor();
+  await head.getByText("checks failed").waitFor();
+  await head.getByText("changes requested").waitFor();
+  await page.setViewportSize({ width: 960, height: 640 });
+  assert.equal(await result.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  await auditControls(page);
+  await capture("pull-request", page);
+
+  const opened = async (count: number) => {
+    const urls = () => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? []);
+    for (let i = 0; i < 50 && (await urls()).length < count; i++) await page.waitForTimeout(100);
+    assert.deepEqual(await urls(), Array(count).fill(url));
+  };
+  await result.getByRole("button", { name: "Open pull request #57" }).click();
+  await opened(1);
+
+  reports({ state: "merged", checks: "passed", review: "approved" });
+  await head.getByText("PR #57 merged").waitFor();
+  await head.getByText("checks passed").waitFor();
+
+  await result.getByRole("button", { name: /^Open task/ }).click();
+  const record = page.getByRole("region", { name: "Task details" });
+  await record.getByRole("button", { name: "Cards", exact: true }).click();
+  await record.getByRole("button", { name: "Open pull request" }).click();
+  await opened(2);
   await app.close();
 });
 

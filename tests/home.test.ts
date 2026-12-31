@@ -99,6 +99,7 @@ import {
   settingKey,
   settingWrite,
   taskBriefLimit,
+  type PullRequest,
   type Repository,
   type TaskState,
   type TaskSummary,
@@ -1258,6 +1259,72 @@ test("a merged task says so on its result card and on any other card", () => {
   // Twice on a result: the head and its title.
   assert.deepEqual(head({}), ["result", 2]);
   assert.deepEqual(head({ diff: undefined }), ["check-in", 1]);
+});
+
+/** A result card's markup for a report's words and what GitHub said. */
+function resultCard(text: string, pull?: PullRequest) {
+  const saved = { offers: [], reply: { id: "r1", revision: 1 }, text };
+  const [card] = cardsFrom([delivered({ saved, pull })], [], new Map());
+  assert.ok(card?.kind === "result");
+  return render(card);
+}
+const TICK = "M5 12l5 5 9-10";
+
+test("T10: a pull request the report only mentions reads as stated, with no tick", () => {
+  for (const text of [
+    "Follows up PR #12.",
+    "I did not open a pull request. PR #12 already covers this.",
+  ]) {
+    const html = resultCard(text);
+    assert.ok(html.includes("PR #12 · as stated"), text);
+    assert.ok(!html.includes(TICK));
+    assert.ok(!html.includes("PR #12 open"));
+  }
+  const html = resultCard("2 commits. See `npm test` (3 pass).");
+  assert.match(html, /<b>2<\/b> commits as stated/);
+  assert.match(html, /<b>3<\/b> tests as stated/);
+});
+
+test("a pull request GitHub reports shows its state, checks and review", () => {
+  const reported = "Opened https://github.com/o/r/pull/12. CI unknown.";
+  const pull: PullRequest = {
+    number: 57,
+    url: "https://github.com/o/r/pull/57",
+    state: "open",
+    checks: "passed",
+  };
+  const states = [
+    ["open", true],
+    ["draft", true],
+    ["merged", true],
+    ["closed", false],
+  ] as const;
+  for (const [state, ticked] of states) {
+    const html = resultCard(reported, { ...pull, state });
+    assert.ok(html.includes(`PR #57 ${state}`), state);
+    assert.equal(html.includes(TICK), ticked, state);
+    // Its number and link come from GitHub alone, and the report's word on CI is gone.
+    assert.ok(html.includes("Open pull request #57"));
+    assert.ok(!html.includes("#12 · as stated"));
+    assert.ok(!html.includes(">Checks<"));
+  }
+  const facts = [
+    ["passed", "checks passed"],
+    ["failed", "checks failed"],
+    ["running", "checks running"],
+    ["none", "no checks"],
+  ] as const;
+  for (const [checks, words] of facts)
+    assert.ok(resultCard(reported, { ...pull, checks }).includes(words), words);
+  const reviews = [
+    ["approved", "approved"],
+    ["changes", "changes requested"],
+    ["needed", "review needed"],
+  ] as const;
+  for (const [review, words] of reviews)
+    assert.ok(resultCard(reported, { ...pull, review }).includes(words), words);
+  // Without GitHub the report's own CI note is a check.
+  assert.ok(resultCard(reported).includes(">Checks<"));
 });
 
 test("each offer is one card; a plan keeps one identity across revisions", () => {
