@@ -2071,6 +2071,15 @@ test("desktop: project picker supports keyboard, pointer, dismissal and long nam
   assert.equal(await picker.getAttribute("title"), name);
   assert.ok(await picker.evaluate((el) => el.clientWidth <= 150));
   await checkComposer(page);
+  // Hidden rails add "Show panels" to a top bar that already holds the long name.
+  await page.keyboard.press("Control+.");
+  await button("Show panels").waitFor();
+  assert.equal(
+    await page.locator(".hm-top").evaluate((el) => el.scrollWidth <= el.clientWidth),
+    true,
+  );
+  await capture("long-names", page);
+  await button("Show panels").click();
   await picker.click();
   await page.keyboard.press("Home");
   await page.keyboard.press("Escape");
