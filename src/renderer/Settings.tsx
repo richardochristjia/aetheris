@@ -123,6 +123,7 @@ export function Settings({
                   ))}
                 </fieldset>
               </div>
+              <EditorRow />
             </>
           )}
           {section === "panels" && <PanelsSection panels={panels} onPanels={onPanels} />}
@@ -131,6 +132,41 @@ export function Settings({
         </div>
       </div>
     </section>
+  );
+}
+
+/** The app Open in editor starts. Only the main process can name it, from its own dialog. */
+function EditorRow() {
+  const [app, setApp] = useState<string | null>(null);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    window.aetheris.getSetting("editor").then(
+      (value) => setApp(typeof value === "string" ? value : null),
+      (reason) => setError(errorText(reason, "Could not read the setting.")),
+    );
+  }, []);
+  return (
+    <>
+      <div className="section-heading">
+        <h3>Editor</h3>
+        <span>{app ? app.replace(/^.*\//, "").replace(/\.app$/, "") : "Asked the first time"}</span>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          aria-label="Change editor"
+          onClick={() => {
+            setError(undefined);
+            window.aetheris.chooseEditor().then(
+              (chosen) => chosen && setApp(chosen),
+              (reason) => setError(errorText(reason, "Could not choose an editor.")),
+            );
+          }}
+        >
+          Change…
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 

@@ -13,6 +13,7 @@ import {
   type TaskState,
 } from "../shared/contracts";
 import { attachmentSet, cardRef, offerSchema } from "../shared/session";
+import { brief } from "./worktrees";
 
 export const workerFailed =
   "Worker failed. Check the provider connection and inspect the worktree.";
@@ -26,6 +27,7 @@ const cardData = z.object({
   attachments: attachmentSet.optional(),
   diff: taskDiff.optional(),
   stopped: z.literal(true).optional(),
+  // Not `$.files`, the full list of a report's changes: only `changes()` reads that.
 });
 const cardRow = z.object({
   taskId: z.string(),
@@ -303,10 +305,28 @@ export class CardStore {
   }
 
   saveDiff(taskId: string, diff: TaskDiff) {
+    const { files, more } = diff;
     this.db
-      .prepare(`UPDATE cards SET data = json_set(data, '$.diff', json(?))
+      .prepare(`UPDATE cards SET data = json_set(data, '$.diff', json(?), '$.files', json(?))
         WHERE taskId = ? AND kind = 'reply' AND closedAt IS NULL AND json_valid(data)`)
-      .run(JSON.stringify(diff), taskId);
+      .run(JSON.stringify(brief(diff)), JSON.stringify({ files, more }), taskId);
+  }
+
+  /** The newest report with a full list of changes, else the newest with totals. */
+  changes(taskId: string, open = false): TaskDiff | undefined {
+    const row = this.db
+      .prepare(`SELECT json_extract(data, '$.diff') AS diff, json_extract(data, '$.files') AS full
+        FROM cards WHERE taskId = ?1 AND kind = 'reply' AND (?2 = 0 OR closedAt IS NULL)
+          AND CASE WHEN json_valid(data) THEN json_extract(data, '$.diff') IS NOT NULL END
+        ORDER BY full IS NULL, at DESC, rowid DESC LIMIT 1`)
+      .get(taskId, Number(open));
+    if (!row) return;
+    try {
+      const full = typeof row.full === "string" ? JSON.parse(row.full) : {};
+      return taskDiff.parse({ ...JSON.parse(String(row.diff)), ...full });
+    } catch {
+      return;
+    }
   }
 
   /** The newest report's words, open or closed. */

@@ -3232,7 +3232,8 @@ pre.hm-command {
 .switcher {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 18px;
+  /* The six views share one row at 960x640: a second row hides a record's permission command. */
+  gap: 0 12px;
   margin-top: 4px;
   border-bottom: 1px solid var(--hairline);
 }
@@ -4041,6 +4042,38 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.hm-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+}
+.hm-worktree-path {
+  display: block;
+  margin: 8px 0 4px;
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.hm-changes .hm-file-row {
+  grid-template-columns: minmax(0, 1fr) 48px 72px;
+  row-gap: 0;
+}
+/* Its own line: a card at 960x640 has no room for them beside the path. */
+.hm-file-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 2px;
+}
+.hm-changes .hm-file-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.hm-changes [role="alert"] {
+  color: var(--danger);
 }
 .hm-bar {
   display: flex;

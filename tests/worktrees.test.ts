@@ -17,6 +17,7 @@ import test, { type TestContext } from "node:test";
 import { git, gitFixture, localRemote } from "../.harness/fixture";
 import { startPoint } from "../src/main/branches";
 import {
+  brief,
   checkRepository,
   diffSummary,
   hasOriginalWorktree,
@@ -214,8 +215,8 @@ test("the diff summary counts committed, uncommitted, untracked and binary chang
   writeFileSync(join(worktree, "fresh.txt"), "x\ny\n");
   writeFileSync(join(worktree, "fresh2.txt"), "z");
   const summary = await diffSummary(worktree, base);
-  assert.equal(summary.files.length, 3);
-  assert.equal(summary.more, 2);
+  assert.equal(summary.files.length, 5);
+  assert.equal(summary.more, 0);
   assert.deepEqual([summary.added, summary.removed], [8, 1]);
   assert.deepEqual(summary.paths, [
     "committed.txt",
@@ -342,10 +343,21 @@ test("the diff summary totals every committed, staged, unstaged and new file and
   assert.deepEqual(readFileSync(index), bytes);
   assert.equal(git(worktree, "status", "--porcelain"), status);
   assert.deepEqual(readdirSync(scratch), []);
-  assert.equal(summary.files.length, 3);
-  assert.equal(summary.more, 6);
+  assert.equal(summary.files.length, 9);
+  assert.equal(summary.more, 0);
   assert.equal(summary.paths.length, 9);
   assert.deepEqual([summary.added, summary.removed], [153, 1]);
+});
+
+test("the diff summary lists 1,000 files at most, and the short one three", async (t) => {
+  const { worktree, base } = await editingTask(t);
+  for (let n = 0; n < 1002; n++) writeFileSync(join(worktree, `new${n}.txt`), "x\n");
+  const summary = await diffSummary(worktree, base);
+  assert.deepEqual([summary.files.length, summary.more, summary.added], [1000, 2, 1002]);
+  assert.equal(summary.paths.length, 1002);
+  const short = brief(summary);
+  assert.deepEqual([short.files.length, short.more, short.added], [3, 999, 1002]);
+  assert.deepEqual(brief(short), short);
 });
 
 test("the diff summary counts a same-size rewrite made right after a commit", async (t) => {

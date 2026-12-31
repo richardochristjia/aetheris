@@ -890,8 +890,8 @@ export type StackEntry =
       taskId: string;
       /** The card whose key opened this record: Hide returns to it. */
       from?: string;
-      /** When a search result asked for the Cards tab. */
-      asked?: number;
+      /** A view asked for, and when. */
+      asked?: { at: number; view: "Cards" | "Changes" };
     };
 export type StackItem = Card | (StackEntry & { task?: TaskSummary });
 
@@ -900,7 +900,7 @@ export function openRecord(
   entries: StackEntry[],
   task: TaskSummary,
   from?: string,
-  asked?: number,
+  asked?: Extract<StackEntry, { kind: "record" }>["asked"],
 ): StackEntry[] {
   const id = `record:${task.id}`;
   const entry: StackEntry = {

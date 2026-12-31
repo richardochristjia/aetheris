@@ -5,12 +5,12 @@ import { build } from "esbuild";
 const offline = process.argv.includes("--fixture");
 const dist = offline ? "dist/offline" : "dist";
 await rm(dist, { recursive: true, force: true });
-// Tests must not reach the real menu bar or Dock.
+// Tests must not reach the real menu bar, Dock, editor, clipboard or Trash.
 const standIn = {
-  name: "attention-stand-in",
+  name: "desktop-stand-ins",
   setup(bundle) {
-    bundle.onResolve({ filter: /^\.\/attention$/ }, () => ({
-      path: join(import.meta.dirname, "../.harness/attention.ts"),
+    bundle.onResolve({ filter: /^\.\/(attention|desktop)$/ }, ({ path }) => ({
+      path: join(import.meta.dirname, `../.harness/${path.slice(2)}.ts`),
     }));
   },
 };

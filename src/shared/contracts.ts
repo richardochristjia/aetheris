@@ -206,6 +206,22 @@ export const taskDiff = z.strictObject({
 });
 export type TaskDiff = z.infer<typeof taskDiff>;
 
+export const changesRequest = z.strictObject({
+  taskId: z.uuid(),
+  /** Set when Changes is opened: only that reads Git again. */
+  opened: z.boolean().optional(),
+});
+export type ChangesRequest = z.infer<typeof changesRequest>;
+export interface ChangesReply extends Pick<TaskDiff, "files" | "more" | "added" | "removed"> {
+  worktree: { path: string; state: "here" | "missing" };
+}
+export const changeRequest = z.strictObject({
+  taskId: z.uuid(),
+  /** A file of the task's list; absent means the worktree itself. */
+  path: z.string().min(1).max(4096).optional(),
+});
+export type ChangeRequest = z.infer<typeof changeRequest>;
+
 export const cardKind = z.enum(["permission", "question", "plan", "reply", "end"]);
 export type CardKind = z.infer<typeof cardKind>;
 
@@ -317,6 +333,8 @@ export interface TaskSummary {
   conversation?: ConversationView;
   /** The live list's revision, once it has an entry. */
   actions?: number;
+  /** Counts up when the full list of changed files changes. */
+  changes?: number;
   diff?: TaskDiff;
   cards?: OpenCard[];
   saved?: SavedView;
@@ -387,7 +405,8 @@ export const repositoryActionPermissionWrite = z.strictObject({
 export type RepositoryActionPermissionWrite = z.infer<typeof repositoryActionPermissionWrite>;
 
 const generalSettingKey = z.enum(["focus", "crewLabels", "panels", "firstMateModel", "cardSize"]);
-export const settingKey = z.enum([...generalSettingKey.options, "workerModel"]);
+// `editor` is read here, but only the main process writes it: it names an app that gets started.
+export const settingKey = z.enum([...generalSettingKey.options, "workerModel", "editor"]);
 export type SettingKey = z.infer<typeof settingKey>;
 export const workerModelSetting = selection.nullable();
 export const settingWrite = z.discriminatedUnion("key", [
@@ -431,6 +450,12 @@ export interface DesktopBridge {
   hideCards(input: HideRequest): Promise<void>;
   listCards(taskId: string): Promise<CardRecord[]>;
   listActions(input: ActionsRequest): Promise<ActionsReply>;
+  listChanges(input: ChangesRequest): Promise<ChangesReply>;
+  /** The first time it asks which app to use. */
+  openChange(input: ChangeRequest): Promise<void>;
+  copyChange(input: ChangeRequest): Promise<void>;
+  /** Null when the dialog is cancelled. */
+  chooseEditor(): Promise<string | null>;
   findCards(query: string): Promise<CardMatch[]>;
   getDrafts(): Promise<Record<string, unknown>>;
   saveDraft(input: DraftWrite): Promise<void>;

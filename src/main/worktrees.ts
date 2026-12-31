@@ -230,6 +230,15 @@ async function ownStart(worktree: string, base: string, target?: string, signal?
   );
 }
 
+// The most files Changes lists.
+const FILE_LIMIT = 1000;
+
+/** The first three files, which is all a task list or a card's totals carry. */
+export function brief(diff: TaskDiff): TaskDiff {
+  const rest = Math.max(0, diff.files.length - 3);
+  return { ...diff, files: diff.files.slice(0, 3), more: diff.more + rest };
+}
+
 // Working tree against the task's own start: workers often edit without committing.
 export async function diffSummary(
   worktree: string,
@@ -257,8 +266,8 @@ export async function diffSummary(
       };
     });
   return {
-    files: files.slice(0, 3),
-    more: Math.max(0, files.length - 3),
+    files: files.slice(0, FILE_LIMIT),
+    more: Math.max(0, files.length - FILE_LIMIT),
     added: files.reduce((sum, file) => sum + file.added, 0),
     removed: files.reduce((sum, file) => sum + file.removed, 0),
     git: state,

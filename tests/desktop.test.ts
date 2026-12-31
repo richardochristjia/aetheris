@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { _electron as electron, type Locator, type Page } from "playwright";
 import sharp from "sharp";
 import type { Attention } from "../.harness/attention";
+import type { Desktop } from "../.harness/desktop";
 import { git, gitFixture, localRemote, threeRepositories } from "../.harness/fixture";
 import { alternateWorker, alternateWorkerLabel, erfQuestion } from "../.harness/providers";
 import { modelKey } from "../src/renderer/home/panels";
@@ -3055,6 +3056,102 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await app.close();
 });
 
+test("desktop: Changes lists every file, and Open in editor remembers the chosen app", async (t) => {
+  const { app, page, result, profile, button } = await deliverNotes(t, "Prepare changes");
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  const worktree = join(profile, "worktrees", task.id);
+  // Written after the turn's read: only opening Changes finds them.
+  for (const name of ["a", "b", "c", "d"]) writeFileSync(join(worktree, `${name}.md`), "x\n");
+  const desktop = () => app.evaluate(() => (globalThis as { desktop?: Desktop }).desktop);
+  const drive = (next: Partial<Desktop>) =>
+    app.evaluate(
+      (_, next) => Object.assign((globalThis as { desktop?: Desktop }).desktop as Desktop, next),
+      next,
+    );
+  const setting = () => page.evaluate(() => window.aetheris.getSetting("editor"));
+
+  await result.getByRole("button", { name: "Review changes" }).click();
+  const record = recordOf(page);
+  await record.getByRole("button", { name: "Changes", pressed: true }).waitFor();
+  await record.getByTitle("d.md").waitFor();
+  assert.equal(await record.locator(".hm-file-rows li").count(), 5);
+  await record.getByText(worktree, { exact: true }).waitFor();
+  await page.setViewportSize({ width: 960, height: 640 });
+  const fits = (locator: Locator) => locator.evaluate((el) => el.scrollWidth <= el.clientWidth);
+  const top = async (name: string) =>
+    Math.round((await record.getByRole("button", { name, exact: true }).boundingBox())?.y ?? 0);
+  assert.equal(await top("First Mate"), await top("Workflow"), "the views share one row");
+  assert.equal(await fits(record.locator(".switcher")), true);
+  assert.equal(await fits(record.locator(".hm-frame-body")), true);
+  // The paths keep their room beside the counts and buttons.
+  assert.ok(((await record.getByTitle("notes.txt").boundingBox())?.width ?? 0) > 150);
+  await capture("changes-record", page);
+
+  const open = (name: string) =>
+    record.getByRole("button", { name: `Open in editor: ${name}`, exact: true }).click();
+  const opened = async (count: number) => {
+    for (let i = 0; i < 100 && (await desktop())?.opened.length !== count; i++)
+      await page.waitForTimeout(50);
+    assert.equal((await desktop())?.opened.length, count);
+  };
+  await open("notes.txt");
+  await opened(1);
+  await open("a.md");
+  await opened(2);
+  const editor = "/Applications/Editor.app";
+  assert.deepEqual(await desktop().then((d) => [d?.asked, d?.opened]), [
+    1,
+    [
+      { app: editor, path: join(worktree, "notes.txt") },
+      { app: editor, path: join(worktree, "a.md") },
+    ],
+  ]);
+  assert.equal(await setting(), editor);
+
+  // The renderer can read the app, not name it.
+  await assert.rejects(
+    page.evaluate(() =>
+      window.aetheris.setSetting({ key: "editor" as "focus", value: "/tmp/Other.app" }),
+    ),
+    /Invalid setting/,
+  );
+  assert.equal(await setting(), editor);
+
+  // An app that cannot open the file is forgotten, and the next click asks again.
+  await drive({ broken: true });
+  await open("notes.txt");
+  await record.getByRole("alert").filter({ hasText: "Editor could not open it." }).waitFor();
+  assert.equal(await setting(), null);
+  await drive({ broken: false, choice: "" });
+  await open("notes.txt");
+  for (let i = 0; i < 100 && (await desktop())?.asked !== 2; i++) await page.waitForTimeout(50);
+  // A cancelled dialog opens nothing.
+  assert.deepEqual(await desktop().then((d) => [d?.asked, d?.opened.length]), [2, 2]);
+
+  await record.getByRole("button", { name: "Copy path: worktree" }).click();
+  await record.getByRole("status").filter({ hasText: "Path copied." }).waitFor();
+  await rm(join(worktree, "b.md"));
+  await record.getByRole("button", { name: "Copy path: b.md" }).click();
+  await record.getByRole("alert").filter({ hasText: "This file was deleted." }).waitFor();
+  assert.deepEqual((await desktop())?.copied, [worktree]);
+
+  // Hide returns to the card, whose own Changes tab lists the same files.
+  await button(/^Hide$/).click();
+  await result.getByRole("tab", { name: /Changes/ }).click();
+  await result.getByTitle("d.md").waitFor();
+  assert.equal(await result.locator(".hm-file-rows li").count(), 5);
+  await capture("changes-card", page);
+
+  await drive({ choice: "/Applications/Other.app" });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByText("Asked the first time").waitFor();
+  await settings.getByRole("button", { name: "Change editor" }).click();
+  await settings.getByText("Other", { exact: true }).waitFor();
+  assert.equal(await setting(), "/Applications/Other.app");
+  await capture("changes-settings", page);
+});
+
 test("desktop: a running task's Session shows the live strip and First Mate answers with chips", async (t) => {
   const { profile, project } = gitFixture(t);
   const { app, page, button } = await launchWorkflow(t, project, profile);
@@ -3552,7 +3649,7 @@ test("desktop: a hidden draft is paged back to, a record sits over it, record ta
   assert.equal(await page.locator(".hm-peek:visible").count(), 0);
   await page.getByRole("tab", { name: "Stack" }).click();
   await record.waitFor();
-  for (const name of ["Workflow", "Graph", "Session", "Cards", "First Mate"]) {
+  for (const name of ["Workflow", "Graph", "Session", "Changes", "Cards", "First Mate"]) {
     await record.getByRole("button", { name, exact: true }).click();
     assert.equal(
       await record.getByRole("button", { name, exact: true }).getAttribute("aria-pressed"),
