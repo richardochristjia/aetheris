@@ -40,16 +40,16 @@ Home groups decisions, running tasks and results. Open a task for its **Workflow
 
 A new card waits behind the one you have open; page to it when you are ready. For half a second after a card or its decision appears, clicks and Enter on it do nothing, so a press meant for the card before cannot approve something you have not read. Shortcuts (⌃ works in place of ⌘):
 
-| Keys        | Does                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------ |
-| ⌘1          | The open card's main button, such as Start, Approve plan or Allow                                                  |
-| ⌘2 to ⌘4    | Its other buttons in order, such as Deny or Decline; Discard, Show the card, Close as done and Drop task have none |
-| ⇧⌘[ and ⇧⌘] | Previous and next card                                                                                             |
-| ⇧⌘M         | Put the card aside, or hide a draft or task view                                                                   |
-| ⌘L          | Go to the message box                                                                                              |
-| ⌘,          | Open Settings                                                                                                      |
-| ⌘↵          | Start, from a proposal card                                                                                        |
-| ⌘K, ⌘O, ⌘.  | Search, register a repository on first run, hide or show the side rails                                            |
+| Keys        | Does                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------ |
+| ⌘1          | The open card's main button, such as Start, Approve plan or Allow                                                        |
+| ⌘2 to ⌘4    | Its other buttons in order, such as Deny or Decline; Discard, Show the card, Stop, Close as done and Drop task have none |
+| ⇧⌘[ and ⇧⌘] | Previous and next card                                                                                                   |
+| ⇧⌘M         | Put the card aside, or hide a draft or task view                                                                         |
+| ⌘L          | Go to the message box                                                                                                    |
+| ⌘,          | Open Settings                                                                                                            |
+| ⌘↵          | Start, from a proposal card                                                                                              |
+| ⌘K, ⌘O, ⌘.  | Search, register a repository on first run, hide or show the side rails                                                  |
 
 Hidden side rails stay hidden after a restart. **Show panels** at the top of Home brings them back, as does the **Side panels** switch under **Settings → Panels**.
 
