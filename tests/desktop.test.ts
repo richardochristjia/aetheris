@@ -3121,8 +3121,13 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await app.close();
 });
 
-// A [push] task with a `.env` that Git ignores: only the Trash can give it back.
-async function pushNotes(t: TestContext) {
+// A [push] task with a `.env` that Git ignores: only the Trash can give it back. `deliver` takes
+// another way to the push.
+async function pushNotes(
+  t: TestContext,
+  deliver = (page: Page, button: (name: string | RegExp) => Locator) =>
+    startFrom(page, button, "Prepare changes [push]", "claude", "ordinary"),
+) {
   const { profile, project } = gitFixture(t);
   const { teammate } = localRemote(project);
   appendFileSync(join(project, ".git/info/exclude"), ".env\n");
@@ -3131,7 +3136,7 @@ async function pushNotes(t: TestContext) {
     AETHERIS_FIXTURE_CLOSE_DELAY: "300",
   });
   page.setDefaultTimeout(20_000);
-  await startFrom(page, button, "Prepare changes [push]", "claude", "ordinary");
+  await deliver(page, button);
   const result = page.getByRole("article", { name: / result$/ });
   const head = (words: RegExp) => result.locator(".hm-card-head", { hasText: words });
   await head(/pushed · notes-/).waitFor();
@@ -3179,6 +3184,63 @@ test("desktop: a pushed task reads as merged, closes once you leave it and trash
   const section = record.getByRole("region", { name: "Worktree" });
   await section.getByText("The worktree was removed.").waitFor();
   assert.equal(await section.getByRole("button").count(), 0);
+  await app.close();
+});
+
+test("desktop: one task is followed, typed to, stopped, answered, merged, closed and trashed", async (t) => {
+  const walk = await pushNotes(t, async (page, button) => {
+    await startFrom(page, button, "Prepare changes [actions]", "claude", "ordinary");
+    await page.getByRole("article").getByText("The notes are updated.").waitFor();
+    await settled(page);
+    await showRecord(page);
+    const record = recordOf(page);
+    await record.getByRole("button", { name: "Session", exact: true }).click();
+    // Follow.
+    const live = record.getByRole("region", { name: "Live session" });
+    await live.getByText("npm test").waitFor();
+    await capture("walk-follow", page);
+    const answer = record.getByLabel("Reply to worker");
+    await answer.fill("[helper] Watch the notes");
+    await record.getByRole("button", { name: "Send reply" }).click();
+    // Type, once taken and once left waiting.
+    const box = record.getByLabel("Message the worker");
+    // The composer comes with the new turn, and that restarts the half-second guard.
+    await box.waitFor();
+    await settled(page);
+    await box.fill("Check the dates");
+    await box.press("Enter");
+    await live.getByText("Check the dates", { exact: true }).waitFor();
+    await box.fill("[later] Keep the archive");
+    await box.press("Enter");
+    await record.getByRole("list", { name: "Waiting lines" }).getByText("[later]").waitFor();
+    await capture("walk-type", page);
+    // Stop, and reply.
+    await record.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.waitForFunction(
+      (field) => (field as HTMLTextAreaElement).value === "[later] Keep the archive",
+      await answer.elementHandle(),
+    );
+    await capture("walk-stopped", page);
+    await answer.fill("[push] Deliver the notes");
+    await settled(page);
+    await record.getByRole("button", { name: "Send reply" }).click();
+    // The result waits behind the record.
+    await button(/^Hide$/).click();
+  });
+  const { app, page, task, worktree, trashed, result, merge, leave } = walk;
+  await capture("walk-pushed", page);
+  await merge();
+  await capture("walk-merged", page);
+  await leave();
+  await result.waitFor({ state: "detached" });
+  await until(page, ([done]) => done.state === "completed" && !!done.removed);
+  assert.equal(readFileSync(join(trashed, ".env"), "utf8"), "PIN=1234");
+  assert.equal(existsSync(worktree), false);
+  const record = recordOf(page);
+  if (!(await record.isVisible())) await showRecord(page);
+  await record.getByRole("button", { name: "Session", exact: true }).click();
+  await record.getByText(`Its worktree is in the Trash, in the folder ${task.id}.`).waitFor();
+  await capture("walk-closed", page);
   await app.close();
 });
 
