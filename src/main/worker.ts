@@ -54,6 +54,7 @@ export type Command =
   | { type: "list-changes"; input: ChangesRequest }
   | { type: "change-path"; input: ChangeRequest }
   | { type: "set-editor"; app: string | null }
+  | { type: "trashed"; taskId: string; error?: string }
   | { type: "find-cards"; query: string }
   | { type: "get-drafts" }
   | { type: "save-draft"; input: DraftWrite }
@@ -89,6 +90,7 @@ export type Results = {
   "list-changes": ChangesReply;
   "change-path": string;
   "set-editor": undefined;
+  trashed: undefined;
   "find-cards": CardMatch[];
   "get-drafts": Record<string, unknown>;
   "save-draft": undefined;
@@ -108,6 +110,8 @@ export type Results = {
 };
 export type Request = { id: number; command: Command };
 export type Reply = { id: number; result: Results[keyof Results] } | { id: number; error: string };
+/** What the worker asks main to do, which answers with a `trashed` command. */
+export type TrashRequest = { trash: { id: string; path: string } };
 
 // A refused folder is an answer: the main process shows its own box for it.
 function refused(error: unknown) {
@@ -140,7 +144,14 @@ export function runWorker(profile: string, adapters: SessionAdapter[], options?:
     process.parentPort.postMessage("changed");
     look();
   };
-  const runner = new TaskRunner(profile, adapters, changed, options);
+  // Only main can move a folder to the Trash.
+  const trashing = new Map<string, (error?: string) => void>();
+  const trash = (id: string, path: string) =>
+    new Promise<void>((resolve, reject) => {
+      trashing.set(id, (error) => (error === undefined ? resolve() : reject(new Error(error))));
+      process.parentPort.postMessage({ trash: { id, path } } satisfies TrashRequest);
+    });
+  const runner = new TaskRunner(profile, adapters, changed, { ...options, trash });
   look();
 
   function handle(command: Command) {
@@ -200,6 +211,10 @@ export function runWorker(profile: string, adapters: SessionAdapter[], options?:
         return runner.changePath(command.input);
       case "set-editor":
         return runner.setEditor(command.app);
+      case "trashed":
+        trashing.get(command.taskId)?.(command.error);
+        trashing.delete(command.taskId);
+        return undefined;
       case "find-cards":
         return runner.findCards(command.query);
       case "get-drafts":

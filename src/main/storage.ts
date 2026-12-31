@@ -391,6 +391,7 @@ export class TaskStore {
       .prepare(`SELECT t.repositoryId, t.base, t.backend, t.provider, t.account, t.model, t.answer, t.state
       FROM tasks t JOIN repositories r ON r.id = t.repositoryId
       WHERE t.id = ? AND t.generation = ? AND t.readOnly = 1 AND t.state IN ('active', 'awaiting-input', 'interrupted', 'failed')
+        AND t.worktreeState IS NULL
         AND length(trim(t.answer)) > 0`)
       .get(taskId, generation);
     const source = row && findingsRow.parse(row);
@@ -441,8 +442,8 @@ export class TaskStore {
         .prepare(`UPDATE tasks SET readOnly = 0, brief = $brief, mode = $mode, backend = $backend,
         provider = $provider, account = $account, model = $model, generation = generation + 1,
         sessionRef = NULL, workflow = NULL, answerAttachmentId = NULL, state = 'starting',
-        endedAt = NULL
-        WHERE id = $id AND generation = $expected AND readOnly = 1
+        endedAt = NULL, kept = NULL
+        WHERE id = $id AND generation = $expected AND readOnly = 1 AND worktreeState IS NULL
           AND state IN ('active', 'awaiting-input', 'interrupted', 'failed', 'stopped')
           AND length(trim(answer)) > 0`)
         .run({
@@ -502,6 +503,21 @@ export class TaskStore {
       .prepare("UPDATE tasks SET mergedAt = ? WHERE id = ? AND tip = ? AND mergedAt IS NULL")
       .run(Date.now(), id, tip);
     return result.changes === 1;
+  }
+
+  /** Where the worktree is on its way to the Trash, and why it stayed. */
+  saveRemoval(id: string, state: Delivery["worktreeState"] | null, kept: string | null = null) {
+    this.db
+      .prepare("UPDATE tasks SET worktreeState = ?, kept = ? WHERE id = ?")
+      .run(state ?? null, kept, id);
+  }
+
+  /** The tasks whose removal a quit or a crash cut off. */
+  removing(): string[] {
+    return this.db
+      .prepare("SELECT id FROM tasks WHERE worktreeState = 'removing'")
+      .all()
+      .map((row) => z.uuid().parse(row.id));
   }
 
   saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
@@ -568,7 +584,8 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
-        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId, t.target, t.startedFrom, t.mergedAt,
+        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId, t.target, t.startedFrom, t.mergedAt, t.worktreeState,
+        t.kept,
         (SELECT json_group_array(json(a.metadata) ORDER BY a.position)
           FROM attachments a WHERE a.taskId = t.id) AS attachments,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
@@ -589,13 +606,16 @@ export class TaskStore {
           target,
           startedFrom,
           mergedAt,
+          worktreeState,
+          kept,
           ...row
         }) => {
           const result: TaskSummary = summary.parse(row);
           if (typeof originTaskId === "string") result.originTaskId = originTaskId;
           if (typeof attachments === "string" && attachments !== "[]")
             result.attachments = attachmentSet.parse(JSON.parse(attachments));
-          if (canRecover(result.state))
+          // A worktree on its way to the Trash, or in it, is nothing to continue in.
+          if (canRecover(result.state) && !worktreeState)
             result.recovery = reference(sessionRef, result.backend)
               ? "try-resume"
               : "missing-reference";
@@ -617,6 +637,8 @@ export class TaskStore {
             };
           if (typeof mergedAt === "number" && typeof target === "string")
             result.merged = shortBranch(target);
+          if (worktreeState === "removed") result.removed = true;
+          if (typeof kept === "string") result.kept = kept;
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
           return result;

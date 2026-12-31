@@ -29,8 +29,9 @@ import {
 } from "../shared/contracts";
 import type { Waiting } from "../shared/waiting";
 import { bounce, comeForward, inFront, leave, onFront, showCount } from "./attention";
-import { chooseApp, copy, openWith } from "./desktop";
-import type { Command, Reply, Request, Results } from "./worker";
+import { chooseApp, copy, openWith, trash } from "./desktop";
+import { isTaskFolder } from "./task-folder";
+import type { Command, Reply, Request, Results, TrashRequest } from "./worker";
 
 const page = join(import.meta.dirname, "../renderer/index.html");
 
@@ -81,8 +82,9 @@ function startWorker(onChanged: () => void, onWaiting: (next: Waiting) => void) 
   let nextId = 0;
   let exited = false;
   const pending = new Map<number, (reply: Reply) => void>();
-  child.on("message", (reply: Reply | { waiting: Waiting } | "changed") => {
+  child.on("message", (reply: Reply | TrashRequest | { waiting: Waiting } | "changed") => {
     if (reply === "changed") onChanged();
+    else if ("trash" in reply) void trashWorktree(reply.trash);
     else if ("waiting" in reply) onWaiting(reply.waiting);
     else pending.get(reply.id)?.(reply);
   });
@@ -92,6 +94,19 @@ function startWorker(onChanged: () => void, onWaiting: (next: Waiting) => void) 
     onWaiting({ tasks: 0, cards: [] });
     for (const [id, done] of pending) done({ id, error: "Local worker stopped." });
   });
+
+  // Also while quitting: the worker waits for the answer before it closes its store.
+  async function trashWorktree({ id, path }: TrashRequest["trash"]) {
+    let error: string | undefined;
+    try {
+      if (!(await isTaskFolder(app.getPath("userData"), id, path)))
+        throw new Error("That folder is not this task's worktree.");
+      await trash(path);
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : String(failure);
+    }
+    await request({ type: "trashed", taskId: id, error }).catch(() => {});
+  }
 
   function request<C extends Command>(command: C): Promise<Results[C["type"]]> {
     return new Promise((resolve, reject) => {

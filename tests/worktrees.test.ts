@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -9,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -16,6 +18,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { git, gitFixture, localRemote } from "../.harness/fixture";
 import { startPoint } from "../src/main/branches";
+import { isTaskFolder } from "../src/main/task-folder";
 import {
   brief,
   checkRepository,
@@ -648,4 +651,27 @@ test("Start Git Here commits only in an empty folder, with no identity or signin
   const failed = join(dirname(profile), "failed");
   mkdirSync(failed);
   assert.match((await initRepository(failed)) ?? "", /^The first commit failed/);
+});
+
+test("main trashes only a task's own folder, with no link on the way", async (t) => {
+  const { profile } = gitFixture(t);
+  const [id, other] = [randomUUID(), randomUUID()];
+  const worktrees = join(profile, "worktrees");
+  mkdirSync(join(worktrees, other), { recursive: true });
+  const path = join(worktrees, id);
+  assert.equal(await isTaskFolder(profile, id, path), false, "missing");
+  mkdirSync(path);
+  assert.equal(await isTaskFolder(profile, id, path), true);
+  assert.equal(await isTaskFolder(profile, id, join(worktrees, other)), false, "another task's");
+  assert.equal(await isTaskFolder(profile, id, `${path}/`), false);
+  mkdirSync(join(worktrees, "notes"));
+  assert.equal(await isTaskFolder(profile, "notes", join(worktrees, "notes")), false);
+  assert.equal(await isTaskFolder(profile, "..", profile), false);
+  // A link to another task's folder sits directly in `worktrees/` all the same.
+  rmSync(path, { recursive: true });
+  symlinkSync(join(worktrees, other), path);
+  assert.equal(await isTaskFolder(profile, id, path), false, "a linked folder");
+  renameSync(worktrees, join(profile, "moved"));
+  symlinkSync(join(profile, "moved"), worktrees);
+  assert.equal(await isTaskFolder(profile, other, join(worktrees, other)), false, "linked parent");
 });

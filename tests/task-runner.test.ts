@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
@@ -2597,14 +2598,18 @@ test("merged work keeps its full list after a restart and on a later report", as
 
 // Editing tasks on a remote's `main`, a teammate who merges like its host, and what was saved.
 // By default no merged task closes within a test.
-async function delivering(t: Parameters<typeof gitFixture>[0], closeDelay = 60_000) {
+async function delivering(
+  t: Parameters<typeof gitFixture>[0],
+  closeDelay = 60_000,
+  host: Host = {},
+) {
   let context!: SessionContext;
   const fx = await onWorkingBranch(
     t,
     async (_spec, ctx) => {
       context = ctx;
     },
-    { closeDelay },
+    { closeDelay, ...host },
   );
   const { profile, project, teammate, runner, request } = fx;
   t.after(() => runner.shutdown().catch(() => {}));
@@ -2642,7 +2647,7 @@ async function delivering(t: Parameters<typeof gitFixture>[0], closeDelay = 60_0
 }
 
 // A `git` that holds its first `merge-tree` until the test lets it go.
-function heldMergeTree(t: Parameters<typeof gitFixture>[0], root: string) {
+function heldGit(t: Parameters<typeof gitFixture>[0], root: string, words = "merge-tree") {
   const bin = join(root, "bin");
   const reached = join(root, "reached");
   const release = join(root, "release");
@@ -2651,7 +2656,7 @@ function heldMergeTree(t: Parameters<typeof gitFixture>[0], root: string) {
   writeFileSync(
     join(bin, "git"),
     `#!/bin/sh
-case " $* " in *" merge-tree "*)
+case " $* " in *" ${words} "*)
   : > '${reached}'
   while [ -d '${bin}' ] && [ ! -e '${release}' ]; do sleep 0.05; done;;
 esac
@@ -2751,7 +2756,7 @@ test("a commit saved while a pass compares the old one is not marked merged", as
   fx.commit(id, "work");
   fx.push(id, "work");
   fx.merge("work", "--squash");
-  const held = heldMergeTree(t, fx.profile);
+  const held = heldGit(t, fx.profile);
   const pass = fx.runner.checkMerges();
   await until(held.reached);
   const next = fx.commit(id, "more");
@@ -2832,8 +2837,8 @@ function holdTip(runner: TaskRunner) {
 }
 
 // A task whose work is pushed, merged by a merge commit, and found.
-async function mergedTask(t: Parameters<typeof gitFixture>[0], closeDelay?: number) {
-  const fx = await delivering(t, closeDelay);
+async function mergedTask(t: Parameters<typeof gitFixture>[0], closeDelay?: number, host?: Host) {
+  const fx = await delivering(t, closeDelay, host);
   const id = await fx.start("Deliver");
   fx.commit(id, "work");
   fx.push(id, "work");
@@ -3229,4 +3234,365 @@ test("every sign of life starts the wait of a merged task over, a pass does not"
     closer.armClose(id);
   }
   t.mock.timers.reset();
+});
+
+// A Trash beside the worktrees folder, so what went there can be read.
+const binned = (path: string) => join(path, "..", "..", `trashed-${basename(path)}`);
+const toBin = async (_id: string, path: string) => renameSync(path, binned(path));
+
+const registered = (project: string, path: string) =>
+  git(project, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${path}`);
+
+// Git ignores the `.env`: only the Trash can give it back.
+function addSecret(project: string, path: string) {
+  appendFileSync(join(project, ".git/info/exclude"), ".env\n.claude/\n");
+  writeFileSync(join(path, ".env"), "PIN=1234");
+}
+
+// Tasks that were dropped, which the button may remove.
+async function dropping(t: Parameters<typeof gitFixture>[0], trash = toBin) {
+  const trashed = mock.fn(trash);
+  const fx = await delivering(t, 60_000, { trash: trashed });
+  return {
+    ...fx,
+    trashed,
+    async drop(brief = "Deliver") {
+      const id = await fx.start(brief);
+      const path = fx.worktree(id);
+      addSecret(fx.project, path);
+      await fx.runner.close({ taskId: id, generation: 1, outcome: "drop" });
+      return { id, path };
+    },
+    row: (id: string) => {
+      const db = new DatabaseSync(join(fx.profile, "tasks", "state.sqlite"), { readOnly: true });
+      const row = db.prepare("SELECT worktreeState, kept FROM tasks WHERE id = ?").get(id);
+      db.close();
+      return { ...row };
+    },
+    write(sql: string, ...values: string[]) {
+      const db = new DatabaseSync(join(fx.profile, "tasks", "state.sqlite"));
+      db.prepare(sql).run(...values);
+      db.close();
+    },
+  };
+}
+
+test("a worktree that would lose work stays, and the button says why", async (t) => {
+  const fx = await dropping(t);
+  const { project } = fx;
+  const gitDir = (path: string) => git(path, "rev-parse", "--absolute-git-dir");
+  async function stays(why: RegExp, change: (path: string, id: string) => unknown) {
+    const { id, path } = await fx.drop();
+    await change(path, id);
+    assert.match((await fx.runner.removeWorktree(id)) ?? "removed", why);
+    assert.equal(existsSync(join(path, ".env")), true);
+    // The button answers in place and writes nothing.
+    assert.deepEqual(fx.row(id), { worktreeState: null, kept: null });
+  }
+  const goes = async (change: (path: string) => unknown) => {
+    const { id, path } = await fx.drop();
+    await change(path);
+    assert.equal(await fx.runner.removeWorktree(id), undefined);
+    assert.equal(existsSync(path), false);
+    assert.equal(readFileSync(join(binned(path), ".env"), "utf8"), "PIN=1234");
+    assert.equal(registered(project, path), false);
+  };
+  const commit = (path: string) => {
+    writeFileSync(join(path, "work.txt"), "work");
+    git(path, "add", "work.txt");
+    git(path, "commit", "-qm", "Work");
+  };
+  const edit = (path: string) => writeFileSync(join(path, "notes.txt"), "edited");
+
+  await stays(/not committed/, edit);
+  await stays(/not committed/, (path) => writeFileSync(join(path, "new.txt"), "new"));
+  for (const flag of ["--assume-unchanged", "--skip-worktree"])
+    await stays(/skip changes/, (path) => {
+      git(path, "update-index", flag, "notes.txt");
+      edit(path);
+    });
+  await stays(/locked/, (path) => git(project, "worktree", "lock", path));
+  await stays(/paused rebase/, (path) => {
+    assert.throws(() => git(path, "rebase", "-q", "--exec", "false", "HEAD~1"));
+  });
+  for (const name of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"])
+    await stays(/paused rebase, merge/, (path) => writeFileSync(join(gitDir(path), name), ""));
+  await stays(/another worktree/, (path) =>
+    git(project, "worktree", "add", "-q", "--detach", join(path, ".claude", "worktrees", "x")),
+  );
+  await stays(/registered repository/, (path) => fx.runner.registerRepository(path));
+  await stays(/commits on no branch/, (path) => {
+    git(path, "checkout", "-q", "--detach");
+    commit(path);
+  });
+  await stays(/not pushed/, commit);
+  await stays(/Git could not check it: /, (path) =>
+    writeFileSync(join(gitDir(path), "index"), "broken"),
+  );
+  await stays(/Original worktree unavailable/, (path) =>
+    writeFileSync(join(gitDir(path), "gitdir"), "/elsewhere/.git\n"),
+  );
+
+  // Untouched, detached on a branch, or pushed: nothing is lost.
+  await goes(() => {});
+  await goes((path) => git(path, "checkout", "-q", "--detach"));
+  await goes((path) => {
+    git(path, "update-index", "--skip-worktree", "notes.txt");
+    rmSync(join(path, "notes.txt"));
+  });
+  await goes((path) => {
+    commit(path);
+    git(path, "push", "-q", "origin", "HEAD:refs/heads/pushed");
+  });
+});
+
+test("work that is in a local target counts as safe", async (t) => {
+  const fx = await dropping(t);
+  git(fx.project, "branch", "release", "main");
+  const id = (await fx.runner.startTask({ ...fx.request, base: "release", brief: "Fix" })).id;
+  await nextTurn();
+  const path = fx.worktree(id);
+  writeFileSync(join(path, "work.txt"), "work");
+  git(path, "add", "work.txt");
+  git(path, "commit", "-qm", "Work");
+  await fx.runner.close({ taskId: id, generation: 1, outcome: "done" });
+  assert.match((await fx.runner.removeWorktree(id)) ?? "removed", /not pushed/);
+  git(fx.project, "branch", "-f", "release", fx.head(id));
+  assert.equal(await fx.runner.removeWorktree(id), undefined);
+});
+
+test("a submodule's own repository keeps the worktree", async (t) => {
+  const fx = await dropping(t);
+  const allow = ["-c", "protocol.file.allow=always"];
+  git(fx.project, ...allow, "submodule", "add", "-q", fx.remote, "sub");
+  git(fx.project, "commit", "-qm", "Submodule", "--", ".gitmodules", "sub");
+  git(fx.project, "push", "-q", "origin", "main");
+  const id = await fx.start("Deliver");
+  git(fx.worktree(id), ...allow, "submodule", "update", "-q", "--init");
+  await fx.runner.close({ taskId: id, generation: 1, outcome: "drop" });
+  assert.equal(git(fx.worktree(id), "status", "--porcelain"), "");
+  assert.match((await fx.runner.removeWorktree(id)) ?? "removed", /submodule repositories/);
+  assert.equal(fx.trashed.mock.callCount(), 0);
+});
+
+test("Close and Drop keep the worktree, and the button takes an ended one once", async (t) => {
+  const fx = await dropping(t);
+  const open = await fx.start("Open");
+  assert.match((await fx.runner.removeWorktree(open)) ?? "removed", /This task changed/);
+  await fx.runner.close({ taskId: open, generation: 1, outcome: "done" });
+  const { id, path } = await fx.drop();
+  await fx.runner.checkMerges();
+  assert.equal(fx.trashed.mock.callCount(), 0);
+  assert.equal(taskOf(fx.runner, id).recovery, "try-resume");
+
+  const both = await Promise.all([fx.runner.removeWorktree(id), fx.runner.removeWorktree(id)]);
+  assert.deepEqual(both.sort(), ["This task changed. Try again.", undefined]);
+  assert.equal(fx.trashed.mock.callCount(), 1);
+  assert.deepEqual(fx.trashed.mock.calls[0].arguments, [id, path]);
+  assert.deepEqual(fx.row(id), { worktreeState: "removed", kept: null });
+  const task = taskOf(fx.runner, id);
+  assert.equal(task.removed, true);
+  assert.equal(task.recovery, undefined);
+  await assert.rejects(
+    fx.runner.resume({ taskId: id, generation: 1 }),
+    /This task's worktree was removed/,
+  );
+  assert.equal(taskOf(fx.runner, id).generation, 1);
+});
+
+test("Continue clears why a worktree stayed, and one during the check keeps it", async (t) => {
+  const fx = await dropping(t);
+  const { id, path } = await fx.drop();
+  fx.write("UPDATE tasks SET kept = 'Old reason' WHERE id = ?", id);
+  assert.equal(taskOf(fx.runner, id).kept, "Old reason");
+  const held = heldGit(t, join(fx.profile, ".."), "ls-files -v");
+  const removal = fx.runner.removeWorktree(id);
+  await until(held.reached);
+  await fx.runner.resume({ taskId: id, generation: 1 });
+  held.release();
+  assert.equal(await removal, "This task changed. Try again.");
+  assert.equal(fx.trashed.mock.callCount(), 0);
+  assert.equal(existsSync(join(path, ".env")), true);
+  assert.equal(taskOf(fx.runner, id).kept, undefined);
+});
+
+test("a Trash that refuses, or moves nothing, leaves the worktree whole", async (t) => {
+  let refuse = true;
+  const fx = await dropping(t, async () => {
+    if (refuse) throw new Error("The Trash refused.");
+  });
+  const { id, path } = await fx.drop();
+  for (const why of ["The Trash refused.", "The folder is still there."]) {
+    assert.equal(await fx.runner.removeWorktree(id), `The Trash did not take it: ${why}`);
+    assert.equal(readFileSync(join(path, ".env"), "utf8"), "PIN=1234");
+    assert.equal(registered(fx.project, path), true);
+    assert.deepEqual(fx.row(id), { worktreeState: null, kept: null });
+    assert.equal(taskOf(fx.runner, id).recovery, "try-resume");
+    refuse = false;
+  }
+});
+
+test("a removal that a crash cut off is finished or cleared at the next launch", async (t) => {
+  const fx = await dropping(t);
+  const moved = await fx.drop();
+  const stayed = await fx.drop();
+  await fx.runner.shutdown();
+  for (const { id } of [moved, stayed])
+    fx.write("UPDATE tasks SET worktreeState = 'removing' WHERE id = ?", id);
+  await toBin(moved.id, moved.path);
+  const second = new TaskRunner(fx.profile, [offlineAdapter("pi")]);
+  t.after(() => second.shutdown().catch(() => {}));
+  await until(() => fx.row(stayed.id).worktreeState === null);
+  await until(() => fx.row(moved.id).worktreeState === "removed");
+  assert.equal(registered(fx.project, moved.path), false);
+  assert.equal(registered(fx.project, stayed.path), true);
+  assert.equal(readFileSync(join(stayed.path, ".env"), "utf8"), "PIN=1234");
+});
+
+test("a quit waits for the Trash, and a quit during the check removes nothing", async (t) => {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fx = await dropping(t, async (id, path) => {
+    await hold;
+    await toBin(id, path);
+  });
+  const first = await fx.drop();
+  const second = await fx.drop();
+  const removal = fx.runner.removeWorktree(first.id);
+  await until(() => fx.trashed.mock.callCount() === 1);
+  assert.equal(fx.row(first.id).worktreeState, "removing");
+  const held = heldGit(t, join(fx.profile, ".."), "ls-files -v");
+  const checking = assert.rejects(fx.runner.removeWorktree(second.id), /shutting down/);
+  await until(held.reached);
+  let down = false;
+  const shutdown = fx.runner.shutdown().then(() => {
+    down = true;
+  });
+  await checking;
+  await sleep(50);
+  assert.equal(down, false);
+  release();
+  await removal;
+  await shutdown;
+  assert.equal(fx.row(first.id).worktreeState, "removed");
+  assert.equal(registered(fx.project, first.path), false);
+  assert.deepEqual(fx.row(second.id), { worktreeState: null, kept: null });
+  assert.equal(fx.trashed.mock.callCount(), 1);
+});
+
+test("a question task whose worktree is removed offers no findings", async (t) => {
+  const fx = cardFixture(t);
+  fx.scenario(async (context) => {
+    context.emit({ type: "text", text: "The answer." });
+  });
+  let runner = await fx.launch();
+  const id = await fx.start("Ask", true);
+  assert.ok(taskOf(runner, id).findings);
+  await runner.shutdown();
+  const db = new DatabaseSync(join(fx.profile, "tasks", "state.sqlite"));
+  db.prepare("UPDATE tasks SET worktreeState = 'removed' WHERE id = ?").run(id);
+  db.close();
+  runner = await fx.launch();
+  assert.equal(taskOf(runner, id).findings, undefined);
+  assert.equal(taskOf(runner, id).recovery, undefined);
+});
+
+// A merged task with a `.env` in its worktree and a Trash for it.
+async function removableMerge(t: Parameters<typeof gitFixture>[0], trash = toBin) {
+  const trashed = mock.fn(trash);
+  const fx = await mergedTask(t, undefined, { trash: trashed });
+  const path = fx.worktree(fx.id);
+  addSecret(fx.project, path);
+  await fx.found();
+  const row = () => {
+    const db = new DatabaseSync(join(fx.profile, "tasks", "state.sqlite"), { readOnly: true });
+    const found = db.prepare("SELECT worktreeState, kept FROM tasks WHERE id = ?").get(fx.id);
+    db.close();
+    return { ...found };
+  };
+  return { ...fx, path, trashed, row };
+}
+
+test("T9: a task that closes itself sends its worktree to the Trash", async (t) => {
+  const fx = await removableMerge(t);
+  const branch = git(fx.path, "symbolic-ref", "--short", "HEAD");
+  await fx.closes();
+  assert.equal(existsSync(fx.path), false);
+  assert.equal(readFileSync(join(binned(fx.path), ".env"), "utf8"), "PIN=1234");
+  assert.equal(registered(fx.project, fx.path), false);
+  assert.ok(git(fx.project, "rev-parse", "--verify", `refs/heads/${branch}`));
+  assert.deepEqual(fx.row(), { worktreeState: "removed", kept: null });
+  assert.equal(fx.task().removed, true);
+  assert.equal(fx.task().kept, undefined);
+});
+
+test("T7: a merged task with an uncommitted edit closes and says why it stayed", async (t) => {
+  const fx = await removableMerge(t);
+  writeFileSync(join(fx.path, "work.txt"), "edited");
+  await fx.closes();
+  assert.equal(fx.trashed.mock.callCount(), 0);
+  assert.equal(readFileSync(join(fx.path, "work.txt"), "utf8"), "edited");
+  assert.equal(fx.task().kept, "It has changes that are not committed.");
+  assert.equal(fx.task().removed, undefined);
+  // The next launch still says it.
+  await fx.runner.shutdown();
+  const second = new TaskRunner(fx.profile, [offlineAdapter("pi")]);
+  t.after(() => second.shutdown().catch(() => {}));
+  assert.equal(taskOf(second, fx.id).kept, "It has changes that are not committed.");
+});
+
+test("T7: a commit made while the session ends keeps the worktree", async (t) => {
+  const fx = await removableMerge(t);
+  const { sessions } = closerOf(fx.runner);
+  const stop = sessions.stop.bind(sessions);
+  sessions.stop = async (key) => {
+    fx.commit(fx.id, "late");
+    await stop(key);
+  };
+  await fx.closes();
+  assert.equal(fx.trashed.mock.callCount(), 0);
+  assert.equal(existsSync(join(fx.path, "late.txt")), true);
+  assert.equal(fx.task().kept, "It has commits that are not pushed.");
+});
+
+test("T7: a newer tip saved during the check keeps a merged task's worktree", async (t) => {
+  const fx = await removableMerge(t);
+  const held = heldGit(t, join(fx.profile, ".."), "ls-files -v");
+  const closing = fx.closes();
+  await until(held.reached);
+  // As a pass that began while the task was still open would.
+  const { store } = fx.runner as unknown as { store: TaskStore };
+  store.saveTip(fx.id, git(fx.project, "rev-parse", "HEAD"));
+  held.release();
+  await closing;
+  assert.equal(fx.trashed.mock.callCount(), 0);
+  assert.equal(fx.task().kept, "It has commits that are not pushed.");
+});
+
+test("T7: a commit that no read has saved still keeps a merged task's worktree", async (t) => {
+  const fx = await removableMerge(t);
+  const held = heldGit(t, join(fx.profile, ".."), "ls-files -v");
+  const closing = fx.closes();
+  // The check has passed `status` and not yet read `HEAD`.
+  await until(held.reached);
+  fx.commit(fx.id, "late");
+  held.release();
+  await closing;
+  assert.equal(fx.trashed.mock.callCount(), 0);
+  assert.equal(existsSync(join(fx.path, "late.txt")), true);
+  assert.equal(fx.task().kept, "It has commits that are not pushed.");
+  // Still marked merged: only the check of `HEAD` itself kept it.
+  assert.equal(typeof fx.saved(fx.id).mergedAt, "number");
+});
+
+test("a refused Trash is named on a merged task", async (t) => {
+  const fx = await removableMerge(t, async () => {
+    throw new Error("The Trash refused.");
+  });
+  await fx.closes();
+  assert.equal(existsSync(join(fx.path, ".env")), true);
+  assert.equal(registered(fx.project, fx.path), true);
+  assert.equal(fx.task().kept, "The Trash did not take it: The Trash refused.");
 });
