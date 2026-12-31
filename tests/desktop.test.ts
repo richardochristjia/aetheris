@@ -3056,6 +3056,44 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await app.close();
 });
 
+test("desktop: a pushed task reads as merged and closes once you leave it", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { teammate } = localRemote(project);
+  const { app, page, button } = await launchWorkflow(t, project, profile, {
+    AETHERIS_FIXTURE_MERGE_EVERY: "3000",
+    AETHERIS_FIXTURE_CLOSE_DELAY: "300",
+  });
+  page.setDefaultTimeout(20_000);
+  await startFrom(page, button, "Prepare changes [push]", "claude", "ordinary");
+  const result = page.getByRole("article", { name: / result$/ });
+  const head = (words: RegExp) => result.locator(".hm-card-head", { hasText: words });
+  await head(/pushed · notes-/).waitFor();
+  const [task] = await page.evaluate(() => window.aetheris.listTasks());
+
+  git(teammate, "fetch", "-q", "origin");
+  git(teammate, "merge", "-q", "--no-ff", `origin/notes-${task.id}`);
+  git(teammate, "push", "-q", "origin", "main");
+  await head(/merged into main/).waitFor();
+  // Ten times the wait: a card on show keeps its task open.
+  await page.waitForTimeout(3000);
+  const [shown] = await page.evaluate(() => window.aetheris.listTasks());
+  assert.notEqual(shown.state, "completed");
+  assert.equal(await result.count(), 1);
+
+  // The user goes to the browser.
+  await app.evaluate(() =>
+    (globalThis as unknown as { attention: Attention }).attention.activate(false),
+  );
+  await result.waitFor({ state: "detached" });
+  await until(page, ([done]) => done.state === "completed");
+  await page.getByText(`${crewNames[task.crew]}'s work was merged`).waitFor();
+  await showRecord(page);
+  const record = page.getByRole("region", { name: "Task details" });
+  await record.getByText("Merged into main.").waitFor();
+  await record.getByRole("button", { name: "Changes", exact: true }).click();
+  await record.getByText("notes.txt").first().waitFor();
+});
+
 test("desktop: Changes lists every file, and Open in editor remembers the chosen app", async (t) => {
   const { app, page, result, profile, button } = await deliverNotes(t, "Prepare changes");
   const [task] = await page.evaluate(() => window.aetheris.listTasks());

@@ -650,6 +650,7 @@ export function CardBody({
                 ) : (
                   <span className="hm-amber">{head}</span>
                 )}
+                {card.kind !== "result" && card.task.merged && ` · merged into ${card.task.merged}`}
                 {api.revised && " · revised"}
                 {step && step.total > 1 && (
                   <>

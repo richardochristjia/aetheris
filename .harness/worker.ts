@@ -158,6 +158,16 @@ const forge: Scenario = async (spec, context, text) => {
     context.emit({ type: "text", text: "The notes are updated." });
     return;
   }
+  // [push] delivers a branch with one commit to the repository's local remote, and stays idle.
+  if (spec.role === "worker" && text.includes("[push]")) {
+    const branch = `notes-${spec.taskId}`;
+    git(spec.worktree, "switch", "-qc", branch);
+    await writeFile(join(spec.worktree, "notes.txt"), "Updated notes\n");
+    git(spec.worktree, "commit", "-qm", "Update notes", "--", "notes.txt");
+    git(spec.worktree, "push", "-q", "origin", branch);
+    context.emit({ type: "text", text: "The notes are pushed." });
+    return;
+  }
   // [permissions] asks for three commands at once, then one more, and says what was allowed.
   if (spec.role === "worker" && text.includes("[permissions]")) {
     const ask = async (id: string, command: string) => {
@@ -357,10 +367,16 @@ function withAttachments(fallback: Scenario): Scenario {
   };
 }
 
-runWorker(process.argv[2], [
+const adapters = [
   stoppableAdapter("pi", withAttachments(forge)),
   stoppableAdapter("claude", withAttachments(forge)),
   offlineAdapter("antigravity", async (_spec, context, text) => {
     context.emit({ type: "text", text: `I have paused here. Prompt: ${text}` });
   }),
-]);
+];
+// Merges are looked for only when a test asks, so no other test sees a task close by itself.
+const ms = (name: string) => Number(process.env[name]) || undefined;
+runWorker(process.argv[2], adapters, {
+  mergeEvery: ms("AETHERIS_FIXTURE_MERGE_EVERY"),
+  closeDelay: ms("AETHERIS_FIXTURE_CLOSE_DELAY"),
+});
