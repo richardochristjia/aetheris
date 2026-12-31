@@ -340,6 +340,8 @@ export interface TaskSummary {
   saved?: SavedView;
   /** The branch it started from, and how fresh that was. Absent for a base the user typed. */
   start?: { branch: string; from: "fetched" | "last-fetched" | "local" };
+  /** The branch its work was merged into. */
+  merged?: string;
   /** When the task was closed as done or dropped. */
   endedAt?: number;
   overlaps?: TaskOverlap[];

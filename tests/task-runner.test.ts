@@ -27,7 +27,7 @@ import {
 } from "../src/main/session/manager";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
 import { cardKey, settleWords } from "../src/renderer/home/drafts";
-import { TaskRunner } from "../src/main/task-runner";
+import { type Host, TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
 import { openFor } from "../src/shared/waiting";
 import { attachmentLimits, cardRef, type AttachmentReceipt } from "../src/shared/session";
@@ -2159,10 +2159,15 @@ test("a quit stops a diff read in flight and leaves no copied index", async (t) 
 });
 
 // A registered repository with a bare `origin`, and a runner whose worker does `work`.
-async function onWorkingBranch(t: Parameters<typeof gitFixture>[0], work?: Scenario) {
+async function onWorkingBranch(t: Parameters<typeof gitFixture>[0], work?: Scenario, host?: Host) {
   const fixture = gitFixture(t);
   const remote = localRemote(fixture.project);
-  const runner = new TaskRunner(fixture.profile, [offlineAdapter("pi", work ?? (async () => {}))]);
+  const runner = new TaskRunner(
+    fixture.profile,
+    [offlineAdapter("pi", work ?? (async () => {}))],
+    undefined,
+    host,
+  );
   await runner.discover();
   const repository = await runner.registerRepository(fixture.project);
   const request = { ...selection, repositoryId: repository.id, brief: "Own work" };
@@ -2588,4 +2593,640 @@ test("merged work keeps its full list after a restart and on a later report", as
   await listed(third, taskId, four);
   assert.equal(third.list()[0].diff?.added, 4);
   await third.shutdown();
+});
+
+// Editing tasks on a remote's `main`, a teammate who merges like its host, and what was saved.
+// By default no merged task closes within a test.
+async function delivering(t: Parameters<typeof gitFixture>[0], closeDelay = 60_000) {
+  let context!: SessionContext;
+  const fx = await onWorkingBranch(
+    t,
+    async (_spec, ctx) => {
+      context = ctx;
+    },
+    { closeDelay },
+  );
+  const { profile, project, teammate, runner, request } = fx;
+  t.after(() => runner.shutdown().catch(() => {}));
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"), { readOnly: true });
+  t.after(() => db.close());
+  const worktree = (id: string) => join(profile, "worktrees", id);
+  return {
+    ...fx,
+    worktree,
+    context: () => context,
+    saved: (id: string) => ({
+      ...db.prepare("SELECT tip, mergedAt FROM tasks WHERE id = ?").get(id),
+    }),
+    tracking: () => git(project, "rev-parse", "refs/remotes/origin/main"),
+    async start(brief: string) {
+      const task = await runner.startTask({ ...request, brief });
+      await nextTurn();
+      return task.id;
+    },
+    commit(id: string, name: string) {
+      writeFileSync(join(worktree(id), `${name}.txt`), name);
+      git(worktree(id), "add", `${name}.txt`);
+      git(worktree(id), "commit", "-qm", name);
+      return fx.head(id);
+    },
+    push: (id: string, branch: string) =>
+      git(worktree(id), "push", "-q", "origin", `HEAD:refs/heads/${branch}`),
+    merge(branch: string, how: "--no-ff" | "--squash") {
+      git(teammate, "fetch", "-q", "origin");
+      git(teammate, "merge", "-q", how, `origin/${branch}`);
+      if (how === "--squash") git(teammate, "commit", "-qm", branch);
+      git(teammate, "push", "-q", "origin", "main");
+    },
+  };
+}
+
+// A `git` that holds its first `merge-tree` until the test lets it go.
+function heldMergeTree(t: Parameters<typeof gitFixture>[0], root: string) {
+  const bin = join(root, "bin");
+  const reached = join(root, "reached");
+  const release = join(root, "release");
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" merge-tree "*)
+  : > '${reached}'
+  while [ -d '${bin}' ] && [ ! -e '${release}' ]; do sleep 0.05; done;;
+esac
+exec '${real}' "$@"
+`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+  });
+  return { reached: () => existsSync(reached), release: () => writeFileSync(release, "") };
+}
+
+test("a pass fetches only for pushed work, finds its merge and keeps trying to close", async (t) => {
+  const fx = await delivering(t);
+  const { runner, teammate, saved, tracking } = fx;
+  const closer = runner as unknown as { armClose(id: string): void };
+  const armed = mock.method(closer, "armClose");
+  const id = await fx.start("Deliver");
+  const tip = fx.commit(id, "work");
+  const before = tracking();
+  git(teammate, "commit", "-q", "--allow-empty", "-m", "Theirs");
+  git(teammate, "push", "-q", "origin", "main");
+
+  const pass = runner.checkMerges();
+  // Never two at once.
+  assert.equal(runner.checkMerges(), pass);
+  await pass;
+  assert.deepEqual(saved(id), { tip, mergedAt: null });
+  assert.equal(tracking(), before);
+
+  fx.push(id, "work");
+  await runner.checkMerges();
+  assert.notEqual(tracking(), before);
+  assert.equal(saved(id).mergedAt, null);
+  assert.equal(armed.mock.callCount(), 0);
+
+  fx.merge("work", "--no-ff");
+  await runner.checkMerges();
+  const { mergedAt } = saved(id);
+  assert.equal(typeof mergedAt, "number");
+  assert.deepEqual(
+    armed.mock.calls.map((call) => call.arguments),
+    [[id]],
+  );
+  // Merged and still open: every pass tries the close again, and the first time stays.
+  await runner.checkMerges();
+  assert.deepEqual(saved(id), { tip, mergedAt });
+  assert.equal(armed.mock.callCount(), 2);
+
+  assert.equal(taskOf(runner, id).merged, "main");
+  // Work after the merge is not merged, and its turn's end saves it.
+  const next = fx.commit(id, "more");
+  fx.context().turn(async () => {});
+  await until(() => saved(id).tip === next);
+  await runner.checkMerges();
+  assert.deepEqual(saved(id), { tip: next, mergedAt: null });
+  assert.equal(taskOf(runner, id).merged, undefined);
+  assert.equal(armed.mock.callCount(), 2);
+});
+
+test("every tip is read before a fetch can bring another task's commit into its target", async (t) => {
+  const fx = await delivering(t);
+  const ids = [await fx.start("First"), await fx.start("Second")];
+  // Nothing was there at their turns' ends.
+  await fx.runner.checkMerges();
+  for (const [at, id] of ids.entries()) {
+    assert.equal(fx.saved(id).tip, null);
+    fx.commit(id, `work-${at}`);
+    fx.push(id, `work-${at}`);
+  }
+  for (const at of ids.keys()) fx.merge(`work-${at}`, "--no-ff");
+  await fx.runner.checkMerges();
+  for (const id of ids) assert.equal(typeof fx.saved(id).mergedAt, "number");
+});
+
+test("an unreachable remote and a worktree that is gone still leave what was fetched", async (t) => {
+  const fx = await delivering(t);
+  const id = await fx.start("Offline");
+  const tip = fx.commit(id, "work");
+  fx.push(id, "work");
+  await fx.runner.checkMerges();
+  fx.merge("work", "--squash");
+  git(fx.project, "fetch", "-q", "origin");
+  renameSync(fx.remote, `${fx.remote}.off`);
+  rmSync(fx.worktree(id), { recursive: true });
+  await fx.runner.checkMerges();
+  assert.equal(fx.saved(id).tip, tip);
+  assert.equal(typeof fx.saved(id).mergedAt, "number");
+});
+
+test("a commit saved while a pass compares the old one is not marked merged", async (t) => {
+  const fx = await delivering(t);
+  const id = await fx.start("Race");
+  fx.commit(id, "work");
+  fx.push(id, "work");
+  fx.merge("work", "--squash");
+  const held = heldMergeTree(t, fx.profile);
+  const pass = fx.runner.checkMerges();
+  await until(held.reached);
+  const next = fx.commit(id, "more");
+  fx.context().turn(async () => {});
+  await until(() => fx.saved(id).tip === next);
+  held.release();
+  await pass;
+  assert.deepEqual(fx.saved(id), { tip: next, mergedAt: null });
+});
+
+test("merges are looked for at launch and then on a timer, only when asked, until a quit", async (t) => {
+  const { profile } = gitFixture(t);
+  const passes = mock.method(TaskRunner.prototype, "checkMerges");
+  t.after(() => passes.mock.restore());
+  const quiet = new TaskRunner(profile, [offlineAdapter("pi")]);
+  await sleep(50);
+  await quiet.shutdown();
+  assert.equal(passes.mock.callCount(), 0);
+
+  const once = new TaskRunner(profile, [offlineAdapter("pi")], undefined, { mergeEvery: 60_000 });
+  await until(() => passes.mock.callCount() === 1);
+  await once.shutdown();
+
+  const often = new TaskRunner(profile, [offlineAdapter("pi")], undefined, { mergeEvery: 10 });
+  await until(() => passes.mock.callCount() > 3);
+  await often.shutdown();
+  const count = passes.mock.callCount();
+  await sleep(50);
+  assert.equal(passes.mock.callCount(), count);
+});
+
+test("a target on another remote is fetched from that remote", async (t) => {
+  const fx = await delivering(t);
+  git(fx.project, "remote", "add", "up/stream", fx.remote);
+  git(fx.project, "fetch", "-q", "up/stream");
+  const task = await fx.runner.startTask({ ...fx.request, base: "up/stream/main", brief: "Fork" });
+  await nextTurn();
+  fx.commit(task.id, "work");
+  fx.push(task.id, "work");
+  fx.merge("work", "--squash");
+  const before = fx.tracking();
+  await fx.runner.checkMerges();
+  assert.equal(typeof fx.saved(task.id).mergedAt, "number");
+  assert.equal(fx.tracking(), before);
+});
+
+// What the close keeps to itself, and a way to let its wait run out by hand.
+interface Closer {
+  closers: Map<string, NodeJS.Timeout>;
+  retiring: Map<string, Promise<void>>;
+  reads: Map<string, unknown>;
+  sessions: SessionManager;
+  armClose(id: string): void;
+  currentTip(id: string): Promise<string | undefined>;
+  tryClose(id: string): Promise<void>;
+}
+const closerOf = (runner: TaskRunner) => runner as unknown as Closer;
+function fire(runner: TaskRunner, id: string) {
+  const closer = closerOf(runner);
+  clearTimeout(closer.closers.get(id));
+  closer.closers.delete(id);
+  return closer.tryClose(id);
+}
+// Holds the next read of the task's tip until the test lets it go.
+function holdTip(runner: TaskRunner) {
+  const closer = closerOf(runner);
+  const read = closer.currentTip.bind(runner);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  closer.currentTip = async (id) => {
+    closer.currentTip = read;
+    await held;
+    return read(id);
+  };
+  return release;
+}
+
+// A task whose work is pushed, merged by a merge commit, and found.
+async function mergedTask(t: Parameters<typeof gitFixture>[0], closeDelay?: number) {
+  const fx = await delivering(t, closeDelay);
+  const id = await fx.start("Deliver");
+  fx.commit(id, "work");
+  fx.push(id, "work");
+  fx.merge("work", "--no-ff");
+  const found = async () => {
+    await fx.runner.checkMerges();
+    assert.equal(typeof fx.saved(id).mergedAt, "number");
+  };
+  const task = () => taskOf(fx.runner, id);
+  return {
+    ...fx,
+    id,
+    found,
+    task,
+    open: () => !!task().cards,
+    // A turn nobody prompted, which adds these words to the reply.
+    async says(text: string) {
+      fx.context().turn(async () => fx.context().emit({ type: "text", text }));
+      await nextTurn();
+    },
+    async closes() {
+      await fire(fx.runner, id);
+      assert.equal(task().state, "completed");
+      assert.equal(task().cards, undefined);
+      assert.equal(fx.runner.listCards(id)[0].answer, "Merged into main");
+    },
+    async stays() {
+      await fire(fx.runner, id);
+      assert.notEqual(task().state, "completed");
+    },
+  };
+}
+
+test("T5: a merged task closes with its cards answered and keeps its totals", async (t) => {
+  const fx = await mergedTask(t);
+  const { runner, id } = fx;
+  await until(() => !closerOf(runner).reads.size);
+  await fx.found();
+  await until(() => !!fx.task().diff?.files.length);
+  const totals = fx.task().diff;
+  // Written after the last read: the close's own read sees only this beside merged work.
+  writeFileSync(join(fx.worktree(id), "scratch.txt"), "later\n");
+  await fx.closes();
+  await until(() => !closerOf(runner).reads.size);
+  assert.deepEqual(fx.task().diff, totals);
+  assert.ok(existsSync(join(fx.worktree(id), "scratch.txt")));
+  await assert.rejects(
+    runner.close({ taskId: id, generation: 1, outcome: "done" }),
+    /already closed/,
+  );
+  // After a restart the closed cards still hold them, for Changes and the Cards tab.
+  await runner.shutdown();
+  const again = new TaskRunner(fx.profile, [offlineAdapter("pi")]);
+  t.after(() => again.shutdown().catch(() => {}));
+  const saved = await again.listChanges({ taskId: id, opened: true });
+  assert.deepEqual(
+    [saved.files, saved.added, saved.removed],
+    [totals?.files, totals?.added, totals?.removed],
+  );
+  assert.equal(taskOf(again, id).merged, "main");
+});
+
+test("T8: the merge is looked for in the branch the task started with", async (t) => {
+  const fx = await mergedTask(t);
+  git(fx.project, "branch", "other");
+  await fx.runner.setRepositoryBranch({ id: fx.repository.id, branch: "other" });
+  await fx.found();
+  await fx.closes();
+});
+
+test("T6: words typed on any card of a merged task keep it open until they are dropped", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  // Also a card that is not open: a window moves those words only when it looks again.
+  const key = `card:${fx.id}:gone:1`;
+  fx.runner.saveDraft({ key, value: { text: "Also" } });
+  await fx.stays();
+  fx.runner.saveDraft({ key, value: null });
+  assert.ok(closerOf(fx.runner).closers.has(fx.id));
+  await fx.closes();
+});
+
+test("T6: a merged task stays open while its worker is busy, also when it starts during the close", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  let end!: () => void;
+  const running = () =>
+    new Promise<void>((resolve) => {
+      end = resolve;
+    });
+
+  // Alone: a running turn has no reply either, which would hide the check.
+  const busy = t.mock.method(closerOf(fx.runner).sessions, "busy", () => true);
+  await fx.stays();
+  busy.mock.restore();
+
+  // It starts while the tip is read, so only the second check sees it.
+  const release = holdTip(fx.runner);
+  const closing = fire(fx.runner, fx.id);
+  fx.context().turn(running);
+  release();
+  await closing;
+  assert.equal(fx.task().state, "active");
+  assert.ok(fx.open());
+  end();
+  await nextTurn();
+  await fx.closes();
+});
+
+test("a turn that runs and ends while the tip is read starts the wait over", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  const release = holdTip(fx.runner);
+  const closing = fire(fx.runner, fx.id);
+  fx.context().turn(async () => {});
+  await nextTurn();
+  release();
+  await closing;
+  assert.ok(fx.open());
+  assert.ok(closerOf(fx.runner).closers.has(fx.id));
+  await fx.closes();
+});
+
+test("a commit made between the merge and the close is not merged", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  const next = fx.commit(fx.id, "more");
+  await fx.stays();
+  assert.deepEqual(fx.saved(fx.id), { tip: next, mergedAt: null });
+});
+
+test("a merged task stays open while its card or record is on show, and leaving arms it", async (t) => {
+  const fx = await mergedTask(t);
+  const { runner, id } = fx;
+  runner.viewTask(id);
+  await fx.found();
+  await fx.stays();
+  runner.viewTask(null);
+  assert.ok(closerOf(runner).closers.has(id));
+  await fx.closes();
+});
+
+test("a permission, words outside a turn and a question keep a merged task open", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  // Asked by something in the background: no turn runs.
+  const asked = { id: "bg", revision: 1 };
+  void fx.context().request({ ...asked, kind: "permission", tool: "edit", detail: "a.txt" });
+  await fx.stays();
+  fx.context().withdraw(asked.id, asked.revision);
+  fx.context().emit({ type: "text", text: "Still going." });
+  await fx.stays();
+  // A reply that ends in a question, also inside markdown.
+  await fx.says("**Shall I also tag it?**\n");
+  await fx.stays();
+  await fx.says("Done.");
+  await fx.closes();
+});
+
+test("without a session a stored question keeps a merged task open", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.says("Which tag?");
+  await fx.found();
+  await fx.runner.shutdown();
+  const relaunch = () => {
+    const runner = new TaskRunner(fx.profile, [offlineAdapter("pi")], undefined, {
+      closeDelay: 60_000,
+    });
+    t.after(() => runner.shutdown().catch(() => {}));
+    return runner;
+  };
+  const second = relaunch();
+  assert.equal(taskOf(second, fx.id).saved?.text.endsWith("Which tag?"), true);
+  await fire(second, fx.id);
+  assert.equal(taskOf(second, fx.id).state, "interrupted");
+  await second.shutdown();
+
+  // A question card says so by its kind, whatever its words end in.
+  const db = new DatabaseSync(join(fx.profile, "tasks", "state.sqlite"));
+  db.prepare(
+    "UPDATE cards SET kind = 'question', text = 'Pick a tag', data = ? WHERE taskId = ?",
+  ).run(JSON.stringify({ offer: { kind: "question", id: "q", revision: 1 } }), fx.id);
+  db.close();
+  const third = relaunch();
+  assert.equal(taskOf(third, fx.id).saved?.offers.length, 1);
+  await fire(third, fx.id);
+  assert.equal(taskOf(third, fx.id).state, "interrupted");
+});
+
+test("T12: a helper's own helper that still runs keeps a merged task open", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  const nested = { type: "helper", id: "b", parentId: "a", name: "Nested" } as const;
+  fx.context().turn(async () => {
+    fx.context().emit({ type: "helper", id: "a", name: "Outer", state: "running" });
+    fx.context().emit({ ...nested, state: "running" });
+    fx.context().emit({ type: "text", text: "Handed on." });
+  });
+  await nextTurn();
+  await fx.stays();
+  fx.context().emit({ ...nested, state: "completed" });
+  await fx.closes();
+});
+
+test("a failed task stays open although its work is merged", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  fx.context().emit({ type: "end", state: "failed", reason: "Usage limit reached." });
+  await until(() => !closerOf(fx.runner).retiring.size);
+  await fx.stays();
+  assert.equal(fx.task().state, "failed");
+});
+
+test("a merged task that is starting or was dropped is left as it is", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  // A Continue reserves this state before it has a session.
+  const { store } = fx.runner as unknown as { store: TaskStore };
+  store.update(fx.id, 1, { state: "starting" });
+  await fx.stays();
+  assert.ok(fx.open());
+  await assert.rejects(
+    fx.runner.close({ taskId: fx.id, generation: 1, outcome: "done" }),
+    /changed/,
+  );
+  assert.ok(fx.open());
+  store.update(fx.id, 1, { state: "active" });
+  await fx.runner.close({ taskId: fx.id, generation: 1, outcome: "drop" });
+  await until(() => !closerOf(fx.runner).retiring.size);
+  await fire(fx.runner, fx.id);
+  assert.equal(fx.task().state, "stopped");
+});
+
+test("a merged task whose worker ended by itself closes its report, but not while retiring", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  fx.context().emit({ type: "end", state: "completed" });
+  assert.equal(fx.task().state, "completed");
+  assert.ok(fx.open());
+  // A Continue that waits for this would not show yet.
+  await fire(fx.runner, fx.id);
+  assert.ok(fx.open());
+  await until(() => !closerOf(fx.runner).retiring.size);
+  await fx.closes();
+});
+
+test("the cards close before the session has stopped, so no reply slips in", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  const conversation = fx.task().conversation;
+  const reply = conversation?.reply;
+  assert.ok(conversation && reply);
+  const { sessions } = closerOf(fx.runner);
+  const stop = sessions.stop.bind(sessions);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  sessions.stop = async (key) => {
+    await stop(key);
+    await held;
+  };
+  let done = false;
+  const closing = fire(fx.runner, fx.id).then(() => {
+    done = true;
+  });
+  await until(() => !fx.open());
+  assert.equal(done, false);
+  // Already stored: a quit now finds the task ended.
+  assert.equal(fx.task().state, "completed");
+  assert.throws(
+    () =>
+      fx.runner.respond({
+        session: conversation.session,
+        answer: { ...reply, kind: "question", text: "Wait" },
+      }),
+    /no longer current/,
+  );
+  release();
+  await closing;
+});
+
+test("Continue on a merged task starts the wait over", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  await fx.runner.shutdown();
+  const second = new TaskRunner(fx.profile, [offlineAdapter("pi")], undefined, {
+    closeDelay: 60_000,
+  });
+  t.after(() => second.shutdown().catch(() => {}));
+  await second.discover();
+  const release = holdTip(second);
+  const closing = fire(second, fx.id);
+  // While the tip is read: the session opens idle, with nothing typed.
+  await second.resume({ taskId: fx.id, generation: 1 });
+  release();
+  await closing;
+  assert.equal(taskOf(second, fx.id).state, "active");
+  assert.ok(closerOf(second).closers.has(fx.id));
+  await fire(second, fx.id);
+  assert.equal(taskOf(second, fx.id).state, "completed");
+});
+
+test("a quit within the wait closes nothing, and the next launch closes the task", async (t) => {
+  const fx = await mergedTask(t, 30);
+  const closer = closerOf(fx.runner);
+  const tried = t.mock.method(closer, "tryClose");
+  // Without a session no event of the quit clears the wait.
+  fx.context().emit({ type: "end", state: "completed" });
+  await until(() => !closer.retiring.size);
+  await fx.found();
+  await fx.runner.shutdown();
+  await sleep(60);
+  assert.equal(tried.mock.callCount(), 0);
+  const second = new TaskRunner(fx.profile, [offlineAdapter("pi")], undefined, {
+    mergeEvery: 60_000,
+    closeDelay: 10,
+  });
+  t.after(() => second.shutdown().catch(() => {}));
+  await until(() => !taskOf(second, fx.id).cards);
+  assert.equal(second.listCards(fx.id)[0].answer, "Merged into main");
+});
+
+test("a tip that cannot be read closes nothing, and the next pass tries again", async (t) => {
+  const fx = await mergedTask(t, 10);
+  const closer = closerOf(fx.runner);
+  const read = closer.currentTip.bind(fx.runner);
+  let failed = false;
+  // Only the read before the close: a pass makes its own reads first.
+  const tried = closer.tryClose.bind(fx.runner);
+  closer.tryClose = (id) => {
+    if (!failed) {
+      closer.currentTip = async () => {
+        closer.currentTip = read;
+        failed = true;
+        throw new Error("Git failed");
+      };
+    }
+    return tried(id);
+  };
+  await fx.found();
+  await until(() => failed);
+  await sleep(50);
+  assert.ok(fx.open());
+  await fx.runner.checkMerges();
+  await until(() => !fx.open());
+});
+
+test("every sign of life starts the wait of a merged task over, a pass does not", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.found();
+  const { runner, id } = fx;
+  const closer = closerOf(runner);
+  clearTimeout(closer.closers.get(id));
+  closer.closers.delete(id);
+  const tried = t.mock.method(closer, "tryClose", async () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // The host's own delay is not the default here.
+  const wait = 60_000;
+  const helper = { type: "helper", id: "a", name: "Outer" } as const;
+  const signs: [string, () => unknown][] = [
+    ["a draft saved", () => runner.saveDraft({ key: `card:${id}:x`, value: { text: "a" } })],
+    ["a draft dropped", () => runner.saveDraft({ key: `card:${id}:x`, value: null })],
+    ["the task shown", () => runner.viewTask(id)],
+    ["the task left", () => runner.viewTask(null)],
+    [
+      "a turn's end",
+      async () => {
+        fx.context().turn(async () => {});
+        await nextTurn();
+      },
+    ],
+    [
+      "a helper's end",
+      () => {
+        fx.context().emit({ ...helper, state: "running" });
+        fx.context().emit({ ...helper, state: "completed" });
+      },
+    ],
+    ["the session's end", () => fx.context().emit({ type: "end", state: "completed" })],
+  ];
+  closer.armClose(id);
+  let fired = 0;
+  for (const [name, sign] of signs) {
+    t.mock.timers.tick(wait - 1);
+    await sign();
+    t.mock.timers.tick(wait - 1);
+    assert.equal(tried.mock.callCount(), fired, name);
+    // A pass while a try waits puts nothing off.
+    closer.armClose(id);
+    t.mock.timers.tick(1);
+    assert.equal(tried.mock.callCount(), ++fired, name);
+    closer.armClose(id);
+  }
+  t.mock.timers.reset();
 });
