@@ -329,6 +329,15 @@ export interface ActionsReply {
   rev: number;
 }
 
+/** What GitHub says about the pull request of a task's pushed commit. */
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "open" | "draft" | "merged" | "closed";
+  checks: "passed" | "failed" | "running" | "none";
+  review?: "approved" | "changes" | "needed";
+}
+
 export interface TaskSummary {
   readOnly: boolean;
   projectName: string;
