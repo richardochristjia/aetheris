@@ -181,8 +181,9 @@ export function stoppableAdapter(backend: SessionBackend, scenario: Scenario): S
       // Typed lines that a `[later]` mark keeps from being taken, for Stop to hand back.
       const waiting: string[] = [];
       const inTurn: Scenario = async (spec, context, text) => {
-        // The next message after a Stop is answered, whatever the brief's scenario was.
-        if (stopped && !text.startsWith("/")) {
+        // The next message after a Stop is answered, whatever the brief's scenario was; a [push]
+        // one still delivers.
+        if (stopped && !text.startsWith("/") && !text.includes("[push]")) {
           context.emit({ type: "text", text: `New reply received: ${text}` });
           return;
         }
