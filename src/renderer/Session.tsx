@@ -119,6 +119,14 @@ export function Session({
   // Its own: a line that hangs must not take Stop with it.
   const stopping = useRequest();
   const message = unsent.text;
+  const line = useRef<HTMLInputElement>(null);
+  const refocus = useRef(false);
+  // The box is disabled while a line goes out, so Home moves the focus to the card: take it back.
+  useEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    if (document.activeElement?.matches(".hm-stack-card, body")) line.current?.focus();
+  }, [busy]);
   // A permission has no composer: a row of Stop's own would push the command out of view.
   const besideNote = !action && decision?.kind === "permission";
   const review = conversation?.review;
@@ -144,6 +152,7 @@ export function Session({
     setNotice("");
     // Out of the box before it goes: a turn that ends meanwhile must not move a sent line on.
     unsent.edit(() => "");
+    refocus.current = true;
     const sent = await send(async () => {
       await window.aetheris.control({ session, action, text: message });
     });
@@ -212,6 +221,7 @@ export function Session({
                           <label>
                             Message the worker
                             <input
+                              ref={line}
                               className="rec-field"
                               placeholder="Message the worker"
                               maxLength={8000}
