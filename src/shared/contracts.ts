@@ -213,7 +213,16 @@ export const changesRequest = z.strictObject({
 });
 export type ChangesRequest = z.infer<typeof changesRequest>;
 export interface ChangesReply extends Pick<TaskDiff, "files" | "more" | "added" | "removed"> {
-  worktree: { path: string; state: "here" | "missing" };
+  worktree: {
+    path: string;
+    state: "here" | "missing" | "removed";
+    /** Only an ended task's worktree can be. */
+    removable: boolean;
+    /** Why an ended task's worktree cannot be removed. */
+    why?: string;
+    /** It can be removed, and a branch of it stays. */
+    branch?: true;
+  };
 }
 export const changeRequest = z.strictObject({
   taskId: z.uuid(),
@@ -459,6 +468,8 @@ export interface DesktopBridge {
   listCards(taskId: string): Promise<CardRecord[]>;
   listActions(input: ActionsRequest): Promise<ActionsReply>;
   listChanges(input: ChangesRequest): Promise<ChangesReply>;
+  /** Moves an ended task's worktree to the Trash. Answers why it stayed, or nothing. */
+  removeWorktree(taskId: string): Promise<string | undefined>;
   /** The first time it asks which app to use. */
   openChange(input: ChangeRequest): Promise<void>;
   copyChange(input: ChangeRequest): Promise<void>;

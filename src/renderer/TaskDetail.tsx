@@ -149,6 +149,10 @@ export function TaskDetail({
       )}
       {task.start && <p className="muted">{startNote(task)}</p>}
       {task.merged && <p className="muted">Merged into {task.merged}.</p>}
+      {task.removed && (
+        <p className="muted">Its worktree is in the Trash, in the folder {task.id}.</p>
+      )}
+      {task.kept && <p className="muted">Its worktree stays: {task.kept}</p>}
       {task.issue && <p role="alert">{task.issue}</p>}
       {task.workflow?.issue && view !== "Workflow" && <p role="status">{task.workflow.issue}</p>}
     </>

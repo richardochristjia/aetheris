@@ -69,6 +69,9 @@ const requestTimeoutMs: Partial<Record<Command["type"], number>> = {
   "set-repository-branch": 45_000,
   // Stop waits up to 10 seconds for the worker's turn to end.
   control: 20_000,
+  // Both run Git over the whole worktree, and a removal also moves it.
+  "list-changes": 45_000,
+  "remove-worktree": 120_000,
 };
 
 function startWorker(onChanged: () => void, onWaiting: (next: Waiting) => void) {
@@ -380,6 +383,12 @@ function start() {
     const input = changesRequest.safeParse(args[0]);
     if (!input.success) throw new Error("Invalid changes request.");
     return worker.request({ type: "list-changes", input: input.data });
+  });
+  ipcMain.handle("changes:remove-worktree", (event, ...args) => {
+    validate(event, args.length, 1);
+    const taskId = cardTask.safeParse(args[0]);
+    if (!taskId.success) throw new Error("Invalid task request.");
+    return worker.request({ type: "remove-worktree", taskId: taskId.data });
   });
   // The app files open in, picked in a dialog. Null when it is cancelled.
   async function chooseEditor(event: Electron.IpcMainInvokeEvent, count: number) {

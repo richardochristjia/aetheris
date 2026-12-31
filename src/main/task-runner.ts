@@ -784,14 +784,21 @@ export class TaskRunner {
     // Not awaited: on a large worktree it outlasts the request's time limit.
     if (opened && !(ended && !this.store.cards.open().has(taskId))) void this.refreshDiff(taskId);
     const { files = [], more = 0, added = 0, removed = 0 } = this.changesOf(taskId) ?? {};
-    const here = await hasOriginalWorktree(this.profile, task);
-    return {
-      files,
-      more,
-      added,
-      removed,
-      worktree: { path: task.worktree, state: here ? "here" : "missing" },
-    };
+    return { files, more, added, removed, worktree: await this.worktreeOf(task) };
+  }
+
+  private async worktreeOf(task: Task): Promise<ChangesReply["worktree"]> {
+    const { id, worktree: path, readOnly } = task;
+    if (this.store.delivery(id).worktreeState === "removed")
+      return { path, state: "removed", removable: false };
+    if (!(await hasOriginalWorktree(this.profile, task)))
+      return { path, state: "missing", removable: false };
+    const here = { path, state: "here" as const };
+    if (!this.removable(id)) return { ...here, removable: false };
+    const why = await this.whyKept(task, false);
+    if (why) return { ...here, removable: false, why };
+    const branch = !readOnly && (await symbolicRef(path, "HEAD", this.cancelReads.signal));
+    return { ...here, removable: true, ...(branch && { branch: true }) };
   }
 
   /** The absolute path of the worktree, or of one file in its list, after every check. */
