@@ -100,8 +100,12 @@ function record(project: string, worktree: string): Task {
   };
 }
 
-// Undoes versions 10 and 11; every older store is built from the latest one.
+// Every older store is built from the latest one.
+const beforeDelivery =
+  "ALTER TABLE tasks DROP COLUMN tip; ALTER TABLE tasks DROP COLUMN mergedAt; ALTER TABLE tasks DROP COLUMN worktreeState; ALTER TABLE tasks DROP COLUMN kept; ";
+// Undoes versions 10 to 12.
 const beforeCards =
+  beforeDelivery +
   "DROP TABLE cards; DROP TABLE drafts; ALTER TABLE tasks DROP COLUMN endedAt; ALTER TABLE tasks DROP COLUMN target; ALTER TABLE tasks DROP COLUMN startedFrom; ALTER TABLE repositories DROP COLUMN branch; ";
 
 // TaskStore always migrates to the latest schema, so older stores are built by hand.
@@ -182,7 +186,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 12);
   assert.deepEqual(
     db
       .prepare("SELECT readOnly FROM tasks")
@@ -196,7 +200,7 @@ test("v4 tasks default to writable on upgrade", (t) => {
   }
 });
 
-test("a v5 store upgrades to v11 with tasks intact and saves one answer", (t) => {
+test("a v5 store upgrades to v12 with tasks intact and saves one answer", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-v5-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const original = new TaskStore(profile);
@@ -210,7 +214,7 @@ test("a v5 store upgrades to v11 with tasks intact and saves one answer", (t) =>
   );
   const upgraded = new TaskStore(profile);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 12);
   assert.equal(upgraded.list().length, 1);
   assert.equal(upgraded.list()[0].answer, undefined);
   // A task made before v7 has no start time; nothing invents one.
@@ -257,7 +261,7 @@ test("a new task records when it was created", (t) => {
 test("a store from a newer version is rejected untouched", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "aetheris-version-future-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
-  oldStore(profile, 12);
+  oldStore(profile, 13);
   const path = join(profile, "tasks", "state.sqlite");
   const before = readFileSync(path);
   assert.throws(() => new TaskStore(profile), /newer version/);
@@ -589,7 +593,7 @@ test("a v9 store keeps its tasks and settings, and no old task waits on the user
   const store = new TaskStore(profile);
   t.after(() => store.close());
   store.interruptRunning();
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 12);
   assert.equal(store.getSetting("focus"), '{"kept":true}');
   assert.deepEqual(
     store.list().map(({ endedAt, state, recovery, ...task }) => task),
@@ -651,12 +655,12 @@ test("a v10 store keeps its records, and its HEAD drafts follow the working bran
   const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
   t.after(() => db.close());
   db.exec(
-    "ALTER TABLE tasks DROP COLUMN target; ALTER TABLE tasks DROP COLUMN startedFrom; ALTER TABLE repositories DROP COLUMN branch; PRAGMA user_version = 10",
+    `${beforeDelivery}ALTER TABLE tasks DROP COLUMN target; ALTER TABLE tasks DROP COLUMN startedFrom; ALTER TABLE repositories DROP COLUMN branch; PRAGMA user_version = 10`,
   );
 
   const store = new TaskStore(profile);
   t.after(() => store.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 11);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 12);
   assert.deepEqual(store.get(row.id), row);
   assert.equal(store.list()[0].start, undefined);
   assert.deepEqual(store.cards.drafts().entries, [
@@ -682,4 +686,44 @@ test("a v10 store keeps its records, and its HEAD drafts follow the working bran
     startedFrom: "last-fetched",
   });
   assert.deepEqual(store.list()[0].start, { branch: "feature/x", from: "last-fetched" });
+});
+
+test("a v11 store upgrades to v12, and only the checked tip can be marked merged", (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "aetheris-v11-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const original = new TaskStore(profile);
+  const row: Task = { ...record("/repo", "/w1"), target: "refs/heads/main" };
+  original.insert(row);
+  original.close();
+  const db = new DatabaseSync(join(profile, "tasks", "state.sqlite"));
+  t.after(() => db.close());
+  db.exec(`${beforeDelivery}PRAGMA user_version = 11`);
+
+  const store = new TaskStore(profile);
+  t.after(() => store.close());
+  assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 12);
+  assert.deepEqual(store.get(row.id), row);
+  assert.deepEqual(store.delivery(row.id), {});
+  // No tip saved yet, so nothing was checked.
+  assert.equal(store.saveMerged(row.id, "a"), false);
+
+  assert.equal(store.saveTip(row.id, "a"), true);
+  const before = Date.now();
+  assert.equal(store.saveMerged(row.id, "a"), true);
+  const { mergedAt } = store.delivery(row.id);
+  assert.ok(mergedAt !== undefined && mergedAt >= before);
+  // The same tip again keeps the merge, and the first time it was found.
+  assert.equal(store.saveTip(row.id, "a"), false);
+  assert.equal(store.saveMerged(row.id, "a"), false);
+  assert.deepEqual(store.delivery(row.id), { tip: "a", mergedAt });
+
+  assert.equal(store.saveTip(row.id, "b"), true);
+  assert.deepEqual(store.delivery(row.id), { tip: "b" });
+  // A check of the old tip that ends late says nothing about the new one.
+  assert.equal(store.saveMerged(row.id, "a"), false);
+  assert.deepEqual(store.delivery(row.id), { tip: "b" });
+
+  db.exec("UPDATE tasks SET worktreeState = 'removed', kept = 'why'");
+  assert.deepEqual(store.delivery(row.id), { tip: "b", worktreeState: "removed", kept: "why" });
+  assert.throws(() => db.exec("UPDATE tasks SET worktreeState = 'gone'"), /CHECK/);
 });

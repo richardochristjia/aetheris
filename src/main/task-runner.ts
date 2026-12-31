@@ -69,9 +69,17 @@ import {
   type SessionSpec,
   type WorkflowInvocation,
 } from "./session/manager";
-import { checkBranch, detectBranch, remotesOf, startPoint, type StartPoint } from "./branches";
+import {
+  checkBranch,
+  detectBranch,
+  remoteOf,
+  remotesOf,
+  startPoint,
+  type StartPoint,
+} from "./branches";
 import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
+import { findMerge, mergeRefs, workTip } from "./merge";
 import { overlapsFor } from "./overlap";
 import { folderOf, shortBranch } from "./repositories";
 import { WorkflowObserver } from "./workflow";
@@ -87,12 +95,16 @@ import {
   diffSummary,
   prepareTask,
   hasOriginalWorktree,
+  gitWith,
   symbolicRef,
   nameBranch,
 } from "./worktrees";
 
 /** A start before its base is settled: none means the working branch. */
 type StartInput = Omit<Preparation, "base"> & Pick<NewTask, "base">;
+
+// The test `Conversation` uses for a question, also when markdown or a bracket closes after it.
+const asks = (words = "") => /\?[*_`"')\]]*$/.test(words.trim());
 
 function failure(error: unknown) {
   return error instanceof SessionError ? error.message : workerFailed;
@@ -182,6 +194,14 @@ function repositoryAction<T>(work: () => T): T {
   }
 }
 
+/** What a runner is given by its process. Empty, it does nothing by itself. */
+export interface Host {
+  /** How often merges are looked for, also once at launch. */
+  mergeEvery?: number;
+  /** How long a merged task waits after its last trigger before it closes. */
+  closeDelay?: number;
+}
+
 export class TaskRunner {
   private readonly store: TaskStore;
   private readonly sessions: SessionManager;
@@ -218,11 +238,21 @@ export class TaskRunner {
   // A refresh asked for mid-flight may miss the latest edits, so it reruns once after.
   private readonly dirty = new Set<string>();
   private tick: NodeJS.Timeout | undefined;
+  private passes: NodeJS.Timeout | undefined;
+  private pass?: Promise<void>;
+  // One task's tips are read in turn, or a slow read of an older HEAD would be saved last.
+  private readonly tips = new Map<string, Promise<unknown>>();
+  // Where each walk of a branch stopped, so the next pass goes on from there.
+  private readonly walked = new Map<string, string>();
+  // Merged tasks that wait to close, and the task the user looks at.
+  private readonly closers = new Map<string, NodeJS.Timeout>();
+  private viewed: string | null = null;
 
   constructor(
     private readonly profile: string,
     private readonly adapters: SessionAdapter[],
     private readonly changed: () => void = () => {},
+    private readonly host: Host = {},
   ) {
     this.store = new TaskStore(profile);
     this.store.interruptRunning();
@@ -245,7 +275,7 @@ export class TaskRunner {
           return this.store.taskActionPermissionMode(key.taskId, key.generation);
       },
     );
-    void this.restoreDiffs();
+    void this.restoreDiffs().then(() => this.watchMerges());
     void this.restoreBranches();
   }
 
@@ -390,12 +420,206 @@ export class TaskRunner {
       if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, displayText(data.reason));
+    const over = data.type === "turn-end" || (data.type === "state" && !isRunning(data.state));
     // Closing sessions at shutdown ends tasks, and those reads would only delay the quit.
-    if (
-      !this.closing &&
-      (data.type === "turn-end" || (data.type === "state" && !isRunning(data.state)))
-    )
+    if (!this.closing && over) {
       void this.refreshDiff(taskId);
+      // Saved now: after a merge the worker may pull the target over its own commit.
+      void this.currentTip(taskId).catch(() => {});
+    }
+    if (over || (data.type === "helper" && data.state !== "running")) this.restartClose(taskId);
+  }
+
+  /**
+   * The commit whose merge is looked for, saved first. It throws when that cannot be told: the task
+   * may then be neither marked merged nor closed.
+   */
+  private currentTip(taskId: string) {
+    const read = async () => {
+      const task = this.store.get(taskId);
+      if (this.closing || !task?.target || task.readOnly) return;
+      const saved = this.store.delivery(taskId).tip;
+      // A worktree that is gone holds nothing newer than the saved tip.
+      const gone = await lstat(task.worktree).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return true;
+        },
+      );
+      if (gone) return saved;
+      const { worktree, base, target } = task;
+      const tip = await workTip(worktree, base, target, saved, this.cancelReads.signal);
+      if (this.closing) return;
+      // A new tip is not merged, so the cards must say so no longer.
+      if (tip && this.store.saveTip(taskId, tip)) this.changed();
+      return tip ?? saved;
+    };
+    const next = (this.tips.get(taskId) ?? Promise.resolve()).then(read);
+    this.tips.set(
+      taskId,
+      next.catch(() => {}),
+    );
+    return this.tracked(next);
+  }
+
+  private watchMerges() {
+    const every = this.host.mergeEvery;
+    if (!every || this.closing) return;
+    this.passes = setInterval(() => void this.checkMerges(), every);
+    this.passes.unref();
+    void this.checkMerges();
+  }
+
+  /** Looks for the merge of each open editing task. A call during a pass joins it. */
+  checkMerges() {
+    if (this.closing) return Promise.resolve();
+    this.pass ??= this.tracked(this.findMerges()).finally(() => {
+      this.pass = undefined;
+    });
+    return this.pass;
+  }
+
+  private async findMerges() {
+    const open = this.store.cards.open();
+    const found: { id: string; project: string; target: string; tip: string }[] = [];
+    // Every tip before the first fetch: a fetch can bring a task's own commit into its target,
+    // where a tip that was never saved reads as no work at all.
+    for (const { id } of this.store.list()) {
+      if (!open.has(id) && !this.current.has(id)) continue;
+      const tip = await this.currentTip(id).catch(() => undefined);
+      if (this.closing) return;
+      const task = this.store.get(id);
+      if (tip && task?.target) found.push({ id, project: task.project, target: task.target, tip });
+    }
+    const { signal } = this.cancelReads;
+    const fetched = new Set<string>();
+    for (const { id, project, target, tip } of found) {
+      try {
+        if (this.store.delivery(id).mergedAt === undefined) {
+          const refs = await mergeRefs(project, target, signal);
+          await this.fetchTargets(project, tip, refs, fetched);
+          const merged = await findMerge(project, tip, refs, this.walked, signal);
+          if (this.closing) return;
+          if (merged && this.store.saveMerged(id, tip)) this.changed();
+        }
+        // Also at each later pass: a close that did not happen is tried again.
+        if (this.store.delivery(id).mergedAt !== undefined) this.armClose(id);
+      } catch {
+        // A repository that Git cannot read does not stop the pass.
+        if (this.closing) return;
+      }
+    }
+  }
+
+  // Only for pushed work: a commit that never left this Mac cannot be merged on a host.
+  private async fetchTargets(project: string, tip: string, refs: string[], fetched: Set<string>) {
+    const { signal } = this.cancelReads;
+    const tracked = refs.filter((ref) => ref.startsWith("refs/remotes/"));
+    const holds = ["for-each-ref", "--contains", tip, "--count=1", "refs/remotes/"];
+    if (!tracked.length || !(await gitWith({ signal }, project, ...holds))) return;
+    const remotes = await remotesOf(project, signal);
+    const usual = await remoteOf(project, signal);
+    for (const ref of tracked) {
+      const remote = remotes.find((name) => ref.startsWith(`refs/remotes/${name}/`));
+      const key = JSON.stringify([project, ref]);
+      if (!remote || fetched.has(key) || this.closing) continue;
+      fetched.add(key);
+      // An unreachable remote is no error: the merge is looked for in what was fetched before.
+      await this.startPoint(
+        project,
+        shortBranch(ref, [remote]),
+        // As a start names it, so the two share one fetch.
+        remote === usual ? undefined : remote,
+      ).catch(() => {});
+    }
+  }
+
+  // A pass finds a merged task still open. It puts off no try that is already on its way.
+  private armClose(taskId: string) {
+    if (!this.closers.has(taskId)) this.restartClose(taskId);
+  }
+
+  // Each sign of life starts the wait over: the window saves words a moment after a turn ends.
+  private restartClose(taskId: string) {
+    clearTimeout(this.closers.get(taskId));
+    this.closers.delete(taskId);
+    if (this.closing || this.store.delivery(taskId).mergedAt === undefined) return;
+    const wait = setTimeout(() => {
+      this.closers.delete(taskId);
+      // What cannot be read closes nothing; the next pass tries again.
+      void this.tracked(this.tryClose(taskId)).catch(() => {});
+    }, this.host.closeDelay ?? 5000);
+    this.closers.set(taskId, wait.unref());
+  }
+
+  /** The task whose card or record the user looks at: it stays open until they leave it. */
+  viewTask(taskId: string | null) {
+    const left = this.viewed;
+    if (left === taskId) return;
+    this.viewed = taskId;
+    for (const id of [left, taskId]) if (id) this.restartClose(id);
+  }
+
+  // No session, a final state and no open card.
+  private ended({ id, state }: { id: string; state: Task["state"] }) {
+    return (
+      !this.current.has(id) &&
+      (state === "completed" || state === "stopped") &&
+      !this.store.cards.open().has(id)
+    );
+  }
+
+  /** The task to close: its work is merged and nothing in it goes on or waits for the user. */
+  private closable(taskId: string) {
+    // A Continue waits for a retiring session before its task reads as starting.
+    if (this.viewed === taskId || this.retiring.has(taskId)) return;
+    if (this.store.delivery(taskId).mergedAt === undefined) return;
+    const task = this.list().find(({ id }) => id === taskId);
+    // A failed task's card stays until the user continues or ends it.
+    if (!task || task.state === "starting" || task.state === "failed" || this.ended(task)) return;
+    const key = this.current.get(taskId);
+    if (key && this.sessions.busy(key)) return;
+    // A helper's own helper can outlive the turn that was held for its parent.
+    if (task.workflow?.helpers.some((h) => h.state === "running")) return;
+    const live = task.conversation;
+    const view = live ?? task.saved;
+    // A live session without a reply has something else open: a review, or words outside a turn.
+    if (view?.offers.length || (live && !live.reply) || asks(view?.text)) return;
+    // Any card's: words can sit on a card that closed until a window moves them.
+    const typed = `card:${taskId}:`;
+    if (Object.keys(this.store.cards.drafts()).some((key) => key.startsWith(typed))) return;
+    return this.store.get(taskId);
+  }
+
+  private async tryClose(taskId: string) {
+    const merged = this.closable(taskId);
+    if (!merged) return;
+    // A remote's name can hold a slash.
+    const remotes = await remotesOf(merged.project, this.cancelReads.signal).catch(() => []);
+    if (this.closing) return;
+    // A commit made since the last pass is not merged: this read, the last one, saves it.
+    await this.currentTip(taskId);
+    // A trigger that came during the reads starts the wait over.
+    if (this.closing || this.closers.has(taskId)) return;
+    // Again, with no await from here to the closed cards.
+    const task = this.closable(taskId);
+    if (task?.target)
+      await this.finish(task, "completed", `Merged into ${shortBranch(task.target, remotes)}`);
+  }
+
+  // Closes the cards, ends the session and stores the state. All is written before the first await:
+  // no reply slips in while the session stops, and a quit then finds the task ended.
+  private async finish({ id, generation }: Task, state: "completed" | "stopped", answer: string) {
+    const key = this.current.get(id);
+    // First, or stopping the session would close the cards without the answer.
+    this.store.cards.close(id, answer);
+    this.issues.delete(id);
+    this.refusals.delete(id);
+    const stopped = key && this.sessions.stop(key);
+    this.store.update(id, generation, { state });
+    this.changed();
+    await stopped;
   }
 
   private async refreshDiff(taskId: string) {
@@ -417,6 +641,15 @@ export class TaskRunner {
     try {
       const { paths, merged, ...diff } = await read;
       if (this.closing) return;
+      // A merged task that closed keeps the totals it closed with.
+      const ended = this.store.get(taskId);
+      if (
+        this.diffs.has(taskId) &&
+        this.store.delivery(taskId).mergedAt !== undefined &&
+        ended &&
+        this.ended(ended)
+      )
+        return;
       // Once the work is merged it counts as nothing, so the totals from before the merge stay.
       // Uncommitted files beside merged work are shown but not stored, so those totals survive.
       const leftover = merged && diff.git.dirty;
@@ -732,6 +965,8 @@ export class TaskRunner {
       : value;
     const empty = kept === null || (Array.isArray(kept) && kept.length === 0);
     this.store.cards.saveDraft(key, empty ? null : JSON.stringify(kept));
+    // Words typed on a card, or dropped from it.
+    if (key.startsWith("card:")) this.restartClose(key.split(":")[1]);
   }
 
   /** The task is stored: its draft goes, whether or not a window is open to drop it. */
@@ -771,17 +1006,10 @@ export class TaskRunner {
     // A Continue or start on its way would go on after the close and undo it.
     if (!task || task.generation !== generation || task.state === "starting")
       throw new SessionError("This task changed. Try again.");
-    const key = this.current.get(taskId);
-    const ended = task.state === "completed" || task.state === "stopped";
-    if (!key && ended && !this.store.cards.open().has(taskId))
-      throw new SessionError("This task is already closed.");
-    // First, or stopping the session would close the cards without the answer.
-    this.store.cards.close(taskId, outcome === "done" ? "Closed as done" : "Dropped");
-    this.issues.delete(taskId);
-    this.refusals.delete(taskId);
-    if (key) await this.sessions.stop(key);
-    this.store.update(taskId, generation, { state: outcome === "done" ? "completed" : "stopped" });
-    this.changed();
+    if (this.ended(task)) throw new SessionError("This task is already closed.");
+    await (outcome === "done"
+      ? this.finish(task, "completed", "Closed as done")
+      : this.finish(task, "stopped", "Dropped"));
   }
 
   async resume(input: ResumeRequest) {
@@ -857,6 +1085,9 @@ export class TaskRunner {
       this.store.cards.settle(taskId, next, state, reason);
       this.changed();
       throw new SessionError(failure(error));
+    } finally {
+      // The user is back at a merged task: a wait or a try from before must not close it.
+      this.restartClose(taskId);
     }
   }
 
@@ -1098,11 +1329,12 @@ export class TaskRunner {
     return { task, branch };
   }
 
-  private startPoint(project: string, branch: string) {
-    const key = JSON.stringify([project, branch]);
+  private startPoint(project: string, branch: string, remote?: string) {
+    const key = JSON.stringify([project, branch, remote]);
     const running = this.fetches.get(key);
     if (running) return running;
-    const fetch = startPoint(project, branch, { signal: this.cancelReads.signal }).finally(() =>
+    const { signal } = this.cancelReads;
+    const fetch = startPoint(project, branch, { signal, remote }).finally(() =>
       this.fetches.delete(key),
     );
     this.fetches.set(key, fetch);
@@ -1170,6 +1402,8 @@ export class TaskRunner {
   async shutdown() {
     this.closing = true;
     this.syncTick();
+    clearInterval(this.passes);
+    for (const wait of this.closers.values()) clearTimeout(wait);
     this.cancelQuestions.abort();
     // Quitting must not wait for Git: on a large worktree one read takes tens of seconds.
     this.cancelReads.abort();

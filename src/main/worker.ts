@@ -32,7 +32,7 @@ import type {
 import type { Connection } from "../shared/session";
 import { waiting } from "../shared/waiting";
 import { type SessionAdapter, SessionError } from "./session/manager";
-import { RepositoryRefusal, TaskRunner } from "./task-runner";
+import { type Host, RepositoryRefusal, TaskRunner } from "./task-runner";
 import { PreparationError, type Refusal } from "./worktrees";
 
 export type Command =
@@ -113,7 +113,7 @@ function refused(error: unknown) {
   return { refusal: { reason: error.message, canInit: error.canInit } };
 }
 
-export function runWorker(profile: string, adapters: SessionAdapter[]) {
+export function runWorker(profile: string, adapters: SessionAdapter[], options?: Host) {
   let timer: NodeJS.Timeout | undefined;
   let sent: string | undefined;
   let stopped = false;
@@ -134,10 +134,11 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
       // The count keeps its last value until the next change.
     }
   }
-  const runner = new TaskRunner(profile, adapters, () => {
+  const changed = () => {
     process.parentPort.postMessage("changed");
     look();
-  });
+  };
+  const runner = new TaskRunner(profile, adapters, changed, options);
   look();
 
   function handle(command: Command) {

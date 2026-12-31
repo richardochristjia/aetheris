@@ -47,6 +47,14 @@ const task = z.strictObject({
 });
 export type Task = z.infer<typeof task>;
 const storedTask = task.extend({ readOnly: z.literal([0, 1]).transform(Boolean) });
+/** What became of a task's work. Not part of `Task`: only the merge checks and the Trash read it. */
+const delivery = z.strictObject({
+  tip: z.string().min(1).optional(),
+  mergedAt: z.int().optional(),
+  worktreeState: z.enum(["removing", "removed"]).optional(),
+  kept: z.string().optional(),
+});
+export type Delivery = z.infer<typeof delivery>;
 
 export function canRecover(state: Task["state"]) {
   return state === "interrupted" || state === "failed" || state === "stopped";
@@ -111,7 +119,7 @@ export class TaskStore {
           PRAGMA user_version = 3;
           COMMIT;
         `);
-      } else if (version > 11) {
+      } else if (version > 12) {
         throw new Error("This task store needs a newer version of Aetheris.");
       }
       if (version <= 3) this.transaction(() => this.migrateToRepositories());
@@ -191,6 +199,17 @@ export class TaskStore {
             CHECK (startedFrom IN ('fetched','last-fetched','local'));
           UPDATE drafts SET value = replace(value, ',"base":"HEAD"', '') WHERE key = 'entries';
           PRAGMA user_version = 11;
+        `),
+        );
+      if (version <= 11)
+        this.transaction(() =>
+          this.db.exec(`
+          ALTER TABLE tasks ADD COLUMN tip TEXT;
+          ALTER TABLE tasks ADD COLUMN mergedAt INTEGER;
+          ALTER TABLE tasks ADD COLUMN worktreeState TEXT
+            CHECK (worktreeState IN ('removing','removed'));
+          ALTER TABLE tasks ADD COLUMN kept TEXT;
+          PRAGMA user_version = 12;
         `),
         );
     } catch (error) {
@@ -460,6 +479,31 @@ export class TaskStore {
     });
   }
 
+  delivery(id: string): Delivery {
+    const row = this.db
+      .prepare("SELECT tip, mergedAt, worktreeState, kept FROM tasks WHERE id = ?")
+      .get(id);
+    return delivery.parse(
+      Object.fromEntries(Object.entries(row ?? {}).filter(([, value]) => value !== null)),
+    );
+  }
+
+  /** A new tip is not merged yet. Says whether it was new. */
+  saveTip(id: string, tip: string) {
+    const result = this.db
+      .prepare("UPDATE tasks SET tip = ?1, mergedAt = NULL WHERE id = ?2 AND tip IS NOT ?1")
+      .run(tip, id);
+    return result.changes === 1;
+  }
+
+  /** Marks `tip` as merged, only while it is still the task's tip. Says whether it did. */
+  saveMerged(id: string, tip: string) {
+    const result = this.db
+      .prepare("UPDATE tasks SET mergedAt = ? WHERE id = ? AND tip = ? AND mergedAt IS NULL")
+      .run(Date.now(), id, tip);
+    return result.changes === 1;
+  }
+
   saveBaseline(id: string, generation: number, revisions: EvidenceBaseline) {
     const result = this.db
       .prepare(`UPDATE tasks SET baseline = ?
@@ -524,7 +568,7 @@ export class TaskStore {
     return this.db
       .prepare(
         `SELECT t.id, t.brief, t.backend, t.mode, t.readOnly, t.generation, t.state, t.workflow, t.sessionRef, t.answer,
-        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId, t.target, t.startedFrom,
+        t.createdAt, t.answeredAt, t.endedAt, t.answerAttachmentId, t.originTaskId, t.target, t.startedFrom, t.mergedAt,
         (SELECT json_group_array(json(a.metadata) ORDER BY a.position)
           FROM attachments a WHERE a.taskId = t.id) AS attachments,
         t.model AS modelLabel, t.crew, t.number, r.name AS repository, r.prefix
@@ -544,6 +588,7 @@ export class TaskStore {
           originTaskId,
           target,
           startedFrom,
+          mergedAt,
           ...row
         }) => {
           const result: TaskSummary = summary.parse(row);
@@ -570,6 +615,8 @@ export class TaskStore {
               branch: shortBranch(target),
               from: startSource.parse(startedFrom),
             };
+          if (typeof mergedAt === "number" && typeof target === "string")
+            result.merged = shortBranch(target);
           if (typeof workflow === "string")
             result.workflow = workflowView.parse(JSON.parse(workflow));
           return result;
