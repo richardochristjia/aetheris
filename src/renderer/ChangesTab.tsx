@@ -141,6 +141,8 @@ export function ChangesTab({ task }: { task: TaskSummary }) {
 
   return (
     <div className="hm-changes">
+      {/* Between the `h2` of the card or record and the groups' `h4`. */}
+      <h3 className="hm-sr">Changes</h3>
       {failed && <p role="alert">{failed}</p>}
       {worktree && (
         <section ref={section} tabIndex={-1} aria-label="Worktree" className="hm-worktree">
