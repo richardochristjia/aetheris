@@ -3760,6 +3760,18 @@ test("a turn's end drops the tick at once, and a late answer does not bring it b
   const shownAgain = await fx.passAsks();
   shownAgain.ask.answer(pull);
   await shownAgain.pass;
+  // A tip that cannot be read drops it too, and there is nothing to ask about.
+  const head = join(git(fx.worktree(id), "rev-parse", "--absolute-git-dir"), "HEAD");
+  const branch = readFileSync(head);
+  writeFileSync(head, "garbage\n");
+  const before = asked.length;
+  await runner.checkMerges();
+  assert.equal(shown(), undefined);
+  assert.equal(asked.length, before);
+  writeFileSync(head, branch);
+  const restored = await fx.passAsks();
+  restored.ask.answer(pull);
+  await restored.pass;
   const inFlight = await fx.passAsks();
   assert.deepEqual(shown(), pull);
   fx.commit(id, "last");
