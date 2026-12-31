@@ -6,7 +6,7 @@ import type { Offer } from "../../shared/session";
 import { type SessionContext, SessionError } from "./manager";
 
 // Finder launches usually lack the shell's user bin and Node version manager paths.
-export async function findClient(name: "agy" | "claude") {
+export async function findClient(name: "agy" | "claude" | "gh") {
   const home = homedir();
   const nvm = join(home, ".nvm/versions/node");
   const versions = await readdir(nvm).catch(() => []);
