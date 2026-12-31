@@ -473,6 +473,11 @@ export function activityFrom(
     ) {
       add(task, task.state, endText[task.state], task.state === "failed");
     }
+    if (task.merged && !old.merged) {
+      add(task, "merged", "work was merged");
+      const line = lines.at(-1);
+      if (line) line.text = `${CREW_NAMES[task.crew]}'s work was merged`;
+    }
     // Compare cards, not reply ids: the diff arrives after the turn. A card that lost its reply
     // field is the same result, so only a new card or a new reply speaks.
     const [card] = cardsOf(task);
@@ -981,7 +986,8 @@ export function stackItems(
 }
 
 /** Display text from Git alone, never from the worker's report. Nothing may compare it. */
-export function deliveryLabel(diff?: TaskDiff) {
+export function deliveryLabel(diff?: TaskDiff, merged?: string) {
+  if (merged) return `merged into ${merged}${diff?.git.dirty ? " · uncommitted changes" : ""}`;
   if (!diff) return "result";
   const { branch, ahead, dirty, pushed } = diff.git;
   if (!ahead) return dirty ? "uncommitted" : "result";
@@ -1139,7 +1145,7 @@ function cardsOf(task: TaskSummary): TaskCard[] {
         ? `${name} attached images`
         : firstLine(task.brief, `${name} has work ready`),
       reply,
-      delivery: imagesOnly ? "result" : deliveryLabel(task.diff),
+      delivery: imagesOnly ? "result" : deliveryLabel(task.diff, task.merged),
       imagesOnly,
       diff: task.diff,
     },

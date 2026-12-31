@@ -134,6 +134,7 @@ export function App() {
             panels={panels}
             onPanels={changePanels}
             rev={rev}
+            settingsOpen={settings !== undefined}
             showWaiting={showWaiting}
             onWaitingShown={() => setShowWaiting(false)}
             onSettings={(section) => setSettings(section ?? "appearance")}

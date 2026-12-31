@@ -148,6 +148,7 @@ export function TaskDetail({
         </p>
       )}
       {task.start && <p className="muted">{startNote(task)}</p>}
+      {task.merged && <p className="muted">Merged into {task.merged}.</p>}
       {task.issue && <p role="alert">{task.issue}</p>}
       {task.workflow?.issue && view !== "Workflow" && <p role="status">{task.workflow.issue}</p>}
     </>

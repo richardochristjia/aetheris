@@ -91,6 +91,7 @@ export function Home({
   onPanels,
   rev,
   onSettings,
+  settingsOpen,
   showWaiting,
   onWaitingShown,
   saved,
@@ -105,6 +106,8 @@ export function Home({
   /** Changes when Settings closes: the registry and model may have changed. */
   rev: number;
   onSettings: (section?: SettingsSection) => void;
+  /** Settings covers Home. */
+  settingsOpen: boolean;
   /** The menu-bar count was clicked: open the oldest waiting card. */
   showWaiting: boolean;
   onWaitingShown: () => void;
@@ -434,6 +437,21 @@ export function Home({
   useEffect(() => {
     if (hasItems && closed) reopen.current?.focus();
   }, [hasItems, closed]);
+  // The task whose card or record is on show: a merged one stays open until the user leaves it.
+  // As CardStack picks its card, which the list view and a closed stack do not show.
+  const onShow =
+    shown && view === "stack" && !settingsOpen
+      ? (items.find((item) => item.id === front) ?? items[0])
+      : undefined;
+  const viewed =
+    !onShow || onShow.kind === "draft" || onShow.kind === "proposal"
+      ? null
+      : onShow.kind === "record"
+        ? onShow.taskId
+        : onShow.task.id;
+  useEffect(() => {
+    window.aetheris.viewTask(viewed).catch(() => {});
+  }, [viewed]);
   function open(taskId: string, from?: string, asked?: Parameters<typeof openRecord>[3]) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;

@@ -1004,6 +1004,10 @@ test("activity announces a result once and marks a failure as waiting", () => {
   assert.equal(said(ready, { ...turn("r2"), diff: diff(2) } as TaskSummary), 1);
   // Closing the task removes the card: nothing new to say.
   assert.equal(said(ready, { ...running, state: "completed", diff: diff(1) }), 0);
+  const merged = { ...ready, merged: "main" };
+  const news = (before: TaskSummary) => activityFrom([before], [merged], 1).map((l) => l.text);
+  assert.deepEqual(news(ready), ["Neon's work was merged"]);
+  assert.deepEqual(news(merged), []);
   const failed = activityFrom([running], [{ ...running, state: "failed" }], 1);
   assert.deepEqual(
     failed.map((l) => [l.text, l.waiting]),
@@ -1244,6 +1248,17 @@ function delivered(patch: Partial<TaskSummary> = {}, hidden = false): TaskSummar
     ...patch,
   });
 }
+
+test("a merged task says so on its result card and on any other card", () => {
+  const head = (patch: Partial<TaskSummary>) => {
+    const [card] = cardsFrom([delivered({ merged: "main", ...patch })], [], new Map());
+    assert.ok(card && card.kind !== "proposal");
+    return [card.kind, render(card).split("merged into main").length - 1];
+  };
+  // Twice on a result: the head and its title.
+  assert.deepEqual(head({}), ["result", 2]);
+  assert.deepEqual(head({ diff: undefined }), ["check-in", 1]);
+});
 
 test("each offer is one card; a plan keeps one identity across revisions", () => {
   const task = summary();
@@ -1499,6 +1514,16 @@ test("the delivery label says what Git holds", () => {
     deliveryLabel({ ...diff, git });
   const at = { ahead: false, dirty: false, pushed: false };
   assert.equal(deliveryLabel(undefined), "result");
+  assert.equal(deliveryLabel(undefined, "main"), "merged into main");
+  assert.equal(label(at), "result");
+  assert.equal(
+    deliveryLabel({ ...diff, git: { ...at, dirty: false } }, "main"),
+    "merged into main",
+  );
+  assert.equal(
+    deliveryLabel({ ...diff, git: { ...at, dirty: true } }, "main"),
+    "merged into main · uncommitted changes",
+  );
   assert.equal(label(at), "result");
   assert.equal(label({ ...at, branch: "notes" }), "result");
   assert.equal(label({ ...at, dirty: true }), "uncommitted");

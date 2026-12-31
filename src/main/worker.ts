@@ -43,6 +43,7 @@ export type Command =
   | { type: "read-attachment"; input: AttachmentRequest }
   | { type: "resume"; input: ResumeRequest }
   | { type: "close"; input: CloseRequest }
+  | { type: "view-task"; taskId: string | null }
   | { type: "control"; input: ControlRequest }
   | { type: "respond"; input: Response }
   | { type: "review"; input: ReviewRequest }
@@ -77,6 +78,7 @@ export type Results = {
   "read-attachment": Uint8Array | null;
   resume: undefined;
   close: undefined;
+  "view-task": undefined;
   control: string[];
   respond: undefined;
   review: string;
@@ -175,6 +177,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[], options?:
         return runner.resume(command.input).then(() => undefined);
       case "close":
         return runner.close(command.input);
+      case "view-task":
+        return runner.viewTask(command.taskId);
       case "control":
         return runner.control(command.input);
       case "respond":

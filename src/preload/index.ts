@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("aetheris", {
     };
   },
   takeShowWaiting: () => ipcRenderer.invoke("waiting:take"),
+  viewTask: (taskId) => ipcRenderer.invoke("tasks:view", taskId),
   listTasks: () => ipcRenderer.invoke("tasks:list"),
   readAttachment: (input) => ipcRenderer.invoke("tasks:read-attachment", input),
   resume: (input) => ipcRenderer.invoke("tasks:resume", input),

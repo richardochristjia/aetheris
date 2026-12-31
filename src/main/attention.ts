@@ -18,6 +18,11 @@ export function showCount(count: number, onClick: () => void) {
   tray.setToolTip(count === 1 ? "1 task waits on you" : `${count} tasks wait on you`);
 }
 export const inFront = () => app.isActive();
+/** Calls `changed` each time the app comes to the front or leaves it. */
+export const onFront = (changed: (front: boolean) => void) => {
+  app.on("did-become-active", () => changed(true));
+  app.on("did-resign-active", () => changed(false));
+};
 export const bounce = () => {
   app.dock?.bounce("informational");
 };

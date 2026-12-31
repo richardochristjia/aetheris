@@ -28,7 +28,7 @@ import {
   settingWrite,
 } from "../shared/contracts";
 import type { Waiting } from "../shared/waiting";
-import { bounce, comeForward, inFront, leave, showCount } from "./attention";
+import { bounce, comeForward, inFront, leave, onFront, showCount } from "./attention";
 import { chooseApp, copy, openWith } from "./desktop";
 import type { Command, Reply, Request, Results } from "./worker";
 
@@ -136,6 +136,15 @@ function start() {
       waited = new Set(next.cards);
     },
   );
+
+  // The task Home has on show. The worker hears of it only while Aetheris is in front, so a merged
+  // task closes once the user leaves for the browser.
+  let viewed: string | null = null;
+  const tellViewed = (taskId: string | null) => {
+    worker.request({ type: "view-task", taskId }).catch(() => {});
+  };
+  // The event's own word: `inFront()` may still say yes while the app is leaving.
+  onFront((front) => tellViewed(front ? viewed : null));
 
   function validate(
     event: Electron.IpcMainInvokeEvent,
@@ -270,6 +279,14 @@ function start() {
   ipcMain.handle("tasks:list", (event, ...args) => {
     validate(event, args.length, 0, true);
     return worker.request({ type: "list" });
+  });
+  // Also while quitting: the user can still keep the app running.
+  ipcMain.handle("tasks:view", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const taskId = cardTask.nullable().safeParse(args[0]);
+    if (!taskId.success) throw new Error("Invalid task request.");
+    viewed = taskId.data;
+    tellViewed(inFront() ? viewed : null);
   });
   ipcMain.handle("tasks:read-attachment", async (event, ...args) => {
     validate(event, args.length, 1, true);
@@ -415,6 +432,9 @@ function start() {
   app.on("window-all-closed", () => {
     // The worker belongs to the app, independent of the window's lifetime. The app hides, because
     // macOS ignores a Dock bounce while it is active.
+    // Else coming forward would report the closed window's task.
+    viewed = null;
+    tellViewed(null);
     if (!quitting) leave();
   });
   function activate() {

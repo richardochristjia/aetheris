@@ -440,6 +440,8 @@ export interface DesktopBridge {
   onShowWaiting(listener: () => void): () => void;
   /** Whether a click waits to be shown; asking takes it. */
   takeShowWaiting(): Promise<boolean>;
+  /** The task whose card or record Home has on show, or null. */
+  viewTask(taskId: string | null): Promise<void>;
   listTasks(): Promise<TaskSummary[]>;
   readAttachment(input: AttachmentRequest): Promise<string | null>;
   resume(input: ResumeRequest): Promise<void>;
