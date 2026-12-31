@@ -197,6 +197,19 @@ function PanelsSection({
       <p>
         Drag a panel between the rails, or use its move buttons. Hidden panels keep their place.
       </p>
+      <div className="st-row">
+        <span className="st-grow">
+          Side panels <span className="st-dim">Both rails on Home. ⌘. does the same.</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-checked={!panels.railsHidden}
+          aria-label="Side panels"
+          checked={!panels.railsHidden}
+          onChange={(event) => onPanels({ ...panels, railsHidden: !event.target.checked })}
+        />
+      </div>
       {(["left", "right"] as const).map((rail) => (
         <section key={rail} aria-label={`${rail === "left" ? "Left" : "Right"} rail panels`}>
           <h3 className="st-sub">{rail === "left" ? "Left rail" : "Right rail"}</h3>

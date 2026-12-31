@@ -757,6 +757,15 @@ export function Home({
           onSettings={() => onSettings()}
           onNewTask={live && !firstRun ? () => newTask() : undefined}
           onSearch={() => setSearching(true)}
+          onShowPanels={
+            panels.railsHidden && !firstRun
+              ? () => {
+                  toggleRails();
+                  // The button leaves with the click: focus must not fall to the page.
+                  requestAnimationFrame(() => restoreFocus(false));
+                }
+              : undefined
+          }
         />
       </div>
       <div className="hm-body">

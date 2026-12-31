@@ -14,6 +14,7 @@ export function TopBar({
   onSettings,
   onNewTask,
   onSearch,
+  onShowPanels,
 }: {
   firstRun: boolean;
   counts: Counts;
@@ -29,6 +30,8 @@ export function TopBar({
   /** Undefined while tasks are loading or failed: no hand-start then. */
   onNewTask?: () => void;
   onSearch: () => void;
+  /** Set while the side rails are hidden. */
+  onShowPanels?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -104,6 +107,11 @@ export function TopBar({
         </button>
       )}
       <span className="hm-top-actions">
+        {onShowPanels && (
+          <button type="button" className="hm-ghost" onClick={onShowPanels}>
+            Show panels
+          </button>
+        )}
         {onNewTask && (
           <button type="button" className="hm-btn" onClick={onNewTask}>
             <svg
