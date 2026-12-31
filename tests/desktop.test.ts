@@ -3210,6 +3210,11 @@ test("desktop: one task is followed, typed to, stopped, answered, merged, closed
     await box.fill("Check the dates");
     await box.press("Enter");
     await live.getByText("Check the dates", { exact: true }).waitFor();
+    // The next line can be typed at once.
+    await page.waitForFunction(
+      (field) => field === document.activeElement,
+      await box.elementHandle(),
+    );
     await box.fill("[later] Keep the archive");
     await box.press("Enter");
     await record.getByRole("list", { name: "Waiting lines" }).getByText("[later]").waitFor();
