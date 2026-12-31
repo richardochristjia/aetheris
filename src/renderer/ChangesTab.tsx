@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import type { ChangeRequest, ChangesReply, TaskSummary } from "../shared/contracts";
 import { shown } from "./home/PermissionCall";
 import { errorText } from "./task-labels";
@@ -17,12 +17,15 @@ export function groupFiles(files: File[]) {
   return Object.entries(groups).filter(([, list]) => list.length > 0);
 }
 
-/** Read on opening and when the list changes, never two reads at once. */
+/** Read on opening and when the list or the worktree changes, never two reads at once. */
 function useChanges(task: TaskSummary) {
   const [changes, setChanges] = useState<ChangesReply>();
   const [failed, setFailed] = useState<string>();
   const read = useRef({ opened: false, busy: false, again: false });
-  const key = JSON.stringify([task.changes, task.generation, task.state]);
+  // A refused removal can leave the task as it was, so the button asks for a re-read itself.
+  const [asked, setAsked] = useState(0);
+  const { changes: list, generation, state, removed, kept, endedAt } = task;
+  const key = JSON.stringify([list, generation, state, removed, kept, endedAt, asked]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` only asks for a re-read
   useEffect(() => {
     const state = read.current;
@@ -45,12 +48,12 @@ function useChanges(task: TaskSummary) {
       state.busy = false;
     })();
   }, [key]);
-  return { changes, failed };
+  return { changes, failed, reread: () => setAsked((n) => n + 1) };
 }
 
 /** Every changed file and the worktree. Mount it with the task's id as its key. */
 export function ChangesTab({ task }: { task: TaskSummary }) {
-  const { changes, failed } = useChanges(task);
+  const { changes, failed, reread } = useChanges(task);
   // Until the first read, the three files the task list carries.
   const files = changes?.files ?? task.diff?.files ?? [];
   const more = changes?.more ?? task.diff?.more ?? 0;
@@ -58,6 +61,34 @@ export function ChangesTab({ task }: { task: TaskSummary }) {
   const biggest = Math.max(1, ...files.map((f) => f.added + f.removed));
   const [note, setNote] = useState<{ path?: string; text: string; failed?: true }>();
   const busy = useRef(false);
+  const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const remover = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  const focus = (ref: RefObject<HTMLElement | null>) =>
+    requestAnimationFrame(() => ref.current?.focus());
+
+  async function remove() {
+    if (busy.current) return;
+    busy.current = true;
+    setRemoving(true);
+    setNote(undefined);
+    let why: string | undefined;
+    try {
+      why = await window.aetheris.removeWorktree(task.id);
+    } catch (reason) {
+      why = errorText(reason, "Could not remove the worktree.");
+    } finally {
+      busy.current = false;
+      setRemoving(false);
+      setAsking(false);
+      reread();
+    }
+    if (why) setNote({ text: why, failed: true });
+    // The buttons are gone: keep the focus in place.
+    focus(section);
+  }
 
   // Not `disabled`: that would move the focus off the button.
   async function act(path: string | undefined, verb: "open" | "copy") {
@@ -112,11 +143,57 @@ export function ChangesTab({ task }: { task: TaskSummary }) {
     <div className="hm-changes">
       {failed && <p role="alert">{failed}</p>}
       {worktree && (
-        <section aria-label="Worktree" className="hm-worktree">
+        <section ref={section} tabIndex={-1} aria-label="Worktree" className="hm-worktree">
           <h4 className="hm-plan-label">Worktree</h4>
           <code className="hm-worktree-path">{shown(worktree.path)}</code>
           {worktree.state === "missing" && <p className="muted">The worktree is missing.</p>}
+          {worktree.state === "removed" && <p className="muted">The worktree was removed.</p>}
           {actions(undefined, "worktree")}
+          {worktree.why && <p className="muted">{worktree.why}</p>}
+          {worktree.removable &&
+            (asking ? (
+              <div className="hm-worktree-ask">
+                <span className="stop-ask">
+                  Move this worktree to the Trash? Continue will no longer work.
+                  {worktree.branch && " The branch stays in your repository."}
+                </span>
+                <button
+                  ref={keep}
+                  data-unnumbered
+                  type="button"
+                  className="hm-cbtn hm-cbtn-small"
+                  disabled={removing}
+                  onClick={() => {
+                    setAsking(false);
+                    focus(remover);
+                  }}
+                >
+                  Keep it
+                </button>
+                <button
+                  data-unnumbered
+                  type="button"
+                  className="hm-cbtn hm-cbtn-small hm-cbtn-danger"
+                  aria-busy={removing}
+                  onClick={() => void remove()}
+                >
+                  Move to Trash
+                </button>
+              </div>
+            ) : (
+              <button
+                ref={remover}
+                data-unnumbered
+                type="button"
+                className="hm-cbtn hm-cbtn-small"
+                onClick={() => {
+                  setAsking(true);
+                  focus(keep);
+                }}
+              >
+                Remove worktree
+              </button>
+            ))}
           {said(undefined)}
         </section>
       )}

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -3056,9 +3064,11 @@ test("desktop: the PR result card walks its tabs and opens the pull request", as
   await app.close();
 });
 
-test("desktop: a pushed task reads as merged and closes once you leave it", async (t) => {
+// A [push] task with a `.env` that Git ignores: only the Trash can give it back.
+async function pushNotes(t: TestContext) {
   const { profile, project } = gitFixture(t);
   const { teammate } = localRemote(project);
+  appendFileSync(join(project, ".git/info/exclude"), ".env\n");
   const { app, page, button } = await launchWorkflow(t, project, profile, {
     AETHERIS_FIXTURE_MERGE_EVERY: "3000",
     AETHERIS_FIXTURE_CLOSE_DELAY: "300",
@@ -3069,29 +3079,116 @@ test("desktop: a pushed task reads as merged and closes once you leave it", asyn
   const head = (words: RegExp) => result.locator(".hm-card-head", { hasText: words });
   await head(/pushed · notes-/).waitFor();
   const [task] = await page.evaluate(() => window.aetheris.listTasks());
+  const worktree = join(profile, "worktrees", task.id);
+  writeFileSync(join(worktree, ".env"), "PIN=1234");
+  const merge = async () => {
+    git(teammate, "fetch", "-q", "origin");
+    git(teammate, "merge", "-q", "--no-ff", `origin/notes-${task.id}`);
+    git(teammate, "push", "-q", "origin", "main");
+    await head(/merged into main/).waitFor();
+  };
+  // The user goes to the browser.
+  const leave = () =>
+    app.evaluate(() =>
+      (globalThis as unknown as { attention: Attention }).attention.activate(false),
+    );
+  const trashed = join(profile, "trash", task.id);
+  return { app, page, project, task, worktree, trashed, result, merge, leave };
+}
 
-  git(teammate, "fetch", "-q", "origin");
-  git(teammate, "merge", "-q", "--no-ff", `origin/notes-${task.id}`);
-  git(teammate, "push", "-q", "origin", "main");
-  await head(/merged into main/).waitFor();
+test("desktop: a pushed task reads as merged, closes once you leave it and trashes its worktree", async (t) => {
+  const { app, page, project, task, worktree, trashed, result, merge, leave } = await pushNotes(t);
+  await merge();
   // Ten times the wait: a card on show keeps its task open.
   await page.waitForTimeout(3000);
   const [shown] = await page.evaluate(() => window.aetheris.listTasks());
   assert.notEqual(shown.state, "completed");
   assert.equal(await result.count(), 1);
 
-  // The user goes to the browser.
-  await app.evaluate(() =>
-    (globalThis as unknown as { attention: Attention }).attention.activate(false),
-  );
+  await leave();
   await result.waitFor({ state: "detached" });
-  await until(page, ([done]) => done.state === "completed");
+  await until(page, ([done]) => done.state === "completed" && !!done.removed);
+  assert.equal(readFileSync(join(trashed, ".env"), "utf8"), "PIN=1234");
+  assert.equal(existsSync(worktree), false);
+  assert.equal(git(project, "worktree", "list").includes(task.id), false);
+  assert.ok(git(project, "rev-parse", "--verify", `refs/heads/notes-${task.id}`));
   await page.getByText(`${crewNames[task.crew]}'s work was merged`).waitFor();
   await showRecord(page);
   const record = page.getByRole("region", { name: "Task details" });
   await record.getByText("Merged into main.").waitFor();
+  await record.getByText(`Its worktree is in the Trash, in the folder ${task.id}.`).waitFor();
   await record.getByRole("button", { name: "Changes", exact: true }).click();
   await record.getByText("notes.txt").first().waitFor();
+  const section = record.getByRole("region", { name: "Worktree" });
+  await section.getByText("The worktree was removed.").waitFor();
+  assert.equal(await section.getByRole("button").count(), 0);
+  await app.close();
+});
+
+test("desktop: a refused Trash keeps the worktree, and Remove worktree moves it later", async (t) => {
+  const { app, page, task, worktree, trashed, result, merge, leave } = await pushNotes(t);
+  const refuseTrash = (refuse: boolean) =>
+    app.evaluate((_, refuse) => {
+      (globalThis as unknown as { desktop: Desktop }).desktop.refuseTrash = refuse;
+    }, refuse);
+  await refuseTrash(true);
+  await merge();
+  await leave();
+  await result.waitFor({ state: "detached" });
+  await until(page, ([done]) => !!done.kept);
+  assert.equal(readFileSync(join(worktree, ".env"), "utf8"), "PIN=1234");
+  await showRecord(page);
+  const record = page.getByRole("region", { name: "Task details" });
+  const refusal = "The Trash did not take it: The Trash refused.";
+  await record.getByText(`Its worktree stays: ${refusal}`).waitFor();
+
+  await page.setViewportSize({ width: 960, height: 640 });
+  await record.getByRole("button", { name: "Changes", exact: true }).click();
+  const section = record.getByRole("region", { name: "Worktree" });
+  const remove = section.getByRole("button", { name: "Remove worktree" });
+  const focused = (button: Locator) => button.evaluate((el) => el === document.activeElement);
+  const focus = async (button: Locator) => {
+    for (let i = 0; i < 100 && !(await focused(button)); i++) await page.waitForTimeout(20);
+    assert.equal(await focused(button), true);
+  };
+  const question = section.getByText("Move this worktree to the Trash?");
+  await remove.click();
+  await focus(section.getByRole("button", { name: "Keep it" }));
+  assert.equal(
+    await question.textContent(),
+    "Move this worktree to the Trash? Continue will no longer work. The branch stays in your repository.",
+  );
+  assert.equal(await section.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  await capture("remove-worktree", page);
+  await section.getByRole("button", { name: "Keep it" }).click();
+  await focus(remove);
+
+  // Refused again: the reason shows in place and the button stays.
+  await remove.click();
+  await section.getByRole("button", { name: "Move to Trash" }).click();
+  await section.getByRole("alert").filter({ hasText: refusal }).waitFor();
+  await remove.waitFor();
+  assert.equal(existsSync(join(worktree, ".env")), true);
+
+  // A detached worktree has no branch to speak of.
+  git(worktree, "checkout", "-q", "--detach");
+  await record.getByRole("button", { name: "Cards", exact: true }).click();
+  await record.getByRole("button", { name: "Changes", exact: true }).click();
+  await remove.click();
+  assert.equal(
+    await question.textContent(),
+    "Move this worktree to the Trash? Continue will no longer work.",
+  );
+
+  await refuseTrash(false);
+  await section.getByRole("button", { name: "Move to Trash" }).click();
+  await section.getByText("The worktree was removed.").waitFor();
+  assert.equal(readFileSync(join(trashed, ".env"), "utf8"), "PIN=1234");
+  assert.equal(existsSync(worktree), false);
+  await record.getByText(`Its worktree is in the Trash, in the folder ${task.id}.`).waitFor();
+  assert.equal(await record.getByText("Its worktree stays").count(), 0);
+  assert.equal(await section.getByRole("button").count(), 0);
+  await app.close();
 });
 
 test("desktop: Changes lists every file, and Open in editor remembers the chosen app", async (t) => {

@@ -2493,9 +2493,11 @@ test("Changes lists every file and gives a path only for one the worker checked"
   assert.deepEqual([short?.files.length, short?.more], [3, 4]);
   const card = runner.listCards(taskId)[0].diff;
   assert.deepEqual([card?.files.length, card?.more], [3, 4]);
+  // Its card is open, so the task has not ended.
   assert.deepEqual((await runner.listChanges({ taskId })).worktree, {
     path: worktree,
     state: "here",
+    removable: false,
   });
 
   assert.equal(await runner.changePath({ taskId }), worktree);
@@ -3398,6 +3400,25 @@ test("Close and Drop keep the worktree, and the button takes an ended one once",
     /This task's worktree was removed/,
   );
   assert.equal(taskOf(fx.runner, id).generation, 1);
+});
+
+test("Changes offers the removal of an ended task's worktree, and says why not", async (t) => {
+  const fx = await dropping(t);
+  const worktree = async (id: string) => (await fx.runner.listChanges({ taskId: id })).worktree;
+  const open = await fx.start("Open");
+  const here = { path: fx.worktree(open), state: "here", removable: false };
+  assert.deepEqual(await worktree(open), here);
+  const { id, path } = await fx.drop();
+  const ended = { path, state: "here", removable: true };
+  assert.deepEqual(await worktree(id), { ...ended, branch: true });
+  git(path, "checkout", "-q", "--detach");
+  assert.deepEqual(await worktree(id), ended);
+  writeFileSync(join(path, "new.txt"), "new");
+  const why = "It has changes that are not committed.";
+  assert.deepEqual(await worktree(id), { ...ended, removable: false, why });
+  rmSync(join(path, "new.txt"));
+  assert.equal(await fx.runner.removeWorktree(id), undefined);
+  assert.deepEqual(await worktree(id), { path, state: "removed", removable: false });
 });
 
 test("Continue clears why a worktree stayed, and one during the check keeps it", async (t) => {

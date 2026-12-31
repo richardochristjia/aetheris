@@ -53,6 +53,7 @@ export type Command =
   | { type: "list-actions"; input: ActionsRequest }
   | { type: "list-changes"; input: ChangesRequest }
   | { type: "change-path"; input: ChangeRequest }
+  | { type: "remove-worktree"; taskId: string }
   | { type: "set-editor"; app: string | null }
   | { type: "trashed"; taskId: string; error?: string }
   | { type: "find-cards"; query: string }
@@ -89,6 +90,7 @@ export type Results = {
   "list-actions": ActionsReply;
   "list-changes": ChangesReply;
   "change-path": string;
+  "remove-worktree": string | undefined;
   "set-editor": undefined;
   trashed: undefined;
   "find-cards": CardMatch[];
@@ -209,6 +211,8 @@ export function runWorker(profile: string, adapters: SessionAdapter[], options?:
         return runner.listChanges(command.input);
       case "change-path":
         return runner.changePath(command.input);
+      case "remove-worktree":
+        return runner.removeWorktree(command.taskId);
       case "set-editor":
         return runner.setEditor(command.app);
       case "trashed":

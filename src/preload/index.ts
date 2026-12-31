@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld("aetheris", {
   listCards: (taskId) => ipcRenderer.invoke("cards:list", taskId),
   listActions: (input) => ipcRenderer.invoke("actions:list", input),
   listChanges: (input) => ipcRenderer.invoke("changes:list", input),
+  removeWorktree: (taskId) => ipcRenderer.invoke("changes:remove-worktree", taskId),
   openChange: (input) => ipcRenderer.invoke("changes:open", input),
   copyChange: (input) => ipcRenderer.invoke("changes:copy", input),
   chooseEditor: () => ipcRenderer.invoke("settings:choose-editor"),
