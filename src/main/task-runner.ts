@@ -27,6 +27,7 @@ import {
   type FindingsSource,
   type NewTask,
   newTask,
+  type PullRequest,
   type RenamePrefixRequest,
   renamePrefixRequest,
   type Repository,
@@ -62,6 +63,7 @@ import { ActionLog } from "./actions";
 import { askFirstMate, askHome } from "./briefing";
 import { savedView, workerFailed } from "./cards";
 import { Conversation } from "./conversation";
+import type { PullInput } from "./github";
 import {
   type SessionAdapter,
   SessionManager,
@@ -203,6 +205,8 @@ export interface Host {
   closeDelay?: number;
   /** Moves a task's worktree folder to the Trash. Without it no worktree is removed. */
   trash?(taskId: string, path: string): Promise<void>;
+  /** The pull request GitHub has for a pushed commit. Without it nothing is asked. */
+  pullRequest?(input: PullInput, signal: AbortSignal): Promise<PullRequest | undefined>;
 }
 
 export class TaskRunner {
@@ -247,6 +251,8 @@ export class TaskRunner {
   private readonly tips = new Map<string, Promise<unknown>>();
   // Where each walk of a branch stopped, so the next pass goes on from there.
   private readonly walked = new Map<string, string>();
+  // What GitHub said about each task's commit. An ask keeps its answer only while its entry is here.
+  private readonly pulls = new Map<string, { tip?: string; pull?: PullRequest }>();
   // Merged tasks that wait to close, and the task the user looks at.
   private readonly closers = new Map<string, NodeJS.Timeout>();
   private viewed: string | null = null;
@@ -380,6 +386,9 @@ export class TaskRunner {
     if (this.current.get(taskId)?.sessionId !== sessionId) return;
     // A closing session keeps its open requests, so the state event can still save them.
     if (data.type === "expired" && data.ended) return;
+    const over = data.type === "turn-end" || (data.type === "state" && !isRunning(data.state));
+    // Before anything publishes the turn's end: what was true of its commit may not be now.
+    if (over) this.pulls.delete(taskId);
     const conversation = this.conversations.get(taskId);
     // A worker that ends by itself sends no turn-end: its last words become the report.
     if (data.type === "end" && data.state === "completed") {
@@ -425,12 +434,11 @@ export class TaskRunner {
       if (!this.closing) this.changed();
     }
     if (data.type === "end" && data.reason) this.issues.set(taskId, displayText(data.reason));
-    const over = data.type === "turn-end" || (data.type === "state" && !isRunning(data.state));
     // Closing sessions at shutdown ends tasks, and those reads would only delay the quit.
     if (!this.closing && over) {
       void this.refreshDiff(taskId);
-      // Saved now: after a merge the worker may pull the target over its own commit.
-      void this.currentTip(taskId).catch(() => {});
+      // The tip is saved now: after a merge the worker may pull the target over its own commit.
+      void this.tracked(this.askPull(taskId)).catch(() => {});
     }
     if (over || (data.type === "helper" && data.state !== "running")) this.restartClose(taskId);
   }
@@ -453,12 +461,72 @@ export class TaskRunner {
       if (tip && this.store.saveTip(taskId, tip)) this.changed();
       return tip ?? saved;
     };
-    const next = (this.tips.get(taskId) ?? Promise.resolve()).then(read);
+    const next = (this.tips.get(taskId) ?? Promise.resolve()).then(read).then(
+      (tip) => {
+        this.notePullTip(taskId, tip);
+        return tip;
+      },
+      (error) => {
+        this.notePullTip(taskId);
+        throw error;
+      },
+    );
     this.tips.set(
       taskId,
       next.catch(() => {}),
     );
     return this.tracked(next);
+  }
+
+  // A pull request of another commit, or of one that cannot be told, is not shown.
+  private notePullTip(taskId: string, tip?: string) {
+    const entry = this.pulls.get(taskId);
+    if (!entry || (tip && entry.tip === tip)) return;
+    entry.tip = tip;
+    if (!entry.pull) return;
+    entry.pull = undefined;
+    if (!this.closing) this.changed();
+  }
+
+  /** Reads the task's tip and asks GitHub about it. The latest ask wins, also with no answer. */
+  private async askPull(taskId: string) {
+    const ask = this.host.pullRequest;
+    // The old answer stays until the new one, so a pass does not make the pill blink.
+    const entry = { ...this.pulls.get(taskId) };
+    if (ask) this.pulls.set(taskId, entry);
+    const tip = await this.currentTip(taskId);
+    if (!ask || !tip || this.closing || this.pulls.get(taskId) !== entry) return;
+    let pull: PullRequest | undefined;
+    try {
+      const input = await this.pullInput(taskId, tip);
+      pull = input && (await ask(input, this.cancelReads.signal));
+    } catch {
+      // GitHub that cannot be asked is no pull request.
+    }
+    if (this.closing || this.pulls.get(taskId) !== entry || entry.tip !== tip) return;
+    if (JSON.stringify(entry.pull) === JSON.stringify(pull)) return;
+    entry.pull = pull;
+    this.changed();
+  }
+
+  // GitHub knows the tip by a remote branch that is exactly at it, never by the target.
+  private async pullInput(taskId: string, tip: string) {
+    const task = this.store.get(taskId);
+    if (!task?.target) return;
+    const { project, target } = task;
+    const { signal } = this.cancelReads;
+    const remote = await remoteOf(project, signal);
+    if (!remote) return;
+    const prefix = `refs/remotes/${remote}/`;
+    const args = ["for-each-ref", "--points-at", tip, "--format=%(refname)", "refs/heads/", prefix];
+    const refs = (await gitWith({ signal }, project, ...args)).split("\n");
+    const skip = [`${prefix}HEAD`, ...(await mergeRefs(project, target, signal))];
+    const names = refs
+      .filter((ref) => ref.startsWith(prefix) && !skip.includes(ref))
+      .map((ref) => ref.slice(prefix.length));
+    // The local branch's name first: another one can hold the same commit.
+    const branch = names.find((name) => refs.includes(`refs/heads/${name}`)) ?? names[0];
+    return branch ? { project, remote, branch, tip } : undefined;
   }
 
   private watchMerges() {
@@ -508,6 +576,9 @@ export class TaskRunner {
         if (this.closing) return;
       }
     }
+    // After the merges, all at once: a slow answer delays none of them.
+    if (this.host.pullRequest)
+      await Promise.all(found.map(({ id }) => this.askPull(id).catch(() => {})));
   }
 
   // Only for pushed work: a commit that never left this Mac cannot be merged on a host.
@@ -913,6 +984,8 @@ export class TaskRunner {
       if (cards) task.cards = cards.map(({ ref, kind, hidden, at }) => ({ ref, kind, hidden, at }));
       const actions = this.actions.rev(task.id);
       if (actions) task.actions = actions;
+      const pull = this.pulls.get(task.id)?.pull;
+      if (pull) task.pull = pull;
       const conversation = this.conversations.get(task.id)?.view();
       if (conversation) {
         if (conversation.reply && task.workflow?.helpers.some((h) => h.state === "running"))
@@ -1007,7 +1080,7 @@ export class TaskRunner {
     return this.conversation(session).openReview(review);
   }
 
-  /** Only an https link the worker wrote in this task's own reply may be opened. */
+  /** Only an https link the worker wrote in this task's own reply, or GitHub's, may be opened. */
   openLink(input: LinkRequest) {
     const { taskId, url } = linkRequest.parse(input);
     if (!url.startsWith("https://")) throw new Error("Only https links open.");
@@ -1018,7 +1091,8 @@ export class TaskRunner {
       this.store.list().find((t) => t.id === taskId)?.answer,
       this.store.cards.lastReply(taskId),
     ];
-    if (!texts.some((text) => text?.includes(url)))
+    const reported = url === this.pulls.get(taskId)?.pull?.url;
+    if (!reported && !texts.some((text) => text?.includes(url)))
       throw new Error("This link isn't in the task's report.");
     return url;
   }

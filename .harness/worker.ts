@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { appendFile, lstat, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { SessionError } from "../src/main/session/manager";
@@ -379,4 +379,10 @@ const ms = (name: string) => Number(process.env[name]) || undefined;
 runWorker(process.argv[2], adapters, {
   mergeEvery: ms("AETHERIS_FIXTURE_MERGE_EVERY"),
   closeDelay: ms("AETHERIS_FIXTURE_CLOSE_DELAY"),
+  // GitHub is a file in the profile, for the commit it names: no test reaches the real one.
+  pullRequest: async ({ tip }) => {
+    const file = await readFile(join(process.argv[2], "pull.json"), "utf8").catch(() => undefined);
+    const { tip: at, ...pull } = file ? JSON.parse(file) : {};
+    return at === tip ? pull : undefined;
+  },
 });

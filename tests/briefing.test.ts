@@ -75,6 +75,20 @@ test("First Mate accepts bounded questions and no task facts or commands from IP
     assert.ok(!briefingRequest.safeParse({ ...request, ...field }).success);
 });
 
+test("First Mate's facts ignore what the card shows about a task's commit and its live list", () => {
+  const url = "https://github.com/confidential/r/pull/57";
+  const facts = factsFor({
+    ...task,
+    pull: { number: 57, url, state: "open", checks: "failed", review: "changes" },
+    merged: "confidential",
+    removed: true,
+    kept: "confidential",
+    actions: 4,
+    changes: 2,
+  });
+  assert.deepEqual(facts, factsFor(task));
+});
+
 test("only structured, masked evidence reaches a tool-free session, with local citations", async () => {
   const facts = factsFor(task);
   assert.equal(facts.checks, "Verify: skipped");
