@@ -1,27 +1,15 @@
 import { useId, useState } from "react";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
+import { ChangesTab } from "../ChangesTab";
 import { overlapFiles } from "../task-labels";
 import type { TaskCard } from "./model";
 import type { Report } from "./result-report";
 
 type ResultCard = Extract<TaskCard, { kind: "result" }>;
 type TabId = "summary" | "calls" | "checks" | "changes";
-type File = { path: string; added: number; removed: number };
 
 const MARKS = { done: "✓", failed: "✕", skipped: "–", incomplete: "•" } as const;
-const TESTS = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.|^\.harness\//;
-const OTHER =
-  /(^|\/)(package(-lock)?\.json|[^/]*\.md|\.agents\/|\.[^/]+rc(\.\w+)?)|lock(file)?\.?\w*$|^\.[^/]+$/;
-
-/** Source, tests, then other; each group keeps the diff's order. */
-export function groupFiles(files: File[]) {
-  const groups = { Source: [] as File[], Tests: [] as File[], Other: [] as File[] };
-  for (const f of files)
-    groups[TESTS.test(f.path) ? "Tests" : OTHER.test(f.path) ? "Other" : "Source"].push(f);
-  return Object.entries(groups).filter(([, list]) => list.length > 0);
-}
-
 /** A result card's body: the worker's report as Summary, Your call, Checks and Changes. */
 export function ResultView({
   card,
@@ -90,7 +78,6 @@ export function ResultView({
     ...(fileCount ? [[String(fileCount), plural(fileCount, "files")] as [string, string]] : []),
     ...(report.tests[0] ? [[String(report.tests[0].value), "tests"] as [string, string]] : []),
   ];
-  const biggest = Math.max(1, ...files.map((f) => f.added + f.removed));
   const attachments = (task.conversation ?? task.saved)?.attachments;
   const parsed = report.shipped.length > 0 || report.calls.length > 0 || !!report.review;
 
@@ -239,34 +226,7 @@ export function ResultView({
         )}
         {tab === "changes" && (
           <>
-            {groupFiles(files).map(([group, list]) => (
-              <section key={group} aria-label={group}>
-                <h4 className="hm-plan-label">
-                  {group} · {list.length}
-                </h4>
-                <ul className="hm-file-rows">
-                  {list.map((f) => (
-                    <li key={f.path}>
-                      <code className="hm-file-path" title={f.path}>
-                        {f.path}
-                      </code>
-                      <span className="hm-bar" aria-hidden>
-                        <i className="hm-add" style={{ width: `${(f.added / biggest) * 100}%` }} />
-                        <i
-                          className="hm-del"
-                          style={{ width: `${(f.removed / biggest) * 100}%` }}
-                        />
-                      </span>
-                      <span className="hm-diff">
-                        +{f.added}
-                        {f.removed > 0 && ` −${f.removed}`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-            {!!card.diff?.more && <p className="hm-more">and {card.diff.more} more</p>}
+            <ChangesTab key={task.id} task={task} />
             {task.overlaps && (
               <section aria-label="Overlap">
                 <h4 className="hm-plan-label">Also changed in</h4>

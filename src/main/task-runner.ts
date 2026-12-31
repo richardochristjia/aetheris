@@ -1,4 +1,5 @@
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -10,6 +11,9 @@ import {
   cardQuery,
   type CardRecord,
   cardTask,
+  type ChangeRequest,
+  type ChangesReply,
+  type ChangesRequest,
   draftWrite,
   type DraftWrite,
   hideRequest,
@@ -79,6 +83,7 @@ import {
   initRepository,
   type Refusal,
   type Preparation,
+  brief,
   diffSummary,
   prepareTask,
   hasOriginalWorktree,
@@ -202,8 +207,11 @@ export class TaskRunner {
   private preparing = 0;
   private readonly preparingFindings = new Set<string>();
   private closing = false;
-  // Git is too slow for list(), which runs on every streamed event.
+  // Git is too slow for list(), which runs on every streamed event. The full file list of each
+  // task: `list()` and a card's totals carry three files of it.
   private readonly diffs = new Map<string, TaskDiff>();
+  // Counts each change of a full list, so an open Changes view reads again.
+  private readonly listed = new Map<string, number>();
   private readonly paths = new Map<string, readonly string[]>();
   private readonly reads = new Map<string, Promise<unknown>>();
   private readonly cancelReads = new AbortController();
@@ -412,17 +420,17 @@ export class TaskRunner {
       // Once the work is merged it counts as nothing, so the totals from before the merge stay.
       // Uncommitted files beside merged work are shown but not stored, so those totals survive.
       const leftover = merged && diff.git.dirty;
+      // The last one reaches a reply card made after the merge, also after a restart.
       const saved =
         merged && !leftover
-          ? (this.store.cards
-              .open()
-              .get(taskId)
-              ?.findLast((card) => card.kind === "reply")?.diff ?? this.diffs.get(taskId))
+          ? (this.store.cards.changes(taskId, true) ??
+            this.diffs.get(taskId) ??
+            this.store.cards.changes(taskId))
           : undefined;
       const kept = saved?.files.length
         ? { ...saved, git: { ...saved.git, dirty: false } }
         : undefined;
-      this.diffs.set(taskId, kept ?? diff);
+      this.remember(taskId, kept ?? diff);
       if (!kept) this.paths.set(taskId, paths);
       // Also when kept: a reply card made after the merge has none yet.
       if (!leftover) this.store.cards.saveDiff(taskId, kept ?? diff);
@@ -434,6 +442,60 @@ export class TaskRunner {
       if (this.dirty.delete(taskId) && !this.closing) void this.refreshDiff(taskId);
     }
     if (!this.closing) this.changed();
+  }
+
+  private remember(taskId: string, diff: TaskDiff) {
+    const list = (of?: TaskDiff) => JSON.stringify(of && [of.files, of.more]);
+    if (list(this.diffs.get(taskId)) !== list(diff))
+      this.listed.set(taskId, (this.listed.get(taskId) ?? 0) + 1);
+    this.diffs.set(taskId, diff);
+  }
+
+  private changesOf(taskId: string) {
+    return this.diffs.get(taskId) ?? this.store.cards.changes(taskId);
+  }
+
+  /** Every changed file and where the worktree is. */
+  async listChanges(input: ChangesRequest): Promise<ChangesReply> {
+    const { taskId, opened } = input;
+    const task = this.store.get(taskId);
+    if (!task) throw new SessionError("This task is no longer available.");
+    const ended = task.state === "completed" || task.state === "stopped";
+    // Only opening reads Git again: each read ends in `changed()`, so a re-read would loop.
+    // Not awaited: on a large worktree it outlasts the request's time limit.
+    if (opened && !(ended && !this.store.cards.open().has(taskId))) void this.refreshDiff(taskId);
+    const { files = [], more = 0, added = 0, removed = 0 } = this.changesOf(taskId) ?? {};
+    const here = await hasOriginalWorktree(this.profile, task);
+    return {
+      files,
+      more,
+      added,
+      removed,
+      worktree: { path: task.worktree, state: here ? "here" : "missing" },
+    };
+  }
+
+  /** The absolute path of the worktree, or of one file in its list, after every check. */
+  async changePath({ taskId, path }: ChangeRequest) {
+    const task = this.store.get(taskId);
+    if (!task) throw new SessionError("This task is no longer available.");
+    const listed =
+      path === undefined || this.changesOf(taskId)?.files.some((file) => file.path === path);
+    if (!(await hasOriginalWorktree(this.profile, task)))
+      throw new SessionError("Original worktree unavailable. Check git worktree list.");
+    if (path === undefined) return task.worktree;
+    if (!listed) throw new SessionError("This file is not in the task's changes.");
+    const file = join(task.worktree, path);
+    await lstat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      throw new SessionError("This file was deleted.");
+    });
+    const real = await realpath(file).catch(() => {
+      throw new SessionError("This link leads nowhere.");
+    });
+    if (!real.startsWith(task.worktree + sep))
+      throw new SessionError("This link leads outside the worktree.");
+    return real;
   }
 
   // A Forge run is often one long turn, so overlaps can't wait for its end.
@@ -519,7 +581,9 @@ export class TaskRunner {
       if (refusal && refusal !== issue) task.refusal = refusal;
       const diff =
         this.diffs.get(task.id) ?? cards?.findLast((card) => card.kind === "reply")?.diff;
-      if (diff) task.diff = diff;
+      if (diff) task.diff = brief(diff);
+      const changes = this.listed.get(task.id);
+      if (changes) task.changes = changes;
       if (cards) task.cards = cards.map(({ ref, kind, hidden, at }) => ({ ref, kind, hidden, at }));
       const actions = this.actions.rev(task.id);
       if (actions) task.actions = actions;
@@ -867,6 +931,11 @@ export class TaskRunner {
   setSetting(input: SettingWrite) {
     const { key, value } = settingWrite.parse(input);
     this.store.setSetting(key, JSON.stringify(value));
+  }
+
+  /** Not through `setSetting`, which refuses the key: the renderer can't name the app. */
+  setEditor(app: string | null) {
+    this.store.setSetting("editor", JSON.stringify(app));
   }
 
   async startTask(input: NewTask) {

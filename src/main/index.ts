@@ -1,12 +1,15 @@
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell, utilityProcess } from "electron";
+import { z } from "zod";
 import {
   actionsRequest,
   attachmentRequest,
   briefingRequest,
   cardQuery,
   cardTask,
+  changeRequest,
+  changesRequest,
   draftWrite,
   hideRequest,
   homeAsk,
@@ -26,6 +29,7 @@ import {
 } from "../shared/contracts";
 import type { Waiting } from "../shared/waiting";
 import { bounce, comeForward, inFront, leave, showCount } from "./attention";
+import { chooseApp, copy, openWith } from "./desktop";
 import type { Command, Reply, Request, Results } from "./worker";
 
 const page = join(import.meta.dirname, "../renderer/index.html");
@@ -338,6 +342,52 @@ function start() {
     const input = actionsRequest.safeParse(args[0]);
     if (!input.success) throw new Error("Invalid live session request.");
     return worker.request({ type: "list-actions", input: input.data });
+  });
+  ipcMain.handle("changes:list", (event, ...args) => {
+    validate(event, args.length, 1, true);
+    const input = changesRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid changes request.");
+    return worker.request({ type: "list-changes", input: input.data });
+  });
+  // The app files open in, picked in a dialog. Null when it is cancelled.
+  async function chooseEditor(event: Electron.IpcMainInvokeEvent, count: number) {
+    const chosen = await chooseApp(window);
+    validate(event, count, count);
+    if (chosen) await worker.request({ type: "set-editor", app: chosen });
+    return chosen ?? null;
+  }
+  // The renderer names a task and a file; only a path the worker checked is opened or copied.
+  async function checkedPath(event: Electron.IpcMainInvokeEvent, args: unknown[]) {
+    const input = changeRequest.safeParse(args[0]);
+    if (!input.success) throw new Error("Invalid file request.");
+    const path = await worker.request({ type: "change-path", input: input.data });
+    validate(event, args.length, 1);
+    return path;
+  }
+  ipcMain.handle("changes:open", async (event, ...args) => {
+    validate(event, args.length, 1);
+    const saved = z
+      .string()
+      .nullable()
+      .safeParse(await worker.request({ type: "get-setting", key: "editor" }));
+    const editor = (saved.success && saved.data) || (await chooseEditor(event, args.length));
+    if (!editor) return;
+    // Asked after the dialog, which can stay open for minutes.
+    const path = await checkedPath(event, args);
+    await openWith(editor, path).catch(async () => {
+      await worker.request({ type: "set-editor", app: null });
+      throw new Error(
+        `${basename(editor, ".app")} could not open it. Click Open in editor again to choose another app.`,
+      );
+    });
+  });
+  ipcMain.handle("changes:copy", async (event, ...args) => {
+    validate(event, args.length, 1);
+    await copy(await checkedPath(event, args));
+  });
+  ipcMain.handle("settings:choose-editor", (event, ...args) => {
+    validate(event, args.length);
+    return chooseEditor(event, args.length);
   });
   ipcMain.handle("cards:find", (event, ...args) => {
     validate(event, args.length, 1, true);

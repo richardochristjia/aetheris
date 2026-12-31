@@ -47,6 +47,8 @@ export interface CardApi extends DraftHandle {
   answered(text?: string): void;
   /** Open TaskDetail for this task. */
   open(): void;
+  /** Open TaskDetail at its changed files. */
+  reviewChanges(): void;
   /** Open Settings at the repositories, where Auto-allow is. */
   autoAllow(): void;
   /** Auto-allow is on for the task's repository. */
@@ -594,7 +596,9 @@ export function CardBody({
                   ? void run(() =>
                       window.aetheris.openReview({ session: conversation.session, review }),
                     )
-                  : api.open()
+                  : card.imagesOnly
+                    ? api.open()
+                    : api.reviewChanges()
               }
             >
               {card.imagesOnly ? "Open task" : "Review changes"}

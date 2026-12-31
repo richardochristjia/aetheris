@@ -434,7 +434,7 @@ export function Home({
   useEffect(() => {
     if (hasItems && closed) reopen.current?.focus();
   }, [hasItems, closed]);
-  function open(taskId: string, from?: string, asked?: number) {
+  function open(taskId: string, from?: string, asked?: Parameters<typeof openRecord>[3]) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;
     if (closed) setDisplay("compact");
@@ -672,6 +672,7 @@ export function Home({
           thread: thread[card.task.id] ?? [],
           answered: (text) => markSent(card, text),
           open: () => open(card.task.id, card.id),
+          reviewChanges: () => open(card.task.id, card.id, { at: Date.now(), view: "Changes" }),
           autoAllow: () => onSettings("repositories"),
           autoAllowed: autoAllowed(card.task),
           draftFromFindings: newTask,
@@ -722,7 +723,7 @@ export function Home({
           tasks={live ?? []}
           onClose={() => setSearching(false)}
           onTask={open}
-          onCard={(taskId) => open(taskId, undefined, Date.now())}
+          onCard={(taskId) => open(taskId, undefined, { at: Date.now(), view: "Cards" })}
           onSettings={onSettings}
         />
       )}

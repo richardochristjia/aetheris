@@ -8,6 +8,9 @@ import type {
   HomeReply,
   BriefingModel,
   CardMatch,
+  ChangeRequest,
+  ChangesReply,
+  ChangesRequest,
   CardRecord,
   CloseRequest,
   ControlRequest,
@@ -47,6 +50,9 @@ export type Command =
   | { type: "hide-cards"; input: HideRequest }
   | { type: "list-cards"; taskId: string }
   | { type: "list-actions"; input: ActionsRequest }
+  | { type: "list-changes"; input: ChangesRequest }
+  | { type: "change-path"; input: ChangeRequest }
+  | { type: "set-editor"; app: string | null }
   | { type: "find-cards"; query: string }
   | { type: "get-drafts" }
   | { type: "save-draft"; input: DraftWrite }
@@ -78,6 +84,9 @@ export type Results = {
   "hide-cards": undefined;
   "list-cards": CardRecord[];
   "list-actions": ActionsReply;
+  "list-changes": ChangesReply;
+  "change-path": string;
+  "set-editor": undefined;
   "find-cards": CardMatch[];
   "get-drafts": Record<string, unknown>;
   "save-draft": undefined;
@@ -180,6 +189,12 @@ export function runWorker(profile: string, adapters: SessionAdapter[]) {
         return runner.listCards(command.taskId);
       case "list-actions":
         return runner.listActions(command.input);
+      case "list-changes":
+        return runner.listChanges(command.input);
+      case "change-path":
+        return runner.changePath(command.input);
+      case "set-editor":
+        return runner.setEditor(command.app);
       case "find-cards":
         return runner.findCards(command.query);
       case "get-drafts":

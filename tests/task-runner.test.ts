@@ -2455,3 +2455,137 @@ test("a worker's target leaves out a remote name that holds a slash", async (t) 
   assert.deepEqual(spec.delivery, { target: "main", remote: true, branch: "own-work" });
   await runner.shutdown();
 });
+
+// The full list arrives after the turn: wait for it.
+async function listed(runner: TaskRunner, id: string, ready: (paths: string[]) => boolean) {
+  for (let i = 0; i < 300; i++) {
+    const { files } = await runner.listChanges({ taskId: id });
+    if (ready(files.map((file) => file.path))) return files.map((file) => file.path);
+    await sleep(20);
+  }
+  assert.fail("The changed files never reached the expected list.");
+}
+
+test("Changes lists every file and gives a path only for one the worker checked", async (t) => {
+  const fx = cardFixture(t);
+  let worktree = "";
+  fx.scenario(async (context, _text, spec) => {
+    assert.ok(spec.worktree);
+    worktree = spec.worktree;
+    for (const name of ["a", "b", "c", "d"]) writeFileSync(join(worktree, `${name}.txt`), "x\n");
+    symlinkSync(join(fx.project, "notes.txt"), join(worktree, "out"));
+    symlinkSync("nowhere", join(worktree, "gone"));
+    rmSync(join(worktree, "notes.txt"));
+    context.emit({ type: "text", text: "Report" });
+  });
+  const runner = await fx.launch();
+  const taskId = await fx.start();
+  const all = ["a.txt", "b.txt", "c.txt", "d.txt", "gone", "notes.txt", "out"];
+  assert.deepEqual(await listed(runner, taskId, (paths) => paths.length === 7), all);
+  // The task list and the card keep three of them.
+  const short = runner.list()[0].diff;
+  assert.deepEqual([short?.files.length, short?.more], [3, 4]);
+  const card = runner.listCards(taskId)[0].diff;
+  assert.deepEqual([card?.files.length, card?.more], [3, 4]);
+  assert.deepEqual((await runner.listChanges({ taskId })).worktree, {
+    path: worktree,
+    state: "here",
+  });
+
+  assert.equal(await runner.changePath({ taskId }), worktree);
+  assert.equal(await runner.changePath({ taskId, path: "a.txt" }), join(worktree, "a.txt"));
+  const refused = (path: string, reason: RegExp) =>
+    assert.rejects(runner.changePath({ taskId, path }), (error: Error) => {
+      assert.ok(error instanceof SessionError);
+      assert.match(error.message, reason);
+      return true;
+    });
+  await refused("../a.txt", /not in the task's changes/);
+  await refused(join(worktree, "a.txt"), /not in the task's changes/);
+  writeFileSync(join(worktree, "later.txt"), "unread\n");
+  await refused("later.txt", /not in the task's changes/);
+  await refused("notes.txt", /This file was deleted\./);
+  await refused("out", /This link leads outside the worktree\./);
+  await refused("gone", /This link leads nowhere\./);
+
+  // A newer report without files, after a restart: the list of the one before it.
+  const again = await fx.relaunch();
+  await again.close({ taskId, generation: 1, outcome: "done" });
+  const last = await fx.relaunch();
+  const store = new TaskStore(fx.profile);
+  store.cards.said(taskId, 1, "An answer the turn went on from");
+  store.close();
+  // A closed task is not read again, so its saved list answers.
+  assert.equal((await last.listChanges({ taskId, opened: true })).files.length, 7);
+  await sleep(500);
+  assert.equal((await last.listChanges({ taskId })).files.length, 7);
+
+  renameSync(worktree, `${worktree} moved`);
+  assert.equal((await last.listChanges({ taskId })).worktree.state, "missing");
+  await assert.rejects(last.changePath({ taskId }), /Original worktree unavailable/);
+});
+
+test("the full list moves its own signal, and only opening reads Git again", async (t) => {
+  const fx = cardFixture(t);
+  let worktree = "";
+  fx.scenario(async (context, _text, spec) => {
+    assert.ok(spec.worktree);
+    worktree = spec.worktree;
+    for (const name of ["a", "b", "c", "d"]) writeFileSync(join(worktree, `${name}.txt`), "x\n");
+    context.emit({ type: "text", text: "Report" });
+  });
+  const runner = await fx.launch();
+  const taskId = await fx.start();
+  await listed(runner, taskId, (paths) => paths.length === 4);
+  const { diff, changes } = runner.list()[0];
+  assert.ok(diff && changes);
+  renameSync(join(worktree, "d.txt"), join(worktree, "e.txt"));
+  await listed(runner, taskId, () => true);
+  await sleep(500);
+  assert.equal((await runner.listChanges({ taskId })).files[3].path, "d.txt");
+  assert.equal(runner.list()[0].changes, changes);
+  await runner.listChanges({ taskId, opened: true });
+  await listed(runner, taskId, (paths) => paths.includes("e.txt"));
+  const next = runner.list()[0];
+  assert.deepEqual(next.diff, diff);
+  assert.ok((next.changes ?? 0) > changes);
+});
+
+test("merged work keeps its full list after a restart and on a later report", async (t) => {
+  let worktree = "";
+  const work: Scenario = async (spec, context, text) => {
+    assert.ok(spec.worktree);
+    worktree = spec.worktree;
+    context.emit({ type: "text", text: "Report" });
+    if (text !== "Own work") return;
+    for (const name of ["a", "b", "c", "d"]) writeFileSync(join(worktree, `${name}.txt`), "x\n");
+    git(worktree, "add", ".");
+    git(worktree, "commit", "-qm", "Own");
+  };
+  const { profile, runner, request } = await onWorkingBranch(t, work);
+  const { id: taskId } = await runner.startTask(request);
+  const four = (paths: string[]) => paths.length === 4;
+  await listed(runner, taskId, four);
+  git(worktree, "push", "-q", "origin", "HEAD:main");
+  await runner.shutdown();
+
+  const relaunch = async () => {
+    const open = new TaskRunner(profile, [offlineAdapter("pi", work)]);
+    await open.discover();
+    // The read at launch finds the work merged.
+    for (let i = 0; i < 100 && !open.list()[0].changes; i++) await sleep(20);
+    return open;
+  };
+  const second = await relaunch();
+  await listed(second, taskId, four);
+  await second.resume({ taskId, generation: 1, text: "Go on" });
+  const reports = () => second.listCards(taskId).filter((card) => card.kind === "reply");
+  for (let i = 0; i < 200 && !reports()[0]?.diff?.added; i++) await sleep(20);
+  assert.equal(reports().length, 2);
+  assert.deepEqual([reports()[0].diff?.added, reports()[0].diff?.more], [4, 1]);
+  await second.shutdown();
+  const third = await relaunch();
+  await listed(third, taskId, four);
+  assert.equal(third.list()[0].diff?.added, 4);
+  await third.shutdown();
+});
