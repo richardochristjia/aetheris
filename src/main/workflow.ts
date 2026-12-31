@@ -99,7 +99,7 @@ export async function verifyShipPlanFolder(
 export class WorkflowObserver {
   private readonly helpers = new Map<
     string,
-    { runId?: string; item: WorkflowView["helpers"][number] }
+    { runId?: string; nested: boolean; item: WorkflowView["helpers"][number] }
   >();
   private phase: WorkflowView["phase"];
   private evidence: Evidence = { steps: [] };
@@ -130,6 +130,20 @@ export class WorkflowObserver {
       this.publish();
     }
     if (event.type === "helper") this.observeHelper(event);
+    if (event.type === "turn-end") this.endHelpers(event.stopped);
+  }
+
+  // An adapter holds its turn for every top-level helper, but it can drop one with no event. A
+  // helper's own helper can outlive the turn, unless the user stopped it.
+  private endHelpers(stopped?: true) {
+    const over = [...this.helpers.values()].filter(
+      ({ nested, item }) => item.state === "running" && (stopped || !nested),
+    );
+    if (!over.length) return;
+    for (const { item } of over) item.state = stopped ? "stopped" : "completed";
+    this.publish();
+    if (over.some(({ item }) => item === this.helpers.get(this.runner?.id ?? "")?.item))
+      void this.refresh();
   }
 
   private observeHelper(event: Helper) {
@@ -158,7 +172,8 @@ export class WorkflowObserver {
         this.timer ??= setInterval(() => void this.refresh(), 1500);
         this.timer.unref();
       }
-      this.helpers.set(event.id, { runId: event.runId, item });
+      // Not `item.parentId`, which is empty for a parent that was never seen.
+      this.helpers.set(event.id, { runId: event.runId, nested: !!event.parentId, item });
     } else {
       if (!previous || previous.runId !== event.runId || previous.item.state !== "running") return;
       previous.item.state = event.state;

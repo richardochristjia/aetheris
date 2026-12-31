@@ -10,7 +10,8 @@ import { evidenceBaseline, evidenceRevision } from "../src/main/evidence";
 import { SessionError, type SessionContext } from "../src/main/session/manager";
 import { TaskStore } from "../src/main/storage";
 import { TaskRunner } from "../src/main/task-runner";
-import { verifyShipPlanFolder } from "../src/main/workflow";
+import { verifyShipPlanFolder, WorkflowObserver } from "../src/main/workflow";
+import type { WorkflowView } from "../src/shared/contracts";
 
 const details = {
   provider: "offline",
@@ -176,6 +177,10 @@ test("a quiet parent preserves one live runner, nested helpers, checkpoint state
       context.emit(ship, "start");
       context.emit(ship, "start");
       context.emit(ship, "repeated-start");
+      // A real turn lasts as long as its helpers do.
+      await new Promise<void>((resolve) =>
+        context.signal.addEventListener("abort", () => resolve()),
+      );
       return;
     }
     context.emit({
@@ -294,4 +299,27 @@ test("shutdown retains the final checkpoint when the runner finishes during its 
   assert.deepEqual(saved?.steps, [{ name: "Deliver", status: "done" }]);
   assert.equal(saved?.delivery?.status, "reported");
   assert.equal(store.get(task.id)?.state, "interrupted");
+});
+
+test("a turn's end ends its helpers, and a helper's own helper only when the turn was stopped", async (t) => {
+  const { project } = gitFixture(t);
+  let view!: WorkflowView;
+  const observer = new WorkflowObserver(project, "main", {}, (next) => (view = next));
+  const states = () => view.helpers.map((helper) => helper.state);
+  const checkpoint = runnerFiles(project, "notes", "## Build\nstatus: done\noutcome: ok\n");
+  observer.receive({ type: "approve-plan" });
+  observer.receive(ship);
+  observer.receive({ ...ship, id: "child", parentId: ship.id, shipPlan: undefined });
+  // A parent that was never seen leaves no `parentId` in the view, and is a parent all the same.
+  observer.receive({ ...ship, id: "orphan", parentId: "unseen", shipPlan: undefined });
+  await until(() => view.steps.length === 1);
+
+  writeFileSync(checkpoint, "## Deliver\nstatus: done\noutcome: branch notes, not pushed\n");
+  observer.receive({ type: "turn-end" });
+  assert.deepEqual(states(), ["completed", "running", "running"]);
+  observer.receive({ type: "turn-end", stopped: true });
+  assert.deepEqual(states(), ["completed", "stopped", "stopped"]);
+  // The Ship Plan's last read is on its way.
+  await observer.close();
+  assert.deepEqual(view.steps, [{ name: "Deliver", status: "done" }]);
 });
