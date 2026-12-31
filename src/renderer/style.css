@@ -3868,6 +3868,17 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
   color: var(--ok);
   font: 500 11.5px var(--sans);
 }
+.hm-pill-muted {
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  color: var(--muted);
+}
+.hm-pr-fact {
+  color: var(--muted);
+  font: 11.5px var(--sans);
+}
+.hm-pr-bad {
+  color: var(--danger);
+}
 .hm-plan-head .hm-stats > span {
   display: inline-flex;
   align-items: baseline;

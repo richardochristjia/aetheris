@@ -531,7 +531,9 @@ export function CardBody({
     case "result": {
       const review = conversation?.review;
       const mode = card.task.workflow?.delivery?.mode;
-      const link = report.pr?.url;
+      // GitHub's answer before the report's; number and link from the same one.
+      const pr = card.task.pull ?? report.pr;
+      const link = pr?.url;
       head = card.delivery;
       body = (
         <>
@@ -579,7 +581,7 @@ export function CardBody({
                   )
                 }
               >
-                Open pull request{report.pr?.number ? ` #${report.pr.number}` : ""} ↗
+                Open pull request{pr?.number ? ` #${pr.number}` : ""} ↗
               </button>
             </>
           ) : mode && PR_MODES.includes(mode) ? (

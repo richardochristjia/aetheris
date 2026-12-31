@@ -9,6 +9,18 @@ import type { Report } from "./result-report";
 type ResultCard = Extract<TaskCard, { kind: "result" }>;
 type TabId = "summary" | "calls" | "checks" | "changes";
 
+const CHECKS = {
+  passed: "checks passed",
+  failed: "checks failed",
+  running: "checks running",
+  none: "no checks",
+} as const;
+const REVIEWS = {
+  approved: "approved",
+  changes: "changes requested",
+  needed: "review needed",
+} as const;
+
 const MARKS = { done: "✓", failed: "✕", skipped: "–", incomplete: "•" } as const;
 /** A result card's body: the worker's report as Summary, Your call, Checks and Changes. */
 export function ResultView({
@@ -37,7 +49,10 @@ export function ResultView({
     ...report.tests,
     ...(report.fixes !== undefined ? [{ label: "review fixes", value: report.fixes }] : []),
   ];
-  const hasChecks = tiles.length > 0 || !!report.ci || steps.length > 0;
+  const pull = task.pull;
+  // GitHub's checks replace the report's word on CI.
+  const ci = pull ? undefined : report.ci;
+  const hasChecks = tiles.length > 0 || !!ci || steps.length > 0;
   const tabs: { id: TabId; label: string; count?: number; amber?: boolean }[] = [
     { id: "summary", label: "Summary" },
     ...(report.calls.length
@@ -56,27 +71,51 @@ export function ResultView({
 
   const added = card.diff?.added ?? 0;
   const removed = card.diff?.removed ?? 0;
-  const chips = report.pr ? (
-    <span className="hm-pill-ok">
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path
-          d="M5 12l5 5 9-10"
-          stroke="currentColor"
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-      {report.pr.number ? `PR #${report.pr.number} open` : "Pull request"}
+  // A tick only for what GitHub reports; the report's own words are "as stated".
+  const chips = pull ? (
+    <>
+      <span className={pull.state === "closed" ? "hm-pill-ok hm-pill-muted" : "hm-pill-ok"}>
+        {pull.state !== "closed" && (
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M5 12l5 5 9-10"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+        PR #{pull.number} {pull.state}
+      </span>
+      <span className={pull.checks === "failed" ? "hm-pr-fact hm-pr-bad" : "hm-pr-fact"}>
+        {CHECKS[pull.checks]}
+      </span>
+      {pull.review && (
+        <span className={pull.review === "changes" ? "hm-pr-fact hm-pr-bad" : "hm-pr-fact"}>
+          {REVIEWS[pull.review]}
+        </span>
+      )}
+    </>
+  ) : report.pr ? (
+    <span className="hm-pill-ok hm-pill-muted">
+      {report.pr.number ? `PR #${report.pr.number}` : "Pull request"} · as stated
     </span>
   ) : null;
   const plural = (n: number, word: string) => (n === 1 ? word.replace(/s$/, "") : word);
   const stats: [string, string][] = [
     ...(report.commits
-      ? [[String(report.commits), plural(report.commits, "commits")] as [string, string]]
+      ? [
+          [String(report.commits), `${plural(report.commits, "commits")} as stated`] as [
+            string,
+            string,
+          ],
+        ]
       : []),
     ...(fileCount ? [[String(fileCount), plural(fileCount, "files")] as [string, string]] : []),
-    ...(report.tests[0] ? [[String(report.tests[0].value), "tests"] as [string, string]] : []),
+    ...(report.tests[0]
+      ? [[String(report.tests[0].value), "tests as stated"] as [string, string]]
+      : []),
   ];
   const attachments = (task.conversation ?? task.saved)?.attachments;
   const parsed = report.shipped.length > 0 || report.calls.length > 0 || !!report.review;
@@ -198,16 +237,17 @@ export function ResultView({
         )}
         {tab === "checks" && (
           <>
-            {(tiles.length > 0 || report.ci) && (
+            {(tiles.length > 0 || ci) && <p className="hm-pr-fact">As stated in the report:</p>}
+            {(tiles.length > 0 || ci) && (
               <div className="hm-check-tiles">
                 {tiles.map((x) => (
                   <span key={x.label}>
                     <b>{x.value}</b> {x.label}
                   </span>
                 ))}
-                {report.ci && (
+                {ci && (
                   <span>
-                    <b>{report.ci}</b> CI
+                    <b>{ci}</b> CI
                   </span>
                 )}
               </div>

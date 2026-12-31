@@ -60,7 +60,7 @@ export function CardsTab({ task }: { task: TaskSummary }) {
     };
   }, [task.id, changed]);
   const report = cards?.find((card) => card.kind === "reply");
-  const link = report && parseReport(report.text).pr?.url;
+  const link = report && (task.pull?.url ?? parseReport(report.text).pr?.url);
   const kept = new Set(task.attachments?.map((image) => image.id));
 
   return (
