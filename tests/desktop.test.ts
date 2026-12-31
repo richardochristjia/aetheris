@@ -1634,6 +1634,61 @@ test("desktop: Home centers chat with both rails visible or hidden", async (t) =
   }
 });
 
+test("desktop: hidden side panels come back from Home's button or the Settings switch", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { app, page, button } = await launchWorkflow(t, project, profile);
+  const show = button("Show panels");
+  await page.getByRole("heading", { name: "What should the crew work on?" }).waitFor();
+  await page.keyboard.press("Control+.");
+  await page.waitForFunction(async () => {
+    const panels = (await window.aetheris.getSetting("panels")) as { railsHidden?: boolean };
+    return panels?.railsHidden === true;
+  });
+  // Nothing to show on the first run.
+  assert.equal(await show.count(), 0);
+  await page.keyboard.press("Control+.");
+
+  await startFrom(page, button, "Check the panels", "pi");
+  await page.locator(".hm-rail-right").waitFor();
+  assert.equal(await show.count(), 0);
+  await page.keyboard.press("Control+.");
+  await show.waitFor();
+  await page.reload();
+  await show.waitFor();
+  assert.equal(await page.locator(".hm-rail").count(), 0);
+  // It fits the top bar beside the opened project picker at the smallest window.
+  await page.setViewportSize({ width: 960, height: 640 });
+  await button(/^All projects:/).click();
+  const bar = page.locator(".hm-top");
+  assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  await auditControls(page);
+  await capture("show-panels", page);
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Panels" }).click();
+  const side = settings.getByRole("switch", { name: "Side panels" });
+  assert.equal(await side.isChecked(), false);
+  await capture("panels-settings", page);
+  await side.check();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  await page.locator(".hm-rail-right").waitFor();
+  assert.equal(await show.count(), 0);
+
+  await page.keyboard.press("Control+.");
+  await show.click();
+  await page.locator(".hm-rail-right").waitFor();
+  await show.waitFor({ state: "detached" });
+  // Focus lands on the message box, not on the page.
+  await page.waitForFunction(() => document.activeElement?.matches(".hm-input"));
+  await page.waitForFunction(async () => {
+    const panels = (await window.aetheris.getSetting("panels")) as { railsHidden?: boolean };
+    return panels?.railsHidden === false;
+  });
+  await app.close();
+});
+
 test("desktop: Home keeps the chat at the window centre with one rail", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
