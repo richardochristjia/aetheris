@@ -26,10 +26,12 @@ import {
   SessionManager,
   type SessionSpec,
 } from "../src/main/session/manager";
+import type { PullInput } from "../src/main/github";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
 import { cardKey, settleWords } from "../src/renderer/home/drafts";
 import { type Host, TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
+import type { PullRequest } from "../src/shared/contracts";
 import { openFor } from "../src/shared/waiting";
 import { attachmentLimits, cardRef, type AttachmentReceipt } from "../src/shared/session";
 
@@ -3616,4 +3618,160 @@ test("a refused Trash is named on a merged task", async (t) => {
   assert.equal(existsSync(join(fx.path, ".env")), true);
   assert.equal(registered(fx.project, fx.path), true);
   assert.equal(fx.task().kept, "The Trash did not take it: The Trash refused.");
+});
+
+// A GitHub that the test answers by hand.
+async function gitHubTask(t: Parameters<typeof gitFixture>[0]) {
+  const asked: {
+    input: PullInput;
+    answer(pull?: PullRequest): void;
+    fail(): void;
+  }[] = [];
+  const fx = await delivering(t, 60_000, {
+    pullRequest: (input, signal) =>
+      new Promise((answer, reject) => {
+        const fail = () => reject(new Error("GitHub cannot be asked."));
+        signal.addEventListener("abort", fail, { once: true });
+        asked.push({ input, answer, fail });
+      }),
+  });
+  const id = await fx.start("Deliver");
+  // Behind the first turn's own read of the tip.
+  await fx.runner.checkMerges();
+  git(fx.worktree(id), "switch", "-qc", "work");
+  const tip = fx.commit(id, "work");
+  const pull: PullRequest = {
+    number: 57,
+    url: "https://github.com/o/r/pull/57",
+    state: "open",
+    checks: "passed",
+  };
+  return {
+    ...fx,
+    id,
+    tip,
+    pull,
+    asked,
+    shown: () => taskOf(fx.runner, id).pull,
+    // Every read and question of earlier turns and passes is over.
+    idle: () =>
+      until(() => !(fx.runner as unknown as { remoteWork: Set<unknown> }).remoteWork.size),
+    // A pass, up to the question it asks.
+    async passAsks() {
+      const count = asked.length;
+      const pass = fx.runner.checkMerges();
+      await until(() => asked.length > count);
+      return { pass, ask: asked[count] };
+    },
+    async turn(work: () => void = () => {}) {
+      const count = asked.length;
+      fx.context().turn(async () => work());
+      await nextTurn();
+      return count;
+    },
+  };
+}
+
+test("GitHub is asked about a pushed tip by its own branch, and only that link opens", async (t) => {
+  const fx = await gitHubTask(t);
+  const { runner, id, tip, pull, asked, shown } = fx;
+  await runner.checkMerges();
+  assert.equal(asked.length, 0, "nothing is pushed yet");
+
+  // Another branch holds the commit too: the local one's name is asked about.
+  fx.push(id, "also");
+  fx.push(id, "work");
+  const first = await fx.passAsks();
+  assert.deepEqual(first.ask.input, {
+    project: fx.project,
+    remote: "origin",
+    branch: "work",
+    tip,
+  });
+  assert.equal(shown(), undefined);
+  first.ask.answer(pull);
+  await first.pass;
+  assert.deepEqual(shown(), pull);
+  assert.equal(runner.openLink({ taskId: id, url: pull.url }), pull.url);
+  assert.throws(() => runner.openLink({ taskId: id, url: `${pull.url}/files` }), /isn't in/);
+
+  // The old answer stays while a pass asks again, and a failure takes it away.
+  const again = await fx.passAsks();
+  assert.deepEqual(shown(), pull);
+  again.ask.fail();
+  await again.pass;
+  assert.equal(shown(), undefined);
+  assert.throws(() => runner.openLink({ taskId: id, url: pull.url }), /isn't in/);
+
+  // Only the target holds the commit now: nothing to ask about.
+  fx.push(id, "main");
+  git(fx.worktree(id), "push", "-q", "origin", "--delete", "work", "also");
+  const count = asked.length;
+  await runner.checkMerges();
+  assert.equal(asked.length, count);
+});
+
+test("a turn's end drops the tick at once, and a late answer does not bring it back", async (t) => {
+  const fx = await gitHubTask(t);
+  const { runner, id, pull, asked, shown } = fx;
+  fx.push(id, "work");
+  const first = await fx.passAsks();
+  first.ask.answer(pull);
+  await first.pass;
+
+  // Also when the turn changed nothing: the next answer says what is true now.
+  const same = await fx.turn();
+  assert.equal(shown(), undefined);
+  await until(() => asked.length > same);
+  asked[same].answer(pull);
+  await until(() => !!shown());
+
+  // Of two asks in flight the later one wins, also with nothing.
+  const older = await fx.turn();
+  await until(() => asked.length > older);
+  const later = await fx.passAsks();
+  later.ask.answer(undefined);
+  await later.pass;
+  asked[older].answer(pull);
+  await nextTurn();
+  assert.equal(shown(), undefined);
+
+  // A pass is waiting for GitHub while a turn commits: its answer is about the old commit.
+  const stale = await fx.passAsks();
+  const count = await fx.turn(() => fx.commit(id, "more"));
+  stale.ask.answer(pull);
+  await stale.pass;
+  await fx.idle();
+  assert.equal(shown(), undefined);
+  assert.equal(asked.length, count, "the new commit is not pushed");
+
+  // A commit made outside any turn is found by the next pass.
+  fx.push(id, "work");
+  const pushed = await fx.passAsks();
+  pushed.ask.answer(pull);
+  await pushed.pass;
+  assert.deepEqual(shown(), pull);
+  fx.commit(id, "by-hand");
+  await runner.checkMerges();
+  assert.equal(shown(), undefined);
+
+  // Also by a read that asks nothing, as before a close; an answer on its way is then old.
+  fx.push(id, "work");
+  const shownAgain = await fx.passAsks();
+  shownAgain.ask.answer(pull);
+  await shownAgain.pass;
+  const inFlight = await fx.passAsks();
+  assert.deepEqual(shown(), pull);
+  fx.commit(id, "last");
+  await (runner as unknown as { currentTip(id: string): Promise<unknown> }).currentTip(id);
+  assert.equal(shown(), undefined);
+  inFlight.ask.answer(pull);
+  await inFlight.pass;
+  assert.equal(shown(), undefined);
+
+  // A quit does not wait for GitHub.
+  fx.push(id, "work");
+  const pending = await fx.passAsks();
+  await runner.shutdown();
+  await pending.pass;
 });

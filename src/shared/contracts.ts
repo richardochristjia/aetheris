@@ -364,6 +364,8 @@ export interface TaskSummary {
   removed?: true;
   /** Why the worktree stayed after a merge. */
   kept?: string;
+  /** Kept in memory only, and dropped when a turn ends or the commit changes. */
+  pull?: PullRequest;
   /** When the task was closed as done or dropped. */
   endedAt?: number;
   overlaps?: TaskOverlap[];
