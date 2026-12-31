@@ -81,6 +81,7 @@ import { evidenceBaseline } from "./evidence";
 import { displayText } from "./masking";
 import { findMerge, mergeRefs, workTip } from "./merge";
 import { overlapsFor } from "./overlap";
+import { gone, keepReason } from "./removal";
 import { folderOf, shortBranch } from "./repositories";
 import { WorkflowObserver } from "./workflow";
 import { canRecover, reference, type Task, TaskStore } from "./storage";
@@ -200,6 +201,8 @@ export interface Host {
   mergeEvery?: number;
   /** How long a merged task waits after its last trigger before it closes. */
   closeDelay?: number;
+  /** Moves a task's worktree folder to the Trash. Without it no worktree is removed. */
+  trash?(taskId: string, path: string): Promise<void>;
 }
 
 export class TaskRunner {
@@ -257,6 +260,8 @@ export class TaskRunner {
     this.store = new TaskStore(profile);
     this.store.interruptRunning();
     this.store.cards.sweepDrafts();
+    // A store that fails here keeps its rows for the next launch.
+    void this.tracked(this.finishRemovals()).catch(() => {});
     this.sessions = new SessionManager(
       adapters,
       (event, spec) => this.receive(event, spec),
@@ -440,14 +445,7 @@ export class TaskRunner {
       if (this.closing || !task?.target || task.readOnly) return;
       const saved = this.store.delivery(taskId).tip;
       // A worktree that is gone holds nothing newer than the saved tip.
-      const gone = await lstat(task.worktree).then(
-        () => false,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-          return true;
-        },
-      );
-      if (gone) return saved;
+      if (await gone(task.worktree)) return saved;
       const { worktree, base, target } = task;
       const tip = await workTip(worktree, base, target, saved, this.cancelReads.signal);
       if (this.closing) return;
@@ -604,8 +602,96 @@ export class TaskRunner {
     if (this.closing || this.closers.has(taskId)) return;
     // Again, with no await from here to the closed cards.
     const task = this.closable(taskId);
-    if (task?.target)
-      await this.finish(task, "completed", `Merged into ${shortBranch(task.target, remotes)}`);
+    if (!task?.target) return;
+    await this.finish(task, "completed", `Merged into ${shortBranch(task.target, remotes)}`);
+    // Only here: Close and Drop promise that the worktree is kept.
+    await this.removeWorktree(task.id, true);
+  }
+
+  /**
+   * Moves an ended task's worktree to the Trash. Answers why it stayed, or nothing once it is gone.
+   * `automatic` is the removal after a merge, which also writes that reason on the task.
+   */
+  removeWorktree(taskId: string, automatic = false) {
+    // A quit waits for it, so a folder is never left half way.
+    return this.tracked(this.moveToTrash(taskId, automatic));
+  }
+
+  /** An ended task whose worktree nothing has moved or is moving. */
+  private removable(taskId: string) {
+    if (this.closing || this.retiring.has(taskId)) return;
+    const task = this.store.get(taskId);
+    if (!task || this.store.delivery(taskId).worktreeState || !this.ended(task)) return;
+    return task;
+  }
+
+  /** Why the worktree must stay. It only reads. */
+  private whyKept(task: Task, automatic: boolean) {
+    const repositories = this.store.repositories().map(({ path }) => path);
+    const rules = { ...this.store.delivery(task.id), automatic, repositories };
+    return keepReason(this.profile, task, rules, this.cancelReads.signal);
+  }
+
+  private async moveToTrash(taskId: string, automatic: boolean): Promise<string | undefined> {
+    const changed = "This task changed. Try again.";
+    const { trash } = this.host;
+    if (!trash) return "Aetheris cannot reach the Trash.";
+    const generation = this.store.get(taskId)?.generation;
+    // The session, then its last tip, which can clear the merge, then the reads of its files.
+    await this.retiring.get(taskId);
+    await this.tips.get(taskId);
+    while (this.reads.has(taskId)) await this.reads.get(taskId)?.catch(() => {});
+    const task = this.removable(taskId);
+    if (!task || task.generation !== generation) return changed;
+    // A folder the user removed did not stay.
+    if (automatic && (await gone(task.worktree))) return;
+    let reason = await this.whyKept(task, automatic);
+    // A quit fails every read, so that answer says nothing about the worktree.
+    if (this.closing) throw new SessionError("Aetheris is shutting down.");
+    // Again, with no await from here to the write: a Continue may have taken the task.
+    if (this.removable(taskId)?.generation !== generation) return changed;
+    // A newer commit saved during the check is not merged.
+    if (automatic && this.store.delivery(taskId).mergedAt === undefined)
+      reason ??= "It has commits that are not pushed.";
+    if (reason) {
+      if (automatic) this.saveKept(taskId, reason);
+      return reason;
+    }
+    this.store.saveRemoval(taskId, "removing");
+    this.changed();
+    const answer = await trash(taskId, task.worktree).then(
+      () => "The folder is still there.",
+      (error: Error) => error.message,
+    );
+    // The folder itself says what happened, whatever the Trash answered.
+    if (await this.settleRemoval(task)) return;
+    const refused = `The Trash did not take it: ${displayText(answer)}`;
+    if (automatic) this.saveKept(taskId, refused);
+    return refused;
+  }
+
+  private saveKept(taskId: string, reason: string) {
+    this.store.saveRemoval(taskId, null, reason);
+    this.changed();
+  }
+
+  // `git worktree remove` on a folder that is still there would delete its ignored files for good.
+  private async settleRemoval({ id, project, worktree }: Task) {
+    const moved = await gone(worktree);
+    // Without the signal of the reads: a quit must not leave the registration behind.
+    if (moved) await gitWith({}, project, "worktree", "remove", worktree).catch(() => {});
+    this.store.saveRemoval(id, moved ? "removed" : null);
+    this.changed();
+    return moved;
+  }
+
+  // A removal that a quit or a crash cut off.
+  private async finishRemovals() {
+    for (const id of this.store.removing()) {
+      const task = this.store.get(id);
+      // A folder that cannot be looked at keeps its row for the next launch.
+      if (task) await this.settleRemoval(task).catch(() => {});
+    }
   }
 
   // Closes the cards, ends the session and stores the state. All is written before the first await:
@@ -1020,6 +1106,9 @@ export class TaskRunner {
     const task = this.store.get(taskId);
     if (!task || !canRecover(task.state) || task.generation !== generation)
       throw new SessionError("This task is no longer available to resume.");
+    // Before the generation is reserved: no await lets a removal slip in between.
+    if (this.store.delivery(taskId).worktreeState)
+      throw new SessionError("This task's worktree was removed.");
     const ref = reference(task.sessionRef, task.backend);
     if (!ref) throw new SessionError("Session reference unavailable. Inspect the saved worktree.");
     // Built while the card is still open.
@@ -1032,6 +1121,8 @@ export class TaskRunner {
       generation: next,
       state: "starting",
     });
+    // Why it stayed was about the task as it ended.
+    this.store.saveRemoval(taskId, null);
     this.issues.delete(taskId);
     this.refusals.delete(taskId);
     this.changed();

@@ -342,6 +342,10 @@ export interface TaskSummary {
   start?: { branch: string; from: "fetched" | "last-fetched" | "local" };
   /** The branch its work was merged into. */
   merged?: string;
+  /** Its worktree is in the Trash. */
+  removed?: true;
+  /** Why the worktree stayed after a merge. */
+  kept?: string;
   /** When the task was closed as done or dropped. */
   endedAt?: number;
   overlaps?: TaskOverlap[];
