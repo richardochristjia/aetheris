@@ -219,10 +219,16 @@ async function gitState(
 }
 
 // Where the task's own work starts: after the target's commits that the worker merged in.
-async function ownStart(worktree: string, base: string, target?: string, signal?: AbortSignal) {
+export async function ownStart(
+  worktree: string,
+  base: string,
+  target?: string,
+  signal?: AbortSignal,
+  head = "HEAD",
+) {
   if (!target) return base;
   const read = (...args: string[]) => gitWith({ signal }, worktree, ...args);
-  const shared = await read("merge-base", "HEAD", target).catch(() => "");
+  const shared = await read("merge-base", head, target).catch(() => "");
   if (!shared) return base;
   return read("merge-base", "--is-ancestor", base, shared).then(
     () => shared,

@@ -20,7 +20,7 @@ export async function remotesOf(project: string, signal?: AbortSignal) {
 }
 
 // `origin` when there is one, else the first remote.
-async function remoteOf(project: string, signal?: AbortSignal) {
+export async function remoteOf(project: string, signal?: AbortSignal) {
   const names = await remotesOf(project, signal);
   return names.includes("origin") ? "origin" : (names[0] ?? null);
 }
@@ -113,11 +113,11 @@ export async function checkBranch(
 export async function startPoint(
   project: string,
   branch: string,
-  options: RemoteOptions = {},
+  options: RemoteOptions & { remote?: string } = {},
 ): Promise<StartPoint> {
   const { signal } = options;
   const local = `refs/heads/${branch}`;
-  const remote = await remoteOf(project, signal);
+  const remote = options.remote ?? (await remoteOf(project, signal));
   const choose = "Choose another working branch in Settings → Repositories.";
   if (!remote) {
     if (await hasCommit(project, local, signal)) return { ref: local, from: "local" };
