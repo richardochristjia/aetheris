@@ -4074,6 +4074,8 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
 /* Its own line: a card at 960x640 has no room for them beside the path. */
 .hm-file-actions {
   display: flex;
+  /* The row's monospace is for paths and counts, not for the buttons or their note. */
+  font-family: var(--sans);
   grid-column: 1 / -1;
   gap: 2px;
 }
@@ -4083,6 +4085,7 @@ button:is(.btn, .btn-sm):enabled:focus-visible {
   gap: 6px;
 }
 .hm-changes .hm-file-note {
+  font-family: var(--sans);
   grid-column: 1 / -1;
   margin: 0;
   color: var(--text-2);
