@@ -2906,6 +2906,65 @@ test("T5: a merged task closes with its cards answered and keeps its totals", as
   assert.equal(taskOf(again, id).merged, "main");
 });
 
+test("Changes shows the merged work again once a leftover file is gone", async (t) => {
+  const fx = await mergedTask(t);
+  const { runner, id } = fx;
+  const scratch = join(fx.worktree(id), "scratch.txt");
+  await runner.listChanges({ taskId: id, opened: true });
+  await listed(runner, id, (paths) => paths.join() === "work.txt");
+  await fx.found();
+  // It lasts through a turn end, whose reply card has no list of its own.
+  writeFileSync(scratch, "scratch");
+  const { session, reply } = fx.task().conversation ?? {};
+  assert.ok(session && reply);
+  runner.respond({ session, answer: { ...reply, kind: "question", text: "Noted" } });
+  await listed(runner, id, (paths) => paths.join() === "scratch.txt");
+  await until(() => !closerOf(runner).reads.size);
+  rmSync(scratch);
+  await runner.listChanges({ taskId: id, opened: true });
+  await listed(runner, id, (paths) => paths.join() === "work.txt");
+  const path = await runner.changePath({ taskId: id, path: "work.txt" });
+  assert.equal(path, join(fx.worktree(id), "work.txt"));
+});
+
+test("Changes keeps what a turn added when it was merged before the turn ended", async (t) => {
+  let turns = 0;
+  let end!: () => void;
+  const merged = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  const fx = await onWorkingBranch(t, async ({ worktree }) => {
+    assert.ok(worktree);
+    const name = ++turns === 1 ? "first.txt" : "second.txt";
+    writeFileSync(join(worktree, name), name);
+    git(worktree, "add", name);
+    git(worktree, "commit", "-qm", name);
+    if (turns === 2) await merged;
+  });
+  const { project, profile, teammate, runner, request } = fx;
+  t.after(() => runner.shutdown().catch(() => {}));
+  const { id } = await runner.startTask(request);
+  const both = (paths: string[]) => paths.join() === "first.txt,second.txt";
+  await listed(runner, id, (paths) => paths.join() === "first.txt");
+  const { session, reply } = taskOf(runner, id).conversation ?? {};
+  assert.ok(session && reply);
+  runner.respond({ session, answer: { ...reply, kind: "question", text: "More" } });
+  await until(() => turns === 2);
+  await until(() => !closerOf(runner).reads.size);
+  await runner.listChanges({ taskId: id, opened: true });
+  await listed(runner, id, both);
+  git(join(profile, "worktrees", id), "push", "-q", "origin", "HEAD:refs/heads/work");
+  git(teammate, "fetch", "-q", "origin");
+  git(teammate, "merge", "-q", "--no-ff", "--no-edit", "origin/work");
+  git(teammate, "push", "-q", "origin", "main");
+  git(project, "fetch", "-q", "origin");
+  end();
+  // The new reply card is open, and its list is read after that.
+  await until(() => !!taskOf(runner, id).conversation?.reply);
+  await until(() => !closerOf(runner).reads.size);
+  await listed(runner, id, both);
+});
+
 test("T8: the merge is looked for in the branch the task started with", async (t) => {
   const fx = await mergedTask(t);
   git(fx.project, "branch", "other");
