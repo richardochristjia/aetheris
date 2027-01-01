@@ -3238,6 +3238,10 @@ test("desktop: one task is followed, typed to, stopped, answered, merged, closed
     await answer.fill("[push] Deliver the notes");
     await settled(page);
     await record.getByRole("button", { name: "Send reply" }).click();
+    // The turn's end starts the half-second guard again, and that would swallow Hide.
+    await record.getByText("The notes are pushed.").waitFor();
+    await box.waitFor({ state: "detached" });
+    await settled(page);
     // The result waits behind the record.
     await button(/^Hide$/).click();
   });
