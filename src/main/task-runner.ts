@@ -239,6 +239,8 @@ export class TaskRunner {
   // Git is too slow for list(), which runs on every streamed event. The full file list of each
   // task: `list()` and a card's totals carry three files of it.
   private readonly diffs = new Map<string, TaskDiff>();
+  // The last list of each task that was more than files left beside merged work.
+  private readonly whole = new Map<string, TaskDiff>();
   // Counts each change of a full list, so an open Changes view reads again.
   private readonly listed = new Map<string, number>();
   private readonly paths = new Map<string, readonly string[]>();
@@ -817,7 +819,9 @@ export class TaskRunner {
       // The last one reaches a reply card made after the merge, also after a restart.
       const saved =
         merged && !leftover
-          ? (this.store.cards.changes(taskId, true) ?? this.changesOf(taskId))
+          ? (this.store.cards.changes(taskId, true) ??
+            this.whole.get(taskId) ??
+            this.store.cards.changes(taskId))
           : undefined;
       const kept = saved?.files.length
         ? { ...saved, git: { ...saved.git, dirty: false } }
@@ -825,7 +829,10 @@ export class TaskRunner {
       this.remember(taskId, kept ?? diff);
       if (!kept) this.paths.set(taskId, paths);
       // Also when kept: a reply card made after the merge has none yet.
-      if (!leftover) this.store.cards.saveDiff(taskId, kept ?? diff);
+      if (!leftover) {
+        this.whole.set(taskId, kept ?? diff);
+        this.store.cards.saveDiff(taskId, kept ?? diff);
+      }
     } catch {
       return;
     } finally {
