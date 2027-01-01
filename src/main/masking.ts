@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 // the same delimiter or the end of a truncated preview.
 export function maskCredentialFields(text: string) {
   return text.replace(
-    /((?:token|password|secret(?:[_-]?access[_-]?key)?|api[_-]?key|authorization)(?:\\?["'])?\s*[:=]\s*)(?:(\\?["'])(?:(?!\2)(?:\\.|[^\\]))*(?:\2|\\?$)|[^"'\s,}]+)/gis,
+    /((?:token|password|secret(?:[_-]?(?:access[_-]?)?key)?|api[_-]?key|authorization)(?:\\?["'])?\s*[:=]\s*)(?:(\\?["'])(?:(?!\2)(?:\\.|[^\\]))*(?:\2|\\?$)|[^"'\s,}]+)/gis,
     "$1[masked]",
   );
 }
