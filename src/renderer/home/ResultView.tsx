@@ -237,20 +237,22 @@ export function ResultView({
         )}
         {tab === "checks" && (
           <>
-            {(tiles.length > 0 || ci) && <p className="hm-pr-fact">As stated in the report:</p>}
             {(tiles.length > 0 || ci) && (
-              <div className="hm-check-tiles">
-                {tiles.map((x) => (
-                  <span key={x.label}>
-                    <b>{x.value}</b> {x.label}
-                  </span>
-                ))}
-                {ci && (
-                  <span>
-                    <b>{ci}</b> CI
-                  </span>
-                )}
-              </div>
+              <>
+                <p className="hm-pr-fact">As stated in the report:</p>
+                <div className="hm-check-tiles">
+                  {tiles.map((x) => (
+                    <span key={x.label}>
+                      <b>{x.value}</b> {x.label}
+                    </span>
+                  ))}
+                  {ci && (
+                    <span>
+                      <b>{ci}</b> CI
+                    </span>
+                  )}
+                </div>
+              </>
             )}
             {steps.length > 0 && (
               <ul className="hm-step-marks">
