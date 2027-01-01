@@ -33,8 +33,8 @@ import {
   ATTACH_IMAGE_DESCRIPTION,
   ATTACH_IMAGE_TOOL,
   attachmentReceiptText,
+  changeLines,
   type ModelSession,
-  patchLines,
   type SessionAdapter,
   type SessionContext,
   SessionError,
@@ -42,6 +42,7 @@ import {
   type SessionSpec,
   toolAction,
   toolInput,
+  writeAction,
   WORKER_ATTACHMENT_RULE,
   WORKER_CARD_RULE,
   deliveryRule,
@@ -172,19 +173,10 @@ function claudeAction(tool: string, input: unknown): ActionDetail | undefined {
   if (tool === "Bash" && command !== undefined) return { kind: "command", command };
   const path = field("file_path");
   if (tool === "Edit" && path !== undefined) {
-    const lines = [
-      ...patchLines("-", field("old_string")),
-      ...patchLines("+", field("new_string")),
-    ];
+    const lines = changeLines(field("old_string"), field("new_string"));
     return { kind: "edit", path, patch: lines.join("\n") };
   }
-  if (tool === "Write" && path !== undefined)
-    return {
-      kind: "edit",
-      path,
-      write: true,
-      patch: patchLines("+", field("content")).join("\n"),
-    };
+  if (tool === "Write" && path !== undefined) return writeAction(path, field("content"));
   return toolAction(tool, input);
 }
 
