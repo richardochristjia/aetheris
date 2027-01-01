@@ -47,15 +47,17 @@ export function gitCommand(args: string[], extra?: NodeJS.ProcessEnv) {
   };
 }
 
-export async function gitWith(
-  { extra, signal }: { extra?: NodeJS.ProcessEnv; signal?: AbortSignal },
-  cwd: string,
-  ...args: string[]
-) {
+interface GitOptions {
+  extra?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+}
+
+/** All that Git says: it can exit 0 and only warn about what it could not read. */
+export async function gitOutput({ extra, signal }: GitOptions, cwd: string, ...args: string[]) {
   // An aborted read must not start its next step.
   signal?.throwIfAborted();
   const command = gitCommand(args, extra);
-  const { stdout } = await execute("git", command.args, {
+  return execute("git", command.args, {
     cwd,
     env: command.env,
     timeout: 120000,
@@ -63,6 +65,10 @@ export async function gitWith(
     // A numstat of thousands of files outgrows the 1 MiB default.
     maxBuffer: 64 * 1024 * 1024,
   });
+}
+
+export async function gitWith(options: GitOptions, cwd: string, ...args: string[]) {
+  const { stdout } = await gitOutput(options, cwd, ...args);
   return stdout.replace(/\n$/, "");
 }
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -3341,6 +3342,16 @@ test("a worktree that would lose work stays, and the button says why", async (t)
     git(project, "worktree", "add", "-q", "--detach", join(path, ".claude", "worktrees", "x")),
   );
   await stays(/registered repository/, (path) => fx.runner.registerRepository(path));
+  // Git only warns about a folder it cannot read.
+  let closed = "";
+  await stays(/Git could not check it: .*could not open directory/, (path) => {
+    closed = join(path, "closed");
+    mkdirSync(closed);
+    writeFileSync(join(closed, "work.txt"), "work");
+    chmodSync(closed, 0);
+  });
+  // Or the fixture cannot remove it.
+  chmodSync(closed, 0o755);
   await stays(/submodule repositories/, (path) => {
     // Clean and pushed, and still the only copy of its own commits.
     const nested = join(path, "nested");
