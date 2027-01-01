@@ -3341,6 +3341,16 @@ test("a worktree that would lose work stays, and the button says why", async (t)
     git(project, "worktree", "add", "-q", "--detach", join(path, ".claude", "worktrees", "x")),
   );
   await stays(/registered repository/, (path) => fx.runner.registerRepository(path));
+  await stays(/submodule repositories/, (path) => {
+    // Clean and pushed, and still the only copy of its own commits.
+    const nested = join(path, "nested");
+    git(path, "init", "-q", nested);
+    for (const key of ["name", "email"]) git(nested, "config", `user.${key}`, "test");
+    commit(nested);
+    git(path, "add", "nested");
+    git(path, "commit", "-qm", "Nested");
+    git(path, "push", "-q", "origin", "HEAD:refs/heads/nested");
+  });
   await stays(/commits on no branch/, (path) => {
     git(path, "checkout", "-q", "--detach");
     commit(path);
@@ -3359,6 +3369,14 @@ test("a worktree that would lose work stays, and the button says why", async (t)
   await goes((path) => {
     git(path, "update-index", "--skip-worktree", "notes.txt");
     rmSync(join(path, "notes.txt"));
+  });
+  await goes((path) => {
+    // A submodule that was never set up is an empty folder.
+    const head = git(path, "rev-parse", "HEAD");
+    mkdirSync(join(path, "sub"));
+    git(path, "update-index", "--add", "--cacheinfo", `160000,${head},sub`);
+    git(path, "commit", "-qm", "Sub");
+    git(path, "push", "-q", "origin", "HEAD:refs/heads/sub");
   });
   await goes((path) => {
     commit(path);

@@ -70,13 +70,15 @@ export async function keepReason(
     );
     if (status) return "It has changes that are not committed.";
 
-    // `status` says nothing about these: a lowercase tag is assume-unchanged, `S` skip-worktree.
-    for (const entry of (await read("ls-files", "-v", "-z")).split("\0").filter(Boolean)) {
-      const tag = entry[0];
-      if (
-        tag !== tag.toUpperCase() ||
-        (tag === "S" && !(await gone(join(worktree, entry.slice(2)))))
-      )
+    // `status` says nothing about these: a lowercase tag is assume-unchanged, `S` skip-worktree,
+    // and mode 160000 a repository of its own, which may hold the only copy of its commits.
+    for (const entry of (await read("ls-files", "-v", "-s", "-z")).split("\0").filter(Boolean)) {
+      const [tag, mode] = entry.split(" ");
+      const path = join(worktree, entry.slice(entry.indexOf("\t") + 1));
+      // Without `.git` the submodule was never set up.
+      if (mode === "160000" && !(await gone(join(path, ".git"))))
+        return "It has submodule repositories of its own.";
+      if (tag !== tag.toUpperCase() || (tag === "S" && !(await gone(path))))
         return "Git is set to skip changes to some of its files.";
     }
 
