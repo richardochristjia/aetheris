@@ -7,7 +7,7 @@ import { Avatar } from "./home/Avatar";
 import { CardFrame } from "./home/CardFrame";
 import { Session } from "./Session";
 import type { DraftHandle, Unsent } from "./home/drafts";
-import { CREW_NAMES } from "./home/model";
+import { type Asked, CREW_NAMES } from "./home/model";
 import {
   attention,
   type HelperNode,
@@ -62,7 +62,7 @@ export function TaskDetail({
   draftOf: (ref: string) => DraftHandle;
   unsent: Unsent;
   /** The view last asked for, and when: by a search result or by "Review changes". */
-  asked?: { at: number; view: "Cards" | "Changes" };
+  asked?: Asked;
   /** Auto-allow is on for the task's repository. */
   autoAllowed?: boolean;
   /** Open Settings at the repositories, where Auto-allow is. */

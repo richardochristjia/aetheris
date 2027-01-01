@@ -1,7 +1,7 @@
 // What the user typed and picked but has not sent. Home keeps it, the store holds it between windows.
 import { z } from "zod";
 import { type DraftWrite, findingsSource, homeAsk, type TaskSummary } from "../../shared/contracts";
-import { cardRef, type QuestionOption, selection } from "../../shared/session";
+import { cardKey, cardRef, type QuestionOption, selection } from "../../shared/session";
 import { endCard } from "../../shared/waiting";
 import type { Proposal, StackEntry, Turn } from "./model";
 
@@ -21,8 +21,6 @@ export interface DraftHandle {
   draft: CardDraft;
   edit(patch?: CardDraft): void;
 }
-
-export const cardKey = (taskId: string, ref: string) => `card:${taskId}:${ref}`;
 
 /** The words typed to a running worker and not sent. */
 export interface Unsent {

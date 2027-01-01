@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { Repository, TaskSummary } from "../../shared/contracts";
+import { cardKey } from "../../shared/session";
 import type { SettingsSection } from "../Settings";
 import { NewTaskForm } from "../NewTaskForm";
 import { errorText, waitsOnUser } from "../task-labels";
@@ -21,7 +22,6 @@ import { type CoreState, CoreTile } from "./CoreTile";
 import { CrewOrbit } from "./CrewOrbit";
 import {
   type CardDraft,
-  cardKey,
   type Drafts,
   draftValues,
   settleWords,
@@ -41,6 +41,7 @@ import {
   type NewTaskDraft,
   openDraft,
   preferredRepository,
+  type Asked,
   openRecord,
   removeEntry,
   type StackEntry,
@@ -452,7 +453,7 @@ export function Home({
   useEffect(() => {
     window.aetheris.viewTask(viewed).catch(() => {});
   }, [viewed]);
-  function open(taskId: string, from?: string, asked?: Parameters<typeof openRecord>[3]) {
+  function open(taskId: string, from?: string, asked?: Asked) {
     const task = live?.find((t) => t.id === taskId);
     if (!task) return;
     if (closed) setDisplay("compact");
@@ -552,8 +553,8 @@ export function Home({
       if (!firstStamp.current.has(card.id)) firstStamp.current.set(card.id, card.stamp);
       const text = snapshotText(card);
       // A longer turn changes a reply's words under the same stamp.
-      const words = card.kind === "check-in" || card.kind === "result" ? `|${text}` : "";
-      const id = `${card.id}|${card.stamp}${words}`;
+      const said = card.kind === "check-in" || card.kind === "result" ? `|${text}` : "";
+      const id = `${card.id}|${card.stamp}${said}`;
       if (snapped.current.has(id)) continue;
       snapped.current.add(id);
       const answer = card.kind === "check-in" && !!card.task.readOnly;
