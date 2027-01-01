@@ -5852,6 +5852,13 @@ test("desktop: a running Claude worker reads a typed line, Stop hands a waiting 
   await waiting.getByText("Waiting", { exact: true }).waitFor();
   await auditControls(page);
 
+  // A refused line goes back in the box.
+  await box.fill("/compact");
+  await box.press("Enter");
+  await record.getByText("Reply in plain text.").waitFor();
+  assert.equal(await box.inputValue(), "/compact");
+  await box.fill("");
+
   await record.getByRole("button", { name: "Stop", exact: true }).click();
   const answer = record.getByLabel("Reply to worker");
   await answer.waitFor();
