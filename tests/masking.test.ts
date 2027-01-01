@@ -100,3 +100,12 @@ test("shown text hides AWS keys, the password of a URL and a secret access key",
   ])
     assert.equal(displayText(input), output, input);
 });
+
+test("the mask of a URL password or a header value never hides a shell command", () => {
+  for (const part of [";id;", "|id|", "&id&", "<id", ">id", "$(id)", "$IFS$9id", "`id`"]) {
+    const url = `curl https://a:x${part}@b`;
+    assert.equal(displayText(url), url);
+    const header = displayText(`curl -H "Authorization: Basic abc${part}"`);
+    assert.equal(header, `curl -H "Authorization: [masked] [credential]${part}"`);
+  }
+});

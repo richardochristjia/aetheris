@@ -18,12 +18,13 @@ export function displayText(text: string) {
       "[private key]",
     )
     .replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_\w+|github_pat_\w+|Bearer\s+[\w.=-]+)/gi, "[credential]")
-    // AWS access key ids, and the password of a URL.
+    // AWS access key ids, and the password of a URL. That password and the header value below end at
+    // a shell operator: a permission card must show every command that Allow runs.
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[credential]")
-    .replace(/(:\/\/[^\s/:@"'\\]*:)[^\s/"'\\]+@/g, "$1[credential]@")
+    .replace(/(:\/\/[^\s/:@"'\\]*:)[^\s/"'\\;|&<>()$`]+@/g, "$1[credential]@")
     // A header's scheme is a word of its own, so the value after it needs its own rule.
     .replace(
-      /(authorization\\?["']?\s*[:=]\s*\\?["']?(?:basic|token|digest|apikey)\s+)[^\s"'\\,}]+/gi,
+      /(authorization\\?["']?\s*[:=]\s*\\?["']?(?:basic|token|digest|apikey)\s+)[^\s"'\\,};|&<>()$`]+/gi,
       "$1[credential]",
     )
     // Each path is taken whole first: tried from every mark in it, a long run would take seconds.
