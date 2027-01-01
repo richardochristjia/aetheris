@@ -121,13 +121,26 @@ export function toolAction(name: string, input: unknown): ActionDetail {
   return { kind: "tool", name, ...(target !== undefined && { target }) };
 }
 /** One side of an input's change, as lines of a patch. */
-export function patchLines(mark: "+" | "-", text = "") {
+function patchLines(mark: "+" | "-", text = "") {
   if (!text) return [];
   return text
     .replace(/\n$/, "")
     .split("\n")
     .map((line) => mark + line);
 }
+
+/** One replacement: what went, then what came. */
+export const changeLines = (from?: string, to?: string) => [
+  ...patchLines("-", from),
+  ...patchLines("+", to),
+];
+
+export const writeAction = (path: string, content?: string): ActionDetail => ({
+  kind: "edit",
+  path,
+  write: true,
+  patch: patchLines("+", content).join("\n"),
+});
 
 export type WorkflowInvocation =
   { kind: "forge"; brief: string } | { kind: "approvePlan"; note?: string };

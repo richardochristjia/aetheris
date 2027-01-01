@@ -3,10 +3,11 @@ import { z } from "zod";
 import type { ActionDetail } from "../../shared/session";
 import {
   ATTACH_IMAGE_TOOL,
-  patchLines,
+  changeLines,
   type SessionContext,
   toolAction,
   toolInput,
+  writeAction,
 } from "./manager";
 
 const patchResult = z.object({ details: z.object({ patch: z.string() }) });
@@ -32,14 +33,11 @@ function piAction(tool: string, args: unknown): ActionDetail {
   if (tool === "edit" && path !== undefined) {
     const lines = edits(args).flatMap((edit) => {
       const side = toolInput(edit);
-      return [...patchLines("-", side("oldText")), ...patchLines("+", side("newText"))];
+      return changeLines(side("oldText"), side("newText"));
     });
     return { kind: "edit", path, patch: lines.join("\n") };
   }
-  if (tool === "write" && path !== undefined) {
-    const patch = patchLines("+", field("content")).join("\n");
-    return { kind: "edit", path, write: true, patch };
-  }
+  if (tool === "write" && path !== undefined) return writeAction(path, field("content"));
   return toolAction(tool, args);
 }
 
