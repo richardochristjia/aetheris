@@ -640,3 +640,16 @@ test("Stop ends the session of a worker that cannot stop one turn", async () => 
   assert.equal(x.calls.at(-1), "stop");
   await x.manager.close(key);
 });
+
+test("a Stop that is answered while the turn goes on still ends in 10 seconds", async (t) => {
+  const x = held(() => Promise.resolve([]));
+  const key = await x.manager.open(spec);
+  void x.manager.prompt(key, "review");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stopped = x.manager.interrupt(key);
+  await setImmediate();
+  t.mock.timers.tick(10_000);
+  await stopped;
+  assert.equal(x.calls.at(-1), "stop");
+  await x.manager.close(key);
+});
