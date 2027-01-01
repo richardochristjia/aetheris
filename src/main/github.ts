@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type { PullRequest } from "../shared/contracts";
 import { findClient } from "./session/client";
-import { gitWith } from "./worktrees";
+import { envWithoutGit, gitWith } from "./worktrees";
 
 export interface PullInput {
   project: string;
@@ -67,9 +67,7 @@ export async function pullRequest(
   const repository = githubRepository(url);
   const client = repository && (await find());
   if (!client) return;
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
-  );
+  const env = envWithoutGit();
   const { stdout } = await execute(
     client,
     [

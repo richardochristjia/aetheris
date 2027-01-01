@@ -34,11 +34,13 @@ function git(cwd: string, ...args: string[]) {
 export const noPrompt = { GIT_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", GCM_INTERACTIVE: "never" };
 
 // A GUI launched from a Git hook or another worktree may inherit its index and repository, so no
-// `GIT_*` variable reaches Git, and no repository hook runs.
+// `GIT_*` variable reaches Git or a tool that runs it.
+export const envWithoutGit = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+
+/** No repository hook runs. */
 export function gitCommand(args: string[], extra?: NodeJS.ProcessEnv) {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
-  );
+  const env = envWithoutGit();
   return {
     args: ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
     env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", ...extra },
