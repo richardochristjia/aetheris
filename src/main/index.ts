@@ -391,9 +391,10 @@ function start() {
     return worker.request({ type: "remove-worktree", taskId: taskId.data });
   });
   // The app files open in, picked in a dialog. Null when it is cancelled.
-  async function chooseEditor(event: Electron.IpcMainInvokeEvent, count: number) {
+  async function chooseEditor(event: Electron.IpcMainInvokeEvent) {
     const chosen = await chooseApp(window);
-    validate(event, count, count);
+    // Asked again: the window can be gone after the dialog.
+    validate(event, 0);
     if (chosen) await worker.request({ type: "set-editor", app: chosen });
     return chosen ?? null;
   }
@@ -411,7 +412,7 @@ function start() {
       .string()
       .nullable()
       .safeParse(await worker.request({ type: "get-setting", key: "editor" }));
-    const editor = (saved.success && saved.data) || (await chooseEditor(event, args.length));
+    const editor = (saved.success && saved.data) || (await chooseEditor(event));
     if (!editor) return;
     // Asked after the dialog, which can stay open for minutes.
     const path = await checkedPath(event, args);
@@ -428,7 +429,7 @@ function start() {
   });
   ipcMain.handle("settings:choose-editor", (event, ...args) => {
     validate(event, args.length);
-    return chooseEditor(event, args.length);
+    return chooseEditor(event);
   });
   ipcMain.handle("cards:find", (event, ...args) => {
     validate(event, args.length, 1, true);
@@ -454,11 +455,11 @@ function start() {
   });
   window = openWindow();
   app.on("window-all-closed", () => {
-    // The worker belongs to the app, independent of the window's lifetime. The app hides, because
-    // macOS ignores a Dock bounce while it is active.
     // Else coming forward would report the closed window's task.
     viewed = null;
     tellViewed(null);
+    // The worker belongs to the app, independent of the window's lifetime. The app hides, because
+    // macOS ignores a Dock bounce while it is active.
     if (!quitting) leave();
   });
   function activate() {

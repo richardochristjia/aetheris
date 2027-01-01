@@ -119,13 +119,13 @@ export function Session({
   // Its own: a line that hangs must not take Stop with it.
   const stopping = useRequest();
   const message = unsent.text;
-  const line = useRef<HTMLInputElement>(null);
+  const messageBox = useRef<HTMLInputElement>(null);
   const refocus = useRef(false);
   // The box is disabled while a line goes out, so Home moves the focus to the card: take it back.
   useEffect(() => {
     if (busy || !refocus.current) return;
     refocus.current = false;
-    if (document.activeElement?.matches(".hm-stack-card, body")) line.current?.focus();
+    if (document.activeElement?.matches(".hm-stack-card, body")) messageBox.current?.focus();
   }, [busy]);
   // A permission has no composer: a row of Stop's own would push the command out of view.
   const besideNote = !action && decision?.kind === "permission";
@@ -221,7 +221,7 @@ export function Session({
                           <label>
                             Message the worker
                             <input
-                              ref={line}
+                              ref={messageBox}
                               className="rec-field"
                               placeholder="Message the worker"
                               maxLength={8000}
