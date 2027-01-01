@@ -97,6 +97,8 @@ export const offerSchema = z.discriminatedUnion("kind", [
 export type Offer = z.infer<typeof offerSchema>;
 /** Names a card; request ids repeat across revisions. */
 export const cardRef = ({ id, revision }: z.infer<typeof offerKey>) => `${id}:${revision}`;
+/** Names one card's draft. With an empty ref it is the prefix of all of a task's. */
+export const cardKey = (taskId: string, ref: string) => `card:${taskId}:${ref}`;
 export const answer = z.discriminatedUnion("kind", [
   offerKey
     .extend({

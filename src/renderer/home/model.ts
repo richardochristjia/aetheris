@@ -435,11 +435,11 @@ export function activityFrom(
   if (!prev) return [];
   const before = new Map(prev.map((task) => [task.id, task]));
   const lines: ActivityLine[] = [];
-  const add = (task: TaskSummary, event: string, text: string, waiting = false) =>
+  const add = (task: TaskSummary, event: string, text: string, waiting = false, join = " ") =>
     lines.push({
       id: `${now}:${task.id}:${event}`,
       key: task.key,
-      text: `${CREW_NAMES[task.crew]} ${text}`,
+      text: `${CREW_NAMES[task.crew]}${join}${text}`,
       at: now,
       waiting,
       repository: task.repository,
@@ -474,9 +474,7 @@ export function activityFrom(
       add(task, task.state, endText[task.state], task.state === "failed");
     }
     if (task.merged && !old.merged) {
-      add(task, "merged", "work was merged");
-      const line = lines.at(-1);
-      if (line) line.text = `${CREW_NAMES[task.crew]}'s work was merged`;
+      add(task, "merged", "work was merged", false, "'s ");
     }
     // Compare cards, not reply ids: the diff arrives after the turn. A card that lost its reply
     // field is the same result, so only a new card or a new reply speaks.
@@ -875,6 +873,9 @@ export function findingsDraft(
   };
 }
 
+/** The record view asked for, and when. */
+export type Asked = { at: number; view: "Cards" | "Changes" };
+
 export type StackEntry =
   | {
       kind: "draft";
@@ -895,8 +896,7 @@ export type StackEntry =
       taskId: string;
       /** The card whose key opened this record: Hide returns to it. */
       from?: string;
-      /** A view asked for, and when. */
-      asked?: { at: number; view: "Cards" | "Changes" };
+      asked?: Asked;
     };
 export type StackItem = Card | (StackEntry & { task?: TaskSummary });
 
@@ -905,7 +905,7 @@ export function openRecord(
   entries: StackEntry[],
   task: TaskSummary,
   from?: string,
-  asked?: Extract<StackEntry, { kind: "record" }>["asked"],
+  asked?: Asked,
 ): StackEntry[] {
   const id = `record:${task.id}`;
   const entry: StackEntry = {

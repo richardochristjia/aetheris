@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  cardKey,
   chatMessage,
   longPaste,
   createSaver,
@@ -12,6 +11,7 @@ import {
   settleWords,
   type Words,
 } from "../src/renderer/home/drafts";
+import { cardKey } from "../src/shared/session";
 import { type DraftWrite, draftWrite, type TaskSummary } from "../src/shared/contracts";
 
 const selection = {

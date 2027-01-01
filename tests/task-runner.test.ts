@@ -28,12 +28,12 @@ import {
 } from "../src/main/session/manager";
 import type { PullInput } from "../src/main/github";
 import { overlapsFor, type OverlapCandidate } from "../src/main/overlap";
-import { cardKey, settleWords } from "../src/renderer/home/drafts";
+import { settleWords } from "../src/renderer/home/drafts";
 import { type Host, TaskRunner } from "../src/main/task-runner";
 import { TaskStore } from "../src/main/storage";
 import type { PullRequest } from "../src/shared/contracts";
 import { openFor } from "../src/shared/waiting";
-import { attachmentLimits, cardRef, type AttachmentReceipt } from "../src/shared/session";
+import { attachmentLimits, cardKey, cardRef, type AttachmentReceipt } from "../src/shared/session";
 
 const selection = {
   provider: "offline",

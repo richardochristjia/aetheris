@@ -53,6 +53,7 @@ import {
 } from "../shared/contracts";
 import {
   type Answer,
+  cardKey,
   cardRef,
   type Connection,
   type Offer,
@@ -656,7 +657,7 @@ export class TaskRunner {
     // A live session without a reply has something else open: a review, or words outside a turn.
     if (view?.offers.length || (live && !live.reply) || asks(view?.text)) return;
     // Any card's: words can sit on a card that closed until a window moves them.
-    const typed = `card:${taskId}:`;
+    const typed = cardKey(taskId, "");
     if (Object.keys(this.store.cards.drafts()).some((key) => key.startsWith(typed))) return;
     return this.store.get(taskId);
   }
@@ -813,9 +814,7 @@ export class TaskRunner {
       // The last one reaches a reply card made after the merge, also after a restart.
       const saved =
         merged && !leftover
-          ? (this.store.cards.changes(taskId, true) ??
-            this.diffs.get(taskId) ??
-            this.store.cards.changes(taskId))
+          ? (this.store.cards.changes(taskId, true) ?? this.changesOf(taskId))
           : undefined;
       const kept = saved?.files.length
         ? { ...saved, git: { ...saved.git, dirty: false } }
@@ -1241,7 +1240,7 @@ export class TaskRunner {
       // Only now: a refused Continue keeps the card and the words.
       this.store.cards.close(taskId, text && displayText(text), card);
       // Sent: the draft goes, or a window that closed meanwhile would move it to the next reply.
-      if (card) this.store.cards.saveDraft(`card:${taskId}:${card}`, null);
+      if (card) this.store.cards.saveDraft(cardKey(taskId, card), null);
       // Continue: the reply becomes the first prompt of the new generation.
       if (prompt && reply)
         this.respond({ session: key, answer: { ...reply, kind: "question", text: prompt } });
