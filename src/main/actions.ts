@@ -1,9 +1,8 @@
 import { basename } from "node:path";
-import type { LiveAction, LiveDetail } from "../shared/contracts";
+import { type LiveAction, type LiveDetail, liveActionLimit } from "../shared/contracts";
 import type { ActionDetail, SessionEvent } from "../shared/session";
 import { displayPatch, displayText, openedPath, privatePath } from "./masking";
 
-const kept = 500;
 // Masked whole, then cut: a cut first could split a secret so that no pattern matches.
 const inputLimit = 200_000;
 const textLimit = 4000;
@@ -22,7 +21,8 @@ function safe(text: string) {
 }
 
 function safePatch(patch: string) {
-  const count = (mark: string) => patch.split("\n").filter((line) => line.startsWith(mark)).length;
+  const lines = patch.split("\n");
+  const count = (mark: string) => lines.filter((line) => line.startsWith(mark)).length;
   const counts = { added: count("+"), removed: count("-") };
   const masked = displayPatch(patch.slice(0, inputLimit));
   if (masked === undefined) return { fields: { ...counts, hidden: true as const }, cut: false };
@@ -151,7 +151,7 @@ export class ActionLog {
         ...(cut && { cut: true }),
       },
     });
-    if (task.entries.length > kept) task.entries.shift();
+    if (task.entries.length > liveActionLimit) task.entries.shift();
   }
 
   // Also an entry that a turn's end has closed: the call's own word wins.

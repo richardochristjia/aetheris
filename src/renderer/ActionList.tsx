@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import type { LiveAction, LiveDetail, TaskSummary } from "../shared/contracts";
+import { memo, useEffect, useRef, useState } from "react";
+import {
+  type LiveAction,
+  type LiveDetail,
+  liveActionLimit,
+  type TaskSummary,
+} from "../shared/contracts";
 import { shown } from "./home/PermissionCall";
+import { serialRead } from "./serial-read";
 
 const PAGE = 50;
-// The worker's own limit. A read never says what was dropped, so the list trims itself.
-const KEPT = 500;
 const LINES = 12;
 const STATES = { running: "Running", ok: "Done", failed: "Failed", stopped: "Stopped" };
 // Claude's and Pi's tools that only look.
@@ -13,10 +17,10 @@ const READS = new Set("Read Glob Grep WebFetch WebSearch read find grep ls".spli
 function merge(now: LiveAction[], next: LiveAction[]) {
   const all = new Map(now.map((action) => [action.id, action]));
   for (const action of next) all.set(action.id, action);
-  return [...all.values()].sort((a, b) => b.id - a.id).slice(0, KEPT);
+  // A read never says what the worker dropped, so the list trims itself.
+  return [...all.values()].sort((a, b) => b.id - a.id).slice(0, liveActionLimit);
 }
 
-/** Never two reads at once: a change that comes during one asks for one more. */
 function useActions(taskId: string, rev: number | undefined) {
   const [actions, setActions] = useState<LiveAction[]>([]);
   const [failed, setFailed] = useState(false);
@@ -24,23 +28,16 @@ function useActions(taskId: string, rev: number | undefined) {
   useEffect(() => {
     if (!rev) return;
     const state = read.current;
-    state.again = true;
-    if (state.busy) return;
-    state.busy = true;
-    void (async () => {
-      while (state.again) {
-        state.again = false;
-        try {
-          const next = await window.aetheris.listActions({ taskId, since: state.rev });
-          state.rev = next.rev;
-          setActions((now) => merge(now, next.actions));
-          setFailed(false);
-        } catch {
-          setFailed(true);
-        }
+    void serialRead(state, async () => {
+      try {
+        const next = await window.aetheris.listActions({ taskId, since: state.rev });
+        state.rev = next.rev;
+        if (next.actions.length) setActions((now) => merge(now, next.actions));
+        setFailed(false);
+      } catch {
+        setFailed(true);
       }
-      state.busy = false;
-    })();
+    });
   }, [taskId, rev]);
   return { actions, failed };
 }
@@ -80,7 +77,8 @@ function Edit({ detail }: { detail: Extract<LiveDetail, { kind: "edit" }> }) {
   );
 }
 
-function Detail({ detail }: { detail: LiveDetail }) {
+// Memoised: typing in the box above redraws the record, and a patch is costly to draw.
+const Detail = memo(function Detail({ detail }: { detail: LiveDetail }) {
   switch (detail.kind) {
     case "command":
       return <pre className="hm-command">$ {shown(detail.command)}</pre>;
@@ -95,7 +93,7 @@ function Detail({ detail }: { detail: LiveDetail }) {
     case "line":
       return <p className="rec-line">{shown(detail.text)}</p>;
   }
-}
+});
 
 /** The live session of a task: every command and edit, newest first. Never on a Home card. */
 export function ActionList({ task }: { task: TaskSummary }) {
