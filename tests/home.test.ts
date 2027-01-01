@@ -12,7 +12,7 @@ import { TasksPanel } from "../src/renderer/home/TasksPanel";
 import { helperTree } from "../src/renderer/task-labels";
 import { waiting } from "../src/shared/waiting";
 import { parseReport } from "../src/renderer/home/result-report";
-import { parseForgeQuestions, replyText, shortForm } from "../src/renderer/home/forge-questions";
+import { parseForgeQuestions, replyText, shortForm } from "../src/shared/forge-questions";
 import {
   activityFrom,
   activityOpacity,

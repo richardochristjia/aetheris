@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { parseForgeQuestions } from "../../shared/forge-questions";
 import type { Answer } from "../../shared/session";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { AttachmentGallery } from "../AttachmentGallery";
@@ -17,7 +18,6 @@ import { Avatar } from "./Avatar";
 import { CardFooter, CardFrame } from "./CardFrame";
 import { CardThread } from "./CardThread";
 import { type DraftHandle, pickedWords } from "./drafts";
-import { parseForgeQuestions } from "./forge-questions";
 import {
   CREW_NAMES,
   canReply,

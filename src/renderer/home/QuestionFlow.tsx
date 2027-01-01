@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { type ParsedQuestions, replyText, shortForm } from "../../shared/forge-questions";
 import { AnswerMarkdown } from "../AnswerMarkdown";
 import { useFresh } from "./CardStack";
 import type { CardDraft } from "./drafts";
-import { type ParsedQuestions, replyText, shortForm } from "./forge-questions";
 
 const short = (s: string) => (s.length > 48 ? `${s.slice(0, 47).trimEnd()}…` : s);
 

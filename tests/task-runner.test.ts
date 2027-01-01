@@ -3002,6 +3002,22 @@ test("a permission, words outside a turn and a question keep a merged task open"
   await fx.closes();
 });
 
+test("a merged task whose reply asks lettered questions stays open until they are answered", async (t) => {
+  const fx = await mergedTask(t);
+  await fx.says(
+    "1. What should the follow-up change?\n\n   A) Only the notes\n   B) The notes and the README\n\n   Recommended: A, it is the smaller change.",
+  );
+  await fx.found();
+  await fx.stays();
+  const view = fx.task().conversation;
+  assert.ok(view?.reply);
+  const answer = { ...view.reply, kind: "question" as const, text: "1. A" };
+  fx.runner.respond({ session: view.session, answer });
+  await nextTurn();
+  await fx.says("Done.");
+  await fx.closes();
+});
+
 test("without a session a stored question keeps a merged task open", async (t) => {
   const fx = await mergedTask(t);
   await fx.says("Which tag?");

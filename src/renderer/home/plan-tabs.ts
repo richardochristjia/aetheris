@@ -1,7 +1,5 @@
 import type { ListItem, Root, RootContent, Table } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { parse } from "../../shared/forge-questions";
 
 export type PlanTabId = "overview" | "phases" | "criteria" | "tests" | "decisions";
 type Key =
@@ -118,8 +116,6 @@ function groupFiles(all: string[]): PlanSections["files"] {
   return [...groups].map(([folder, files]) => ({ folder, files }));
 }
 
-export const parse = (text: string): Root =>
-  fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 const slice = (src: string, node: { position?: RootContent["position"] }) =>
   node.position ? src.slice(node.position.start.offset, node.position.end.offset) : "";
 
