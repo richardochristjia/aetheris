@@ -51,6 +51,7 @@ import {
   type TaskDiff,
   type TaskSummary,
 } from "../shared/contracts";
+import { parseForgeQuestions } from "../shared/forge-questions";
 import {
   type Answer,
   cardKey,
@@ -656,6 +657,8 @@ export class TaskRunner {
     const view = live ?? task.saved;
     // A live session without a reply has something else open: a review, or words outside a turn.
     if (view?.offers.length || (live && !live.reply) || asks(view?.text)) return;
+    // Questions that Home shows one by one, whatever the reply ends in.
+    if (view && parseForgeQuestions(view.text)) return;
     // Any card's: words can sit on a card that closed until a window moves them.
     const typed = cardKey(taskId, "");
     if (Object.keys(this.store.cards.drafts()).some((key) => key.startsWith(typed))) return;
