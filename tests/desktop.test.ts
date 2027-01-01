@@ -5881,6 +5881,38 @@ test("desktop: a running Claude worker reads a typed line, Stop hands a waiting 
   await record.getByText("New reply received: [later] Keep the archive").waitFor();
 });
 
+test("desktop: waiting lines that are too long together come back whole, and the refusal says why", async (t) => {
+  const { profile, project } = gitFixture(t);
+  const { page, button } = await launchWorkflow(t, project, profile);
+  await startFrom(page, button, "[helper] Watch the notes", "claude");
+  await page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("button", { name: /Watch the notes/ })
+    .click();
+  const record = recordOf(page);
+  await record.getByText("A helper is still checking the notes.").waitFor();
+  const box = record.getByLabel("Message the worker");
+  await settled(page);
+  const lines = ["a", "b"].map((letter) => `[later] ${letter.repeat(4100)}`);
+  const waiting = record.getByRole("list", { name: "Waiting lines" }).getByRole("listitem");
+  for (const [index, line] of lines.entries()) {
+    await box.fill(line);
+    await box.press("Enter");
+    await waiting.nth(index).waitFor();
+  }
+  await record.getByRole("button", { name: "Stop", exact: true }).click();
+  const answer = record.getByLabel("Reply to worker");
+  await answer.waitFor();
+  await page.waitForFunction(
+    (field) => (field as HTMLTextAreaElement).value !== "",
+    await answer.elementHandle(),
+  );
+  await settled(page);
+  await record.getByRole("button", { name: "Send reply" }).click();
+  await record.getByText("This is over 8,000 characters. Shorten it and send it again.").waitFor();
+  assert.equal(await answer.inputValue(), lines.join("\n"));
+});
+
 test("desktop: the record lists each command and edit with secrets masked, and Home shows no list", async (t) => {
   const { profile, project } = gitFixture(t);
   const { page, button } = await launchWorkflow(t, project, profile);
