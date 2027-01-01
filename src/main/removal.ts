@@ -3,7 +3,7 @@ import { join, sep } from "node:path";
 import { displayText } from "./masking";
 import { workTip } from "./merge";
 import type { Delivery, Task } from "./storage";
-import { gitWith, hasOriginalWorktree, symbolicRef } from "./worktrees";
+import { gitOutput, gitWith, hasOriginalWorktree, symbolicRef } from "./worktrees";
 
 /** Whether nothing is at `path`. Any other failure to look throws. */
 export function gone(path: string) {
@@ -26,6 +26,8 @@ const unfinished = [
   "sequencer",
   "BISECT_LOG",
 ];
+
+const unchecked = (why: string) => `Git could not check it: ${displayText(why.trim())}`;
 
 interface Rules extends Pick<Delivery, "tip" | "mergedAt"> {
   /** The removal after a merge, which takes only what that merge covers. */
@@ -61,14 +63,18 @@ export async function keepReason(
     if (others.some(inside) || repositories.some((path) => path === worktree || inside(path)))
       return "It holds another worktree or a registered repository.";
 
-    const status = await read(
+    const { stdout, stderr } = await gitOutput(
+      { signal },
+      worktree,
       "--no-optional-locks",
       "status",
       "--porcelain",
       "--untracked-files=normal",
       "--ignore-submodules=none",
     );
-    if (status) return "It has changes that are not committed.";
+    if (stdout) return "It has changes that are not committed.";
+    // It exits 0 over a folder it cannot read and only warns.
+    if (stderr) return unchecked(stderr);
 
     // `status` says nothing about these: a lowercase tag is assume-unchanged, `S` skip-worktree,
     // and mode 160000 a repository of its own, which may hold the only copy of its commits.
@@ -108,6 +114,6 @@ export async function keepReason(
   } catch (error) {
     // Not the message of a failed command, which is its whole command line.
     const { stderr, message } = error as { stderr?: string; message: string };
-    return `Git could not check it: ${displayText(stderr?.trim() || message)}`;
+    return unchecked(stderr?.trim() || message);
   }
 }
