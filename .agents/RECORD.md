@@ -99,11 +99,11 @@ Entries are added or amended **only with human approval**.
 - (home) Home cards render a worker's lettered text questions as a stepped option flow and send the picks as one labelled reply.
 - (home) Home's plan card renders a plan's sections as Overview, Phases, Criteria, Tests and Decisions tabs.
 - (home) A result card shows the worker's final report as Summary, Your call, Checks and Changes tabs.
-- (delivery) Aetheris opens a pull request link only when it is an https link found in that task's final reply.
+- (delivery) Aetheris opens a pull request link only when it is an https link found in that task's final reply or reported by GitHub for a branch at the commit Aetheris holds as that task's work.
 - (home) Approve plan and Decline send the words typed in the plan card's reply field to the worker.
 - (home) A result card's delivery label and line totals come from Git rather than the worker's report.
 - (home) Unsent drafts, open proposals and card replies persist to the task store.
-- (home) Hiding a card never ends its task.
+- (home) Hiding a card does not end its task, although a merged task closes itself once it is off show.
 - (home) A task waits on the user while it has an open decision, or a result, failure or cut-off turn whose card is not hidden.
 - (home) Home's Done list covers tasks that ended in the last seven days.
 - (home) Home's search reaches every task regardless of age.
@@ -118,3 +118,8 @@ Entries are added or amended **only with human approval**.
 - (desktop) The Dock icon bounces each time a task starts waiting on the user for something while Aetheris is not the active app.
 - (home) A card's buttons and shortcuts do nothing for half a second after a new card or decision takes the front.
 - (tasks) Stop ends a Claude or Pi worker's current turn and keeps its task open.
+- (tasks) The task record's Session tab lists a Pi or Claude worker's commands and edits, and only the titles of an Antigravity worker's actions, with common credential shapes masked.
+- (delivery) Aetheris looks for a task's merge with Git alone, on any Git host, by the task's commit or its changes in the branch it started from.
+- (delivery) A pull request counts as checked only when GitHub reports it for a branch at the commit Aetheris holds as that task's work.
+- (tasks) A merged task that has not failed closes itself once no turn or helper runs, no permission, plan or review is open, its last reply holds no lettered questions and does not end in "?", nothing is typed on its cards and the user is not looking at it.
+- (tasks) When a merged task closes itself, its worktree moves to the Trash, ignored files included, unless Git reports uncommitted files or commits beyond the merge, or a lock, submodule, paused rebase or similar state.
