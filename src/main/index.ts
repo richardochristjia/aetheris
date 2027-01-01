@@ -136,6 +136,16 @@ function startWorker(onChanged: () => void, onWaiting: (next: Waiting) => void) 
 if (!app.requestSingleInstanceLock()) app.quit();
 else void app.whenReady().then(start);
 
+// Lines that a Stop hands back can pass the limit of one message together.
+function refusal(error: z.ZodError, otherwise: string) {
+  const long = error.issues.find((issue) => issue.code === "too_big");
+  return new Error(
+    long
+      ? `This is over ${long.maximum.toLocaleString("en-US")} characters. Shorten it and send it again.`
+      : otherwise,
+  );
+}
+
 function start() {
   let quitting = false;
   let allowQuit = false;
@@ -316,9 +326,10 @@ function start() {
   ipcMain.handle("tasks:resume", (event, ...args) => {
     validate(event, args.length, 1);
     const input = resumeRequest.safeParse(args[0]);
-    // The schema's own words ("Reply in plain text.") reach the user; anything else stays generic.
+    // The schema's own words ("Reply in plain text.") reach the user.
     if (!input.success)
-      throw new Error(
+      throw refusal(
+        input.error,
         input.error.issues.find((issue) => issue.code === "custom")?.message ??
           "Invalid resume request.",
       );
@@ -333,13 +344,13 @@ function start() {
   ipcMain.handle("tasks:control", (event, ...args) => {
     validate(event, args.length, 1);
     const input = controlRequest.safeParse(args[0]);
-    if (!input.success) throw new Error("Invalid session control.");
+    if (!input.success) throw refusal(input.error, "Invalid session control.");
     return worker.request({ type: "control", input: input.data });
   });
   ipcMain.handle("tasks:respond", (event, ...args) => {
     validate(event, args.length, 1);
     const input = response.safeParse(args[0]);
-    if (!input.success) throw new Error("Invalid answer.");
+    if (!input.success) throw refusal(input.error, "Invalid answer.");
     return worker.request({ type: "respond", input: input.data });
   });
   ipcMain.handle("tasks:review", async (event, ...args) => {
