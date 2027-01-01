@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import type { ChangeRequest, ChangesReply, TaskSummary } from "../shared/contracts";
 import { shown } from "./home/PermissionCall";
+import { serialRead } from "./serial-read";
 import { errorText } from "./task-labels";
 
 type File = ChangesReply["files"][number];
@@ -17,7 +18,7 @@ export function groupFiles(files: File[]) {
   return Object.entries(groups).filter(([, list]) => list.length > 0);
 }
 
-/** Read on opening and when the list or the worktree changes, never two reads at once. */
+/** Read on opening and when the list or the worktree changes. */
 function useChanges(task: TaskSummary) {
   const [changes, setChanges] = useState<ChangesReply>();
   const [failed, setFailed] = useState<string>();
@@ -28,25 +29,18 @@ function useChanges(task: TaskSummary) {
   const key = JSON.stringify([list, generation, state, removed, kept, endedAt, asked]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` only asks for a re-read
   useEffect(() => {
-    const state = read.current;
-    state.again = true;
-    if (state.busy) return;
-    state.busy = true;
-    void (async () => {
-      while (state.again) {
-        state.again = false;
-        // Only the first read asks for a fresh look at Git.
-        const opened = !state.opened;
-        state.opened = true;
-        try {
-          setChanges(await window.aetheris.listChanges({ taskId: task.id, opened }));
-          setFailed(undefined);
-        } catch (reason) {
-          setFailed(errorText(reason, "Could not load the changes."));
-        }
+    const now = read.current;
+    void serialRead(now, async () => {
+      // Only the first read asks for a fresh look at Git.
+      const opened = !now.opened;
+      now.opened = true;
+      try {
+        setChanges(await window.aetheris.listChanges({ taskId: task.id, opened }));
+        setFailed(undefined);
+      } catch (reason) {
+        setFailed(errorText(reason, "Could not load the changes."));
       }
-      state.busy = false;
-    })();
+    });
   }, [key]);
   return { changes, failed, reread: () => setAsked((n) => n + 1) };
 }
@@ -145,7 +139,7 @@ export function ChangesTab({ task }: { task: TaskSummary }) {
       <h3 className="hm-sr">Changes</h3>
       {failed && <p role="alert">{failed}</p>}
       {worktree && (
-        <section ref={section} tabIndex={-1} aria-label="Worktree" className="hm-worktree">
+        <section ref={section} tabIndex={-1} aria-label="Worktree">
           <h4 className="hm-plan-label">Worktree</h4>
           <code className="hm-worktree-path">{shown(worktree.path)}</code>
           {worktree.state === "missing" && <p className="muted">The worktree is missing.</p>}

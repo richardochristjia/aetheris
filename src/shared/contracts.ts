@@ -265,6 +265,8 @@ export interface CardRecord {
 }
 /** Card search returns this many matches at most, the newest. */
 export const cardMatchLimit = 20;
+/** The newest actions of a task that the live list keeps. */
+export const liveActionLimit = 500;
 export interface CardMatch {
   taskId: string;
   ref: string;
