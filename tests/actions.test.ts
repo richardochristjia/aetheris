@@ -91,6 +91,10 @@ test("a patch is masked as the file text on each side of the change", () => {
     "@@ -1,2 +1,2 @@\n password:\n-  [masked]\n+  [masked]",
   );
   assert.equal(displayPatch("+password:\n+  hunter2"), "+password:\n+  [masked]");
+  assert.equal(
+    displayPatch("-STRIPE_SECRET_KEY=abc\n+SECRET_KEY = 'def'"),
+    "-STRIPE_SECRET_KEY=[masked]\n+SECRET_KEY = [masked]",
+  );
   // The two sides mask a shared line differently: neither brings the other's words back.
   assert.equal(
     displayPatch("-label:\n+password:\n   hunter2 token=abc"),
