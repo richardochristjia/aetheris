@@ -142,6 +142,75 @@ test("T4: a commit made after the merge is not merged", async (t) => {
   }
 });
 
+test("T4: a later commit that only takes merged work back is not merged", async (t) => {
+  const edit = (cwd: string) => commit(cwd, "shared.txt", "a\nB\nc\n");
+  const remove = (cwd: string) => {
+    git(cwd, "rm", "-q", "debug.log");
+    git(cwd, "commit", "-qm", "Remove the debug file");
+  };
+  const cases: [string, "squash" | "rebase", (cwd: string) => unknown][] = [
+    ["a line put back", "squash", (cwd) => commit(cwd, "shared.txt", "a\nb\nc\n")],
+    ["a file removed after a squash", "squash", remove],
+    ["a file removed after a rebase", "rebase", remove],
+    [
+      // Made elsewhere on the task's branch, then pulled: it is on the tip's second parent.
+      "a file removed in a pulled commit",
+      "squash",
+      (cwd) => {
+        const own = git(cwd, "rev-parse", "HEAD");
+        remove(cwd);
+        const pulled = git(cwd, "rev-parse", "HEAD");
+        git(cwd, "reset", "-q", "--hard", own);
+        git(cwd, "merge", "-q", "--no-ff", "--no-edit", pulled);
+      },
+    ],
+  ];
+  for (const [name, way, takeBack] of cases) {
+    const repo = await onRemote(t, "a\nb\nc\n");
+    commit(repo.worktree, "debug.log", "debug");
+    const merged = edit(repo.worktree);
+    repo.push();
+    repo.host(["commit", "-q", "--allow-empty", "-m", "Someone else"]);
+    repo.host(...ways[way](repo.base, repo.branch));
+    assert.equal(await repo.found(merged), true, name);
+    takeBack(repo.worktree);
+    const later = git(repo.worktree, "rev-parse", "HEAD");
+    assert.equal(await repo.tip(merged), later, name);
+    assert.equal(await repo.found(later), false, name);
+    // The follow-up is merged too. Merging the branch again would not take the work back.
+    repo.push();
+    repo.host(
+      ["read-tree", "-u", "--reset", `origin/${repo.branch}`],
+      ["commit", "-qm", "Follow-up"],
+    );
+    assert.equal(await repo.found(later), true, name);
+  }
+});
+
+test("work whose last commit is a sync is found, also after main edits the synced lines", async (t) => {
+  for (const way of ["squash", "conflict"] as const) {
+    const repo = await onRemote(t, "a\nb\nc\n");
+    commit(repo.worktree, "work.txt", "work");
+    if (way === "conflict") commit(repo.worktree, "shared.txt", "a\ntask\nc\n");
+    commit(repo.teammate, "shared.txt", "a\nmain\nc\n");
+    repo.host();
+    if (way === "conflict") {
+      assert.throws(() => git(repo.worktree, "merge", "-q", "--no-edit", "origin/main"));
+      commit(repo.worktree, "shared.txt", "a\nboth\nc\n");
+    } else {
+      git(repo.worktree, "merge", "-q", "--no-edit", "origin/main");
+      commit(repo.teammate, "shared.txt", "a\nmain again\nc\n");
+    }
+    const head = git(repo.worktree, "rev-parse", "HEAD");
+    assert.equal(await repo.tip(), head, way);
+    repo.push();
+    repo.host();
+    assert.equal(await repo.found(head), false, way);
+    repo.host(...squash(`origin/${repo.branch}`));
+    assert.equal(await repo.found(head), true, way);
+  }
+});
+
 test("a squash stays found after main changes the same line and the branch is deleted", async (t) => {
   const repo = await onRemote(t);
   const head = commit(repo.worktree, "notes.txt", "task");

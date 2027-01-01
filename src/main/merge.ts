@@ -4,6 +4,14 @@ import { allowExit1, gitWith, ownStart } from "./worktrees";
 // The most commits of one branch that one call compares.
 const WALK_LIMIT = 300;
 
+// For a commit that only a comparison uses: the user may have set no name.
+const nobody = {
+  GIT_AUTHOR_NAME: "Aetheris",
+  GIT_AUTHOR_EMAIL: "aetheris@localhost",
+  GIT_COMMITTER_NAME: "Aetheris",
+  GIT_COMMITTER_EMAIL: "aetheris@localhost",
+};
+
 // Exit code 0 is yes and 1 is no. Anything else is no answer, and throws.
 function isAncestor(cwd: string, commit: string, of: string, signal?: AbortSignal) {
   return gitWith({ signal }, cwd, "merge-base", "--is-ancestor", commit, of).then(
@@ -134,23 +142,30 @@ export async function findMerge(
       const key = JSON.stringify([project, ref, tip]);
       // A rewritten branch no longer has the last commit, so the walk starts over.
       const next = commits.findIndex(([commit]) => commit === after.get(key)) + 1;
+      // Exit 1 is a conflict or a missing object. Another failure leaves the commit for later.
+      const mergeTree = (commit: string) =>
+        gitWith({ extra, signal }, project, "merge-tree", "--write-tree", commit, tip).catch(
+          allowExit1,
+        );
       for (const [commit, tree] of commits.slice(next, next + WALK_LIMIT)) {
-        // Exit 1 is a conflict or a missing object. Another failure leaves the commit for later.
-        const merged = await gitWith(
-          { extra, signal },
-          project,
-          "merge-tree",
-          "--write-tree",
-          commit,
-          tip,
-        ).catch(allowExit1);
-        if (merged === tree) {
+        if ((await mergeTree(commit)) === tree) {
           // A tip with the content of the commit the two share adds nothing, and matches any.
           const shared = await read("merge-base", commit, tip);
           const [own, both] = (await read("rev-parse", `${tip}^{tree}`, `${shared}^{tree}`)).split(
             "\n",
           );
-          if (own !== both) return true;
+          // Nor does a tip that takes merged work back. So its last change must be in there too,
+          // seen from a commit of that content on the tip's parent. `shared` is the other parent,
+          // or what a sync brought in would count as the tip's change.
+          if (own !== both) {
+            const parents = ["-p", `${tip}^`, "-p", shared];
+            const beside = await gitWith(
+              { extra: nobody, signal },
+              project,
+              ...["commit-tree", tree, ...parents, "-m", "Compare"],
+            );
+            if ((await mergeTree(beside)) === tree) return true;
+          }
         }
         after.set(key, commit);
       }
