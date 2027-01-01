@@ -117,3 +117,4 @@ Entries are added or amended **only with human approval**.
 - (desktop) The menu bar counts the tasks waiting on the user, and a click opens the oldest waiting card, or a task's record when none has a card.
 - (desktop) The Dock icon bounces each time a task starts waiting on the user for something while Aetheris is not the active app.
 - (home) A card's buttons and shortcuts do nothing for half a second after a new card or decision takes the front.
+- (tasks) Stop ends a Claude or Pi worker's current turn and keeps its task open.
